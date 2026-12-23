@@ -45,10 +45,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <GraduationCap className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-primary">
+            <h1 className="font-display text-3xl font-bold tracking-tight text-primary">
               KOÇum Benim
             </h1>
-            <p className="text-xs text-muted mt-1">
+            <p className="text-sm text-muted mt-1">
               LGS 2028 Hazırlık · Öğrenci &amp; Ebeveyn/Koç Ortak Çalışma Alanı
             </p>
           </div>
@@ -58,7 +58,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         {mode === 'loading' && (
           <div className="py-8 text-center space-y-3">
             <div className="w-7 h-7 mx-auto rounded-full border-2 border-subtle border-t-[var(--accent)] animate-spin" />
-            <p className="text-sm text-secondary">
+            <p className="text-base text-secondary">
               Oturum ve bulut çalışma alanı kontrol ediliyor...
             </p>
           </div>
@@ -68,18 +68,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         {mode === 'login' && (
           <div className="space-y-5">
             <div className="p-4 rounded-xl bg-canvas border border-subtle space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+              <div className="flex items-center gap-2 text-sm font-semibold text-primary">
                 <Cloud className="w-4 h-4 text-accent shrink-0" />
                 <span>Gerçek Zamanlı Bulut Senkronizasyonu</span>
               </div>
-              <p className="text-xs text-secondary leading-relaxed">
+              <p className="text-sm text-secondary leading-relaxed">
                 Yetkili Google hesabınla giriş yaparak çalışma kayıtlarını, yazılı takvimini ve LGS Cephaneliği ilerlemeni tüm cihazlardan anlık senkronize edebilirsin.
               </p>
             </div>
 
             {errorMessage && (
               <div
-                className="px-3.5 py-3 rounded-xl border text-xs flex items-start gap-2 leading-relaxed"
+                className="px-3.5 py-3 rounded-xl border text-sm flex items-start gap-2 leading-relaxed"
                 style={{
                   backgroundColor: 'var(--warning-soft)',
                   color: 'var(--warning)',
@@ -95,7 +95,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               type="button"
               disabled={busy}
               onClick={onGoogleLogin}
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 text-sm font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -111,12 +111,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={onUseLocalPreview}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-secondary hover:text-primary transition-colors py-1.5 px-3 rounded-lg hover:bg-surface-hover"
+                className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-secondary hover:text-primary transition-colors py-1.5 px-3 rounded-lg hover:bg-surface-hover"
               >
-                <Laptop className="w-3.5 h-3.5" />
+                <Laptop className="w-4 h-4" />
                 <span>Çevrimdışı Önizleme (Yerel Mod)</span>
               </button>
-              <p className="text-[11px] text-muted">
+              <p className="text-xs text-muted">
                 Yerel modda veriler yalnızca bu tarayıcıda saklanır.
               </p>
             </div>
@@ -134,18 +134,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               }}
             >
               <div
-                className="flex items-center gap-2 text-sm font-bold"
+                className="flex items-center gap-2 text-base font-bold"
                 style={{ color: 'var(--warning)' }}
               >
                 <ShieldAlert className="w-4 h-4 shrink-0" />
                 <span>Bu Google hesabı bu çalışma alanına yetkili değil</span>
               </div>
               {userEmail && (
-                <p className="text-xs text-secondary font-mono break-all">
+                <p className="text-sm text-secondary font-mono break-all">
                   Oturum açılan hesap: {userEmail}
                 </p>
               )}
-              <p className="text-xs text-secondary leading-relaxed">
+              <p className="text-sm text-secondary leading-relaxed">
                 Bu ortak çalışma alanı yalnızca tanımlı öğrenci ve ebeveyn/koç hesaplarına açıktır. Lütfen yetkili Google hesabınızla tekrar giriş yapın.
               </p>
             </div>
@@ -155,7 +155,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={onSignOut}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Çıkış Yap ve Başka Hesap Seç</span>
@@ -165,9 +165,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={onUseLocalPreview}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium rounded-xl border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
               >
-                <Laptop className="w-3.5 h-3.5" />
+                <Laptop className="w-4 h-4" />
                 <span>Çevrimdışı Önizleme (Yerel Mod)</span>
               </button>
             </div>
@@ -178,21 +178,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         {mode === 'onboarding' && (
           <div className="space-y-5">
             <div className="text-center space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent">
-                <Sparkles className="w-3.5 h-3.5" />
+              <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
+                <Sparkles className="w-4 h-4" />
                 <span>Bulut Çalışma Alanı Hazır</span>
               </div>
-              <h2 className="text-base font-bold text-primary">
+              <h2 className="text-lg font-bold text-primary">
                 Nasıl başlamak istersin?
               </h2>
-              <p className="text-xs text-secondary leading-relaxed">
+              <p className="text-sm text-secondary leading-relaxed">
                 Ortak bulut alanında henüz kayıt bulunmuyor. Aşağıdaki iki seçenekten biriyle ilk kurulumu tamamla.
               </p>
             </div>
 
             {errorMessage && (
               <div
-                className="px-3.5 py-3 rounded-xl border text-xs flex items-start gap-2"
+                className="px-3.5 py-3 rounded-xl border text-sm flex items-start gap-2"
                 style={{
                   backgroundColor: 'var(--warning-soft)',
                   color: 'var(--warning)',
@@ -211,11 +211,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 onClick={onSelectCleanStart}
                 className="w-full p-4 rounded-xl border border-accent bg-accent-soft hover:opacity-95 text-left transition-opacity disabled:opacity-50"
               >
-                <div className="flex items-center gap-2.5 text-sm font-bold text-primary">
+                <div className="flex items-center gap-2.5 text-base font-bold text-primary">
                   <FilePlus2 className="w-4 h-4 text-accent shrink-0" />
                   <span>Sıfırdan Boş Başla</span>
                 </div>
-                <p className="text-xs text-secondary mt-1.5 leading-relaxed">
+                <p className="text-sm text-secondary mt-1.5 leading-relaxed">
                   Tüm çalışma, yazılı ve deneme listeleri boş başlar; 5 sezonluk LGS 2028 yol haritası ve 60 kartlık LGS Cephaneliği hazır gelir.
                 </p>
               </button>
@@ -226,25 +226,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 onClick={onSelectDemoStart}
                 className="w-full p-4 rounded-xl border border-subtle bg-canvas hover:bg-surface-hover text-left transition-colors disabled:opacity-50"
               >
-                <div className="flex items-center gap-2.5 text-sm font-bold text-primary">
+                <div className="flex items-center gap-2.5 text-base font-bold text-primary">
                   <Database className="w-4 h-4 text-accent shrink-0" />
                   <span>1 Haftalık Örnek Veriyi Yükle</span>
                 </div>
-                <p className="text-xs text-secondary mt-1.5 leading-relaxed">
+                <p className="text-sm text-secondary mt-1.5 leading-relaxed">
                   Grafikleri, hız analizini ve yazılı planlayıcıyı görmek için örnek 7. sınıf kayıtlarıyla başla (istediğin zaman Ayarlar&apos;dan temizleyebilirsin).
                 </p>
               </button>
             </div>
 
-            <div className="pt-2 border-t border-subtle flex items-center justify-between text-xs text-muted">
-              <span className="truncate max-w-[210px] font-mono">{userEmail}</span>
+            <div className="pt-2 border-t border-subtle flex items-center justify-between text-sm text-muted">
+              <span className="truncate max-w-[210px] font-mono text-xs">{userEmail}</span>
               <button
                 type="button"
                 disabled={busy}
                 onClick={onSignOut}
                 className="inline-flex items-center gap-1 text-secondary hover:text-primary shrink-0"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
                 <span>Çıkış Yap</span>
               </button>
             </div>

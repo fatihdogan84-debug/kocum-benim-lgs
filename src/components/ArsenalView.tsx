@@ -381,28 +381,28 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
       <article className="bg-surface border border-subtle rounded-xl p-6 flex flex-col justify-between gap-5">
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted">
+            <span className="text-sm font-medium text-muted">
               {kicker} · {ARSENAL_CATEGORY_META[card.category].shortLabel}
             </span>
             <span
-              className="px-2 py-0.5 rounded-md text-xs font-semibold"
+              className="px-2.5 py-0.5 rounded-md text-sm font-semibold"
               style={statusStyle(card.status)}
             >
               {card.status}
             </span>
           </div>
 
-          <h2 className="text-xl font-bold text-primary leading-snug">{card.title}</h2>
+          <h2 className="text-2xl font-bold text-primary leading-snug">{card.title}</h2>
 
           {card.synonyms && (
-            <div className="text-xs text-accent font-mono">
+            <div className="text-sm text-accent font-mono">
               Eş anlamlılar: {card.synonyms}
             </div>
           )}
 
-          <p className="text-sm text-primary leading-relaxed">{card.meaning}</p>
+          <p className="text-base text-primary leading-relaxed">{card.meaning}</p>
 
-          <div className="pt-3 border-t border-subtle space-y-2 text-xs leading-relaxed">
+          <div className="pt-3 border-t border-subtle space-y-2 text-sm leading-relaxed">
             <div className="text-secondary">
               <strong className="text-primary">Örnek: </strong>
               {card.example}
@@ -421,19 +421,19 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
             <button
               type="button"
               onClick={() => handleUpdateCardStatus(card.id, 'Öğrenildi')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg border transition-colors ${
                 card.status === 'Öğrenildi' || card.status === 'Pekiştirildi'
                   ? 'bg-accent text-accent-fg border-accent'
                   : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
               }`}
             >
-              <Check className="w-3.5 h-3.5" />
+              <Check className="w-4 h-4" />
               Öğrendim
             </button>
             <button
               type="button"
               onClick={() => handleUpdateCardStatus(card.id, 'Tekrar Gerekli')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-lg border transition-colors ${
                 card.status === 'Tekrar Gerekli'
                   ? 'border-transparent'
                   : 'border-subtle bg-canvas text-secondary hover:bg-surface-hover'
@@ -444,7 +444,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                   : undefined
               }
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-4 h-4" />
               Tekrar Gerekli
             </button>
           </div>
@@ -452,10 +452,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
           <button
             type="button"
             onClick={onNextCard}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-accent hover:underline whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm font-medium text-accent hover:underline whitespace-nowrap"
           >
             Sıradaki Kartı Getir
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
       </article>
@@ -467,10 +467,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
       {/* Header & Top Production + Audit Controls */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted">
+          <p className="text-sm text-muted">
             Günlük 2 Kart Mikro Öğrenme · MEB LGS Deyim, TDK, İngilizce &amp; Hız-Tuzak Havuzu
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             LGS Cephaneliği
           </h1>
         </div>
@@ -479,7 +479,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
           <button
             type="button"
             onClick={handleStartAudit}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
           >
             <Eye className="w-4 h-4" />
             Geçmişi Denetle (5 Kartlık Hızlı Yoklama)
@@ -490,7 +490,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               setShowAddForm((v) => !v);
               setShowAiGenerator(false);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             Yeni Kart Ekle
@@ -501,7 +501,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               setShowAiGenerator((v) => !v);
               setShowAddForm(false);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
           >
             <Sparkles className="w-4 h-4" />
             YZ ile 5 Yeni Kart Üret
@@ -511,7 +511,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
       {bannerMessage && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          className="px-4 py-3 rounded-xl border text-base font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--success-soft)',
             color: 'var(--success)',
@@ -530,7 +530,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
           className="bg-surface border border-subtle rounded-xl p-6 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-primary">Yeni Cephanelik Kartı Ekle</h2>
+            <h2 className="text-lg font-bold text-primary">Yeni Cephanelik Kartı Ekle</h2>
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
@@ -542,11 +542,11 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">Kategori</label>
+              <label className="block text-sm font-medium text-secondary mb-1.5">Kategori</label>
               <select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value as ArsenalCategory)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               >
                 {ARSENAL_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -556,7 +556,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Başlık (Deyim / Kural / Kalıp / Kavram)
               </label>
               <input
@@ -565,14 +565,14 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="Örn: Kılı kırk yarmak veya pek çok / birçok"
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           </div>
 
           {newCategory === 'ingilizce' && (
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 LGS Eş Anlamlıları (Synonyms)
               </label>
               <input
@@ -580,13 +580,13 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                 value={newSynonyms}
                 onChange={(e) => setNewSynonyms(e.target.value)}
                 placeholder="Örn: rely on = trust = depend on"
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-secondary mb-1.5">
+            <label className="block text-sm font-medium text-secondary mb-1.5">
               Net Anlam / Kural / Kıyaslama
             </label>
             <textarea
@@ -595,13 +595,13 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               value={newMeaning}
               onChange={(e) => setNewMeaning(e.target.value)}
               placeholder="Anlamını veya doğru-yanlış kıyaslamasını kısaca yazın..."
-              className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Örnek Cümle / Soru Tuzağı
               </label>
               <input
@@ -609,11 +609,11 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                 value={newExample}
                 onChange={(e) => setNewExample(e.target.value)}
                 placeholder="Örnek kullanım veya kısa uygulama..."
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Kısa İpucu / Dikkat Noktası (Opsiyonel)
               </label>
               <input
@@ -621,7 +621,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                 value={newTip}
                 onChange={(e) => setNewTip(e.target.value)}
                 placeholder="Sık karıştırılan nokta..."
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           </div>
@@ -630,13 +630,13 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
             >
               İptal
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
             >
               Kartı Kaydet
             </button>
@@ -649,10 +649,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
         <section className="bg-surface border border-accent rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-primary">
+              <h2 className="text-lg font-bold text-primary">
                 YZ ile 5 Yeni MEB LGS Kartı Üret
               </h2>
-              <p className="text-xs text-secondary mt-0.5">
+              <p className="text-sm text-secondary mt-0.5">
                 Seçtiğin kategoride mevcut kartlarla çakışmayan 5 yeni kart üretilir, onayından sonra havuza eklenir.
               </p>
             </div>
@@ -669,7 +669,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
             <select
               value={aiGenCategory}
               onChange={(e) => setAiGenCategory(e.target.value as ArsenalCategory)}
-              className="flex-1 px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              className="flex-1 px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
             >
               {ARSENAL_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -681,7 +681,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               type="button"
               disabled={aiGenLoading}
               onClick={handleGenerateAiCards}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
               {aiGenLoading ? '5 Kart Üretiliyor...' : '5 Yeni Kart Üret'}
@@ -690,7 +690,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
           {aiGenError && (
             <div
-              className="px-3.5 py-2.5 rounded-lg text-xs flex items-start gap-2"
+              className="px-3.5 py-2.5 rounded-lg text-sm flex items-start gap-2"
               style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -700,22 +700,22 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
           {aiGenPreview && (
             <div className="pt-4 border-t border-subtle space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-primary">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-base font-bold text-primary">
                   Üretilen 5 Kart Önizlemesi ({ARSENAL_CATEGORY_META[aiGenCategory].shortLabel})
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setAiGenPreview(null)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                    className="px-3.5 py-1.5 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
                   >
                     Vazgeç
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmAiCards}
-                    className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                    className="px-4 py-1.5 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
                   >
                     Onayla ve Havuza Ekle
                   </button>
@@ -723,8 +723,8 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               </div>
               <div className="divide-y divide-[var(--border-subtle)] border border-subtle rounded-lg bg-canvas px-4">
                 {aiGenPreview.map((card, idx) => (
-                  <div key={idx} className="py-3 space-y-1 text-xs">
-                    <div className="text-sm font-semibold text-primary">{card.title}</div>
+                  <div key={idx} className="py-3 space-y-1 text-sm">
+                    <div className="text-base font-semibold text-primary">{card.title}</div>
                     {card.synonyms && (
                       <div className="text-accent font-mono">Eş anlamlı: {card.synonyms}</div>
                     )}
@@ -742,12 +742,12 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-lg font-bold text-primary">Günün Cephaneliği</h2>
-            <p className="text-xs text-muted">
+            <h2 className="text-xl font-bold text-primary">Günün Cephaneliği</h2>
+            <p className="text-sm text-muted">
               {formatTurkishDate(todayISO)} ({todayDayKey}) · Her gün 1 Deyim/Atasözü + 1 Günlük Bonus Kartı
             </p>
           </div>
-          <span className="text-xs text-muted">
+          <span className="text-sm text-muted">
             Bugünün bonus kategorisi:{' '}
             <strong className="text-primary">
               {ARSENAL_CATEGORY_META[bonusCategory].label}
@@ -772,33 +772,33 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
         {/* Top Summary Counters */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-5 border-b border-subtle">
           <div>
-            <div className="text-xs text-muted">Toplam Kart</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
+            <div className="text-sm text-muted">Toplam Kart</div>
+            <div className="text-3xl font-bold font-mono tabular-nums text-primary mt-1">
               {counts.total}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted">Öğrenildi</div>
+            <div className="text-sm text-muted">Öğrenildi</div>
             <div
-              className="text-2xl font-bold font-mono tabular-nums mt-1"
+              className="text-3xl font-bold font-mono tabular-nums mt-1"
               style={{ color: 'var(--info)' }}
             >
               {counts.learned}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted">Pekiştirildi (Yoklamadan Geçti)</div>
+            <div className="text-sm text-muted">Pekiştirildi (Yoklamadan Geçti)</div>
             <div
-              className="text-2xl font-bold font-mono tabular-nums mt-1"
+              className="text-3xl font-bold font-mono tabular-nums mt-1"
               style={{ color: 'var(--success)' }}
             >
               {counts.mastered}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted">Tekrar Gerekli</div>
+            <div className="text-sm text-muted">Tekrar Gerekli</div>
             <div
-              className="text-2xl font-bold font-mono tabular-nums mt-1"
+              className="text-3xl font-bold font-mono tabular-nums mt-1"
               style={{ color: 'var(--warning)' }}
             >
               {counts.needsReview}
@@ -809,8 +809,8 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
         {/* Filters */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-primary">Kontrol Tablosu</h2>
-            <p className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+            <h2 className="text-lg font-bold text-primary">Kontrol Tablosu</h2>
+            <p className="text-sm text-muted mt-0.5 font-mono tabular-nums">
               {filteredTableCards.length} kart listeleniyor
             </p>
           </div>
@@ -823,7 +823,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                 value={tableSearch}
                 onChange={(e) => setTableSearch(e.target.value)}
                 placeholder="Kart, anlam veya örnek ara..."
-                className="pl-9 pr-3 py-1.5 text-xs sm:text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
+                className="pl-9 pr-3 py-1.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
               />
             </div>
 
@@ -833,7 +833,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
               onChange={(e) =>
                 setTableCategoryFilter(e.target.value as 'Tümü' | ArsenalCategory)
               }
-              className="px-3 py-1.5 text-xs sm:text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              className="px-3 py-1.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary"
             >
               <option value="Tümü">Tüm Kategoriler</option>
               {ARSENAL_CATEGORIES.map((cat) => (
@@ -854,7 +854,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                 key={st}
                 type="button"
                 onClick={() => setTableStatusFilter(st)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                className={`px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors ${
                   active
                     ? 'bg-accent text-accent-fg border-accent'
                     : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
@@ -868,9 +868,9 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
         {/* Control Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
+          <table className="w-full text-left border-collapse text-base">
             <thead>
-              <tr className="border-b border-subtle text-xs text-muted">
+              <tr className="border-b border-subtle text-sm text-muted">
                 <th className="py-2.5 pr-3 font-medium">Başlık</th>
                 <th className="py-2.5 px-3 font-medium">Kategori</th>
                 <th className="py-2.5 px-3 font-medium">Durum</th>
@@ -885,7 +885,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {filteredTableCards.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-muted">
+                  <td colSpan={7} className="py-10 text-center text-base text-muted">
                     Seçili filtreye uygun kart bulunamadı.
                   </td>
                 </tr>
@@ -900,7 +900,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                             {card.title}
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-xs text-secondary whitespace-nowrap">
+                        <td className="py-3 px-3 text-sm text-secondary whitespace-nowrap">
                           {ARSENAL_CATEGORY_META[card.category].shortLabel}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -914,7 +914,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                               )
                             }
                             style={statusStyle(card.status)}
-                            className="px-2 py-1 rounded-md text-xs font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
+                            className="px-2.5 py-1 rounded-md text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
                           >
                             {ALL_STATUSES.map((st) => (
                               <option
@@ -930,13 +930,13 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                             ))}
                           </select>
                         </td>
-                        <td className="py-3 px-3 text-xs font-mono tabular-nums text-muted whitespace-nowrap">
+                        <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
                           {card.firstStudiedAt ? formatTurkishDate(card.firstStudiedAt) : '—'}
                         </td>
-                        <td className="py-3 px-3 text-xs font-mono tabular-nums text-muted whitespace-nowrap">
+                        <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
                           {card.lastAuditedAt ? formatTurkishDate(card.lastAuditedAt) : '—'}
                         </td>
-                        <td className="py-3 px-3 text-right text-xs font-mono tabular-nums font-semibold text-primary">
+                        <td className="py-3 px-3 text-right text-sm font-mono tabular-nums font-semibold text-primary">
                           {card.correctAuditCount}
                         </td>
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
@@ -945,13 +945,13 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                             onClick={() =>
                               setExpandedCardId(isExpanded ? null : card.id)
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-subtle text-secondary hover:text-primary hover:bg-surface-hover"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-sm font-medium rounded-md border border-subtle text-secondary hover:text-primary hover:bg-surface-hover"
                           >
                             {isExpanded ? 'Gizle' : 'Detay Gör'}
                             {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5" />
+                              <ChevronUp className="w-4 h-4" />
                             ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
+                              <ChevronDown className="w-4 h-4" />
                             )}
                           </button>
                         </td>
@@ -959,9 +959,9 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                       {isExpanded && (
                         <tr className="bg-canvas/70">
                           <td colSpan={7} className="p-4">
-                            <div className="space-y-2 text-xs sm:text-sm">
+                            <div className="space-y-2 text-sm sm:text-base">
                               {card.synonyms && (
-                                <div className="font-mono text-xs text-accent">
+                                <div className="font-mono text-sm text-accent">
                                   LGS Eş Anlamlıları: {card.synonyms}
                                 </div>
                               )}
@@ -984,9 +984,9 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteCustomCard(card.id)}
-                                    className="inline-flex items-center gap-1 text-xs text-muted hover:text-primary"
+                                    className="inline-flex items-center gap-1 text-sm text-muted hover:text-primary"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <Trash2 className="w-4 h-4" />
                                     Özel Kartı Sil
                                   </button>
                                 </div>
@@ -1022,10 +1022,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-medium text-muted">
+                <div className="text-sm font-medium text-muted">
                   Geçmişi Denetle · Sözlü / Öz Yoklama Modu
                 </div>
-                <h2 className="text-lg font-bold text-primary mt-0.5">
+                <h2 className="text-xl font-bold text-primary mt-0.5">
                   {isAuditComplete
                     ? 'Yoklama Tamamlandı'
                     : `Kart ${auditIndex + 1} / ${auditCards.length}`}
@@ -1043,7 +1043,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
             {auditUsingSampleNotice && (
               <div
-                className="px-3.5 py-2.5 rounded-lg text-xs"
+                className="px-3.5 py-2.5 rounded-lg text-sm"
                 style={{ backgroundColor: 'var(--info-soft)', color: 'var(--info)' }}
               >
                 Henüz "Öğrenildi" veya "Tekrar Gerekli" işaretlenmiş kartın olmadığı için havuzdan 5 örnek kart seçildi.
@@ -1053,10 +1053,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
             {/* Finished Summary Screen */}
             {isAuditComplete && auditSummary ? (
               <div className="py-6 text-center space-y-5">
-                <div className="text-2xl font-bold font-mono tabular-nums text-primary">
+                <div className="text-3xl font-bold font-mono tabular-nums text-primary">
                   {auditSummary.mastered}/{auditCards.length} Pekiştirildi
                 </div>
-                <p className="text-sm text-secondary max-w-md mx-auto leading-relaxed">
+                <p className="text-base text-secondary max-w-md mx-auto leading-relaxed">
                   {auditSummary.needsReview > 0
                     ? `${auditSummary.mastered} kart Pekiştirildi olarak kaydedildi, ${auditSummary.needsReview} kart bir sonraki yoklamada öncelikli çıkması için Tekrar Gerekli listesine alındı.`
                     : `Harika! Tüm ${auditSummary.mastered} kart Pekiştirildi olarak güncellendi ve doğru yoklama sayıları artırıldı.`}
@@ -1065,14 +1065,14 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                   <button
                     type="button"
                     onClick={handleStartAudit}
-                    className="px-4 py-2 text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover"
+                    className="px-4 py-2 text-base font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover"
                   >
                     Yeni 5 Kartlık Yoklama Başlat
                   </button>
                   <button
                     type="button"
                     onClick={() => setAuditOpen(false)}
-                    className="px-5 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                    className="px-5 py-2 text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
                   >
                     Kontrol Tablosuna Dön
                   </button>
@@ -1093,15 +1093,15 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
 
                   {/* Flashcard Front Face */}
                   <div className="p-6 rounded-xl bg-canvas border border-subtle space-y-3 text-center">
-                    <div className="text-xs text-muted">
+                    <div className="text-sm text-muted">
                       {ARSENAL_CATEGORY_META[auditCards[auditIndex].category].label} · Mevcut
                       Durum: {auditCards[auditIndex].status}
                     </div>
-                    <div className="text-2xl font-bold text-primary">
+                    <div className="text-3xl font-bold text-primary">
                       {auditCards[auditIndex].title}
                     </div>
                     {!auditRevealed && (
-                      <p className="text-xs text-secondary pt-2">
+                      <p className="text-sm text-secondary pt-2">
                         Önce zihninden veya sözlü olarak anlamını/kuralını söyle, ardından cevabı kontrol et.
                       </p>
                     )}
@@ -1110,9 +1110,9 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                   {/* Flashcard Back Face (Revealed) */}
                   {auditRevealed ? (
                     <div className="space-y-4">
-                      <div className="p-5 rounded-xl bg-canvas border border-subtle space-y-2.5 text-sm">
+                      <div className="p-5 rounded-xl bg-canvas border border-subtle space-y-2.5 text-base">
                         {auditCards[auditIndex].synonyms && (
-                          <div className="text-xs font-mono text-accent">
+                          <div className="text-sm font-mono text-accent">
                             Eş Anlamlılar: {auditCards[auditIndex].synonyms}
                           </div>
                         )}
@@ -1120,12 +1120,12 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                           <strong>Anlam / Kural: </strong>
                           {auditCards[auditIndex].meaning}
                         </div>
-                        <div className="text-secondary text-xs sm:text-sm leading-relaxed">
+                        <div className="text-secondary text-sm sm:text-base leading-relaxed">
                           <strong>Örnek: </strong>
                           {auditCards[auditIndex].example}
                         </div>
                         {auditCards[auditIndex].tip && (
-                          <div className="text-muted text-xs leading-relaxed">
+                          <div className="text-muted text-sm leading-relaxed">
                             <strong>İpucu: </strong>
                             {auditCards[auditIndex].tip}
                           </div>
@@ -1136,7 +1136,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                         <button
                           type="button"
                           onClick={() => handleAuditDecision(false)}
-                          className="py-3 px-4 text-sm font-semibold rounded-xl border transition-colors"
+                          className="py-3 px-4 text-base font-semibold rounded-xl border transition-colors"
                           style={{
                             backgroundColor: 'var(--warning-soft)',
                             color: 'var(--warning)',
@@ -1148,7 +1148,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                         <button
                           type="button"
                           onClick={() => handleAuditDecision(true)}
-                          className="py-3 px-4 text-sm font-semibold rounded-xl border transition-colors"
+                          className="py-3 px-4 text-base font-semibold rounded-xl border transition-colors"
                           style={{
                             backgroundColor: 'var(--success-soft)',
                             color: 'var(--success)',
@@ -1163,7 +1163,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                     <button
                       type="button"
                       onClick={() => setAuditRevealed(true)}
-                      className="w-full py-3.5 px-5 text-sm font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+                      className="w-full py-3.5 px-5 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
                     >
                       Anlamı / Cevabı Göster
                     </button>

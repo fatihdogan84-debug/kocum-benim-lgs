@@ -288,17 +288,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs text-muted">
+        <p className="text-sm text-muted">
           Kişiselleştirme, Gemini YZ Bağlantısı, Bulut Senkronizasyonu ve Veri Yönetimi
         </p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
           Ayarlar ve Tema Seçimi
         </h1>
       </div>
 
       {feedback && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          className="px-4 py-3 rounded-xl border text-base font-medium flex items-center gap-2"
           style={
             feedback.type === 'success'
               ? {
@@ -314,9 +314,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }
         >
           {feedback.type === 'success' ? (
-            <Check className="w-4 h-4 shrink-0" />
+            <Check className="w-5 h-5 shrink-0" />
           ) : (
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <AlertCircle className="w-5 h-5 shrink-0" />
           )}
           <span>{feedback.text}</span>
         </div>
@@ -326,13 +326,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-accent" />
-            <h2 className="text-base font-bold text-primary">
+            <KeyRound className="w-5 h-5 text-accent" />
+            <h2 className="text-lg font-bold text-primary">
               Gemini YZ API Anahtarı (Bu Cihaza Özel)
             </h2>
           </div>
           <span
-            className="text-xs font-medium"
+            className="text-sm font-medium"
             style={{
               color: savedApiKeyExists ? 'var(--success)' : 'var(--text-muted)',
             }}
@@ -341,7 +341,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
         </div>
 
-        <p className="text-xs text-secondary leading-relaxed">
+        <p className="text-sm text-secondary leading-relaxed">
           Gemini YZ Koç, Hızlı Metin Ayrıştırma, Yazılı Stratejisti ve LGS Cephaneliği kart üretimi doğrudan tarayıcından çalışır. Anahtarın{' '}
           <strong className="text-primary font-semibold">
             yalnızca bu cihazın tarayıcısında (localStorage)
@@ -357,7 +357,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => setApiKeyInput(e.target.value)}
               placeholder="AIza... ile başlayan Gemini API anahtarını yapıştır"
               autoComplete="off"
-              className="w-full pl-3.5 pr-10 py-2 text-sm font-mono rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+              className="w-full pl-3.5 pr-10 py-2.5 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
             />
             <button
               type="button"
@@ -371,7 +371,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+              className="px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
             >
               Anahtarı Kaydet
             </button>
@@ -379,7 +379,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={handleClearApiKey}
-                className="px-3 py-2 text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                className="px-3.5 py-2.5 text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
               >
                 Sil
               </button>
@@ -391,8 +391,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* 1. Theme Selector (4 Themes) */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex items-center gap-2">
-          <Palette className="w-4 h-4 text-accent" />
-          <h2 className="text-base font-bold text-primary">Görünüm Teması</h2>
+          <Palette className="w-5 h-5 text-accent" />
+          <h2 className="text-lg font-bold text-primary">Görünüm Teması</h2>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -421,8 +421,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                   {active && <Check className="w-4 h-4 text-accent" />}
                 </div>
-                <div className="text-sm font-bold text-primary">{t.name}</div>
-                <div className="text-xs text-muted mt-1 leading-snug">{t.desc}</div>
+                <div className="text-base font-bold text-primary">{t.name}</div>
+                <div className="text-sm text-muted mt-1 leading-snug">{t.desc}</div>
               </button>
             );
           })}
@@ -432,10 +432,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* 2. Weekly Goals & Pace Target Bands */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-5 bg-surface border border-subtle rounded-xl p-6 space-y-4">
-          <h2 className="text-base font-bold text-primary">Haftalık Genel Hedefler</h2>
+          <h2 className="text-lg font-bold text-primary">Haftalık Genel Hedefler</h2>
           <div className="space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1">
+              <label className="block text-sm font-medium text-secondary mb-1">
                 Haftalık Çalışma Süresi Hedefi (dk)
               </label>
               <input
@@ -443,11 +443,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 min={30}
                 value={data.settings.weeklyGoals.totalMinutes}
                 onChange={(e) => handleWeeklyGoalChange('totalMinutes', e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1">
+              <label className="block text-sm font-medium text-secondary mb-1">
                 Haftalık Soru Hedefi
               </label>
               <input
@@ -455,11 +455,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 min={10}
                 value={data.settings.weeklyGoals.totalQuestions}
                 onChange={(e) => handleWeeklyGoalChange('totalQuestions', e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1">
+              <label className="block text-sm font-medium text-secondary mb-1">
                 Haftalık Kitap Okuma Hedefi (sayfa)
               </label>
               <input
@@ -467,7 +467,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 min={10}
                 value={data.settings.weeklyGoals.readingPages}
                 onChange={(e) => handleWeeklyGoalChange('readingPages', e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           </div>
@@ -476,17 +476,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="lg:col-span-7 bg-surface border border-subtle rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-primary">
+              <h2 className="text-lg font-bold text-primary">
                 Ders Bazlı Hedef Hız Bantları (dk / soru)
               </h2>
-              <p className="text-xs text-muted mt-0.5">
+              <p className="text-sm text-muted mt-0.5">
                 Çalışma kayıtlarındaki hız rozetleri bu hedef değerlere göre hesaplanır.
               </p>
             </div>
             <button
               type="button"
               onClick={handleResetPaceTargets}
-              className="text-xs text-accent hover:underline whitespace-nowrap shrink-0"
+              className="text-sm text-accent hover:underline whitespace-nowrap shrink-0"
             >
               Varsayılana Dön
             </button>
@@ -498,7 +498,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={subj}
                 className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-canvas border border-subtle"
               >
-                <span className="text-xs sm:text-sm font-medium text-primary truncate">
+                <span className="text-sm sm:text-base font-medium text-primary truncate">
                   {subj}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -509,9 +509,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     max="5.0"
                     value={data.settings.paceTargets[subj] ?? 1.0}
                     onChange={(e) => handlePaceTargetChange(subj, e.target.value)}
-                    className="w-16 px-2 py-1 text-right text-sm font-mono tabular-nums rounded-md border border-subtle bg-surface text-primary"
+                    className="w-16 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-surface text-primary"
                   />
-                  <span className="text-xs text-muted">dk</span>
+                  <span className="text-sm text-muted">dk</span>
                 </div>
               </div>
             ))}
@@ -523,17 +523,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-primary">5 Sezonluk Yol Haritası</h2>
-            <p className="text-xs text-muted mt-0.5">
+            <h2 className="text-lg font-bold text-primary">5 Sezonluk Yol Haritası</h2>
+            <p className="text-sm text-muted mt-0.5">
               Etap isimlerini, alt başlıklarını ve tarih aralıklarını ihtiyacınıza göre düzenleyin.
             </p>
           </div>
           <button
             type="button"
             onClick={handleResetSeasons}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="w-4 h-4" />
             Varsayılan Tarihlere Dön
           </button>
         </div>
@@ -549,28 +549,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={season.name}
                 onChange={(e) => handleSeasonChange(season.id, 'name', e.target.value)}
                 aria-label="Sezon adı"
-                className="md:col-span-4 px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary"
+                className="md:col-span-4 px-3 py-2 text-base font-medium rounded-lg border border-subtle bg-canvas text-primary"
               />
               <input
                 type="text"
                 value={season.subtitle}
                 onChange={(e) => handleSeasonChange(season.id, 'subtitle', e.target.value)}
                 aria-label="Sezon alt başlığı"
-                className="md:col-span-4 px-3 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-secondary"
+                className="md:col-span-4 px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-secondary"
               />
               <input
                 type="date"
                 value={season.startDate}
                 onChange={(e) => handleSeasonChange(season.id, 'startDate', e.target.value)}
                 aria-label="Başlangıç tarihi"
-                className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="md:col-span-2 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
               <input
                 type="date"
                 value={season.endDate}
                 onChange={(e) => handleSeasonChange(season.id, 'endDate', e.target.value)}
                 aria-label="Bitiş tarihi"
-                className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="md:col-span-2 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           ))}
@@ -581,41 +581,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-accent" />
-            <h2 className="text-base font-bold text-primary">
+            <Database className="w-5 h-5 text-accent" />
+            <h2 className="text-lg font-bold text-primary">
               Veri Yönetimi, Bulut Hesabı ve Yedekleme
             </h2>
           </div>
 
           {/* Active Cloud / Local Account Bar */}
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             {syncMode === 'cloud' ? (
               <>
                 <span className="inline-flex items-center gap-1.5 text-secondary">
-                  <Cloud className="w-3.5 h-3.5 text-accent" />
-                  <span className="font-mono truncate max-w-[180px]">{userEmail}</span>
+                  <Cloud className="w-4 h-4 text-accent" />
+                  <span className="font-mono text-xs sm:text-sm truncate max-w-[210px]">{userEmail}</span>
                 </span>
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <LogOut className="w-4 h-4" />
                   <span>Çıkış Yap</span>
                 </button>
               </>
             ) : (
               <>
                 <span className="inline-flex items-center gap-1.5 text-muted">
-                  <Laptop className="w-3.5 h-3.5" />
+                  <Laptop className="w-4 h-4" />
                   <span>Yerel Önizleme Modu</span>
                 </span>
                 <button
                   type="button"
                   onClick={onSwitchToCloudLogin}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-accent bg-accent-soft text-accent font-medium hover:opacity-90"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-accent bg-accent-soft text-accent font-medium hover:opacity-90"
                 >
-                  <Cloud className="w-3.5 h-3.5" />
+                  <Cloud className="w-4 h-4" />
                   <span>Google ile Buluta Bağlan</span>
                 </button>
               </>
@@ -623,7 +623,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <p className="text-xs text-secondary leading-relaxed">
+        <p className="text-sm text-secondary leading-relaxed">
           {syncMode === 'cloud'
             ? 'Verilerin Firebase Firestore ortak çalışma alanında (kocumBenim/ortakAlan) öğrenci ve ebeveyn/koç cihazları arasında gerçek zamanlı senkronize edilir. İstediğin zaman JSON yedeği alabilir veya kayıtları temizleyip sıfırdan başlayabilirsin.'
             : 'Şu an çevrimdışı yerel moddasın; verilerin bu tarayıcıda (localStorage) saklanır. JSON yedeği alabilir veya Google hesabınla bulut senkronizasyonuna geçebilirsin.'}
@@ -633,7 +633,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onExportJSON}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
           >
             <Download className="w-4 h-4" />
             Verileri JSON Olarak Dışa Aktar
@@ -642,7 +642,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover transition-colors"
           >
             <Upload className="w-4 h-4" />
             JSON Yükle
@@ -661,7 +661,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               setCleanStep(0);
               setConfirmDemo(true);
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             Örnek Demo Verisi Yükle
@@ -673,7 +673,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               setConfirmDemo(false);
               setCleanStep(1);
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors"
           >
             <Trash2 className="w-4 h-4" />
             Gerçek Kullanıma Başla (Verileri Temizle)
@@ -683,21 +683,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Inline confirmation for Demo Load */}
         {confirmDemo && (
           <div className="p-4 rounded-xl bg-canvas border border-accent flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs sm:text-sm text-primary">
+            <div className="text-sm sm:text-base text-primary">
               Mevcut kayıtların yerine 1 haftalık 7. sınıf örnek demo verisi yüklenecek. Devam etmek istiyor musun?
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setConfirmDemo(false)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
               >
                 Vazgeç
               </button>
               <button
                 type="button"
                 onClick={executeDemoLoad}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
               >
                 Örnek Veriyi Yükle
               </button>
@@ -709,9 +709,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {cleanStep === 1 && (
           <div className="p-4 rounded-xl bg-canvas border border-accent space-y-3">
             <div className="flex items-start gap-2.5">
-              <ShieldAlert className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-              <div className="space-y-1.5 text-xs text-secondary leading-relaxed">
-                <div className="text-sm font-bold text-primary">
+              <ShieldAlert className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+              <div className="space-y-1.5 text-sm text-secondary leading-relaxed">
+                <div className="text-base font-bold text-primary">
                   1. Adım / 2 — Akıllı Sıfırlama Özeti
                 </div>
                 <p>
@@ -726,14 +726,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCleanStep(0)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
               >
                 Vazgeç
               </button>
               <button
                 type="button"
                 onClick={() => setCleanStep(2)}
-                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
               >
                 Devam Et (Son Onay)
               </button>
@@ -749,21 +749,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               borderColor: 'var(--warning)',
             }}
           >
-            <div className="text-xs sm:text-sm text-primary font-semibold">
+            <div className="text-sm sm:text-base text-primary font-semibold">
               2. Adım / 2 — Son Onay: Mevcut tüm kayıtlar kalıcı olarak silinecek ve sayfa yenilendiğinde örnek veriler bir daha otomatik yüklenmeyecek. Onaylıyor musun?
             </div>
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setCleanStep(0)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover"
+                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover"
               >
                 İptal
               </button>
               <button
                 type="button"
                 onClick={executeSmartReset}
-                className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
               >
                 Evet, Kalıcı Olarak Temizle
               </button>
@@ -775,8 +775,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {!isStandalone && (installPrompt || isIOS) && (
           <div className="pt-4 border-t border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
-              <Smartphone className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-              <div className="text-xs text-secondary leading-relaxed">
+              <Smartphone className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+              <div className="text-sm text-secondary leading-relaxed">
                 <div className="font-semibold text-primary">
                   Ana Ekrana Ekle (Uygulama Gibi Kullan)
                 </div>
@@ -796,7 +796,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={handleInstallPwa}
-                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 whitespace-nowrap shrink-0"
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 whitespace-nowrap shrink-0"
               >
                 Uygulamayı Yükle
               </button>

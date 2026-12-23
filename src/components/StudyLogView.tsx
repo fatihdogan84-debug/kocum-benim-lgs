@@ -357,18 +357,18 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
       {/* Header & Entry Mode Switcher */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted">Hız (Pace) & Hata Kök Nedeni Takibi</p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+          <p className="text-sm text-muted">Hız (Pace) & Hata Kök Nedeni Takibi</p>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Çalışma ve Okuma Kaydı
           </h1>
         </div>
 
         {/* Interactive segmented tabs */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-subtle self-start">
+        <div className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-subtle self-start max-w-full overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('form')}
-            className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'form'
                 ? 'bg-surface text-primary shadow-xs'
                 : 'text-secondary hover:text-primary'
@@ -379,25 +379,25 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           <button
             type="button"
             onClick={() => setActiveTab('ai-text')}
-            className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+            className={`px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
               activeTab === 'ai-text'
                 ? 'bg-surface text-primary shadow-xs'
                 : 'text-secondary hover:text-primary'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-accent" />
+            <Sparkles className="w-4 h-4 text-accent" />
             YZ Hızlı Metin
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('reading')}
-            className={`px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+            className={`px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
               activeTab === 'reading'
                 ? 'bg-surface text-primary shadow-xs'
                 : 'text-secondary hover:text-primary'
             }`}
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-4 h-4" />
             Okuma Rutini
           </button>
         </div>
@@ -405,7 +405,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
 
       {formFeedback && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          className="px-4 py-3 rounded-xl border text-base font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--success-soft)',
             color: 'var(--success)',
@@ -426,24 +426,24 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           >
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Tarih
                 </label>
                 <input
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Çalışma Türü
                 </label>
                 <select
                   value={studyType}
                   onChange={(e) => setStudyType(e.target.value as StudyType)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 >
                   {STUDY_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -453,13 +453,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Ders
                 </label>
                 <select
                   value={subject}
                   onChange={(e) => setSubject(e.target.value as Subject)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 >
                   {SUBJECTS.map((s) => (
                     <option key={s} value={s}>
@@ -471,7 +471,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Konu / Alt Başlık
               </label>
               <input
@@ -480,14 +480,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 placeholder="Örn: Rasyonel Sayılarla Çok Adımlı İşlemler veya Hücre Bölünmeleri"
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
               />
             </div>
 
             {/* Duration & Question Counts */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Süre (dk)
                 </label>
                 <input
@@ -495,11 +495,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   min={1}
                   value={durationMinutes}
                   onChange={(e) => setDurationMinutes(Math.max(1, Number(e.target.value) || 0))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Toplam Soru
                 </label>
                 <input
@@ -507,11 +507,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   min={0}
                   value={totalQuestions}
                   onChange={(e) => handleTotalQuestionsChange(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Doğru
                 </label>
                 <input
@@ -520,11 +520,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   max={totalQuestions}
                   value={correct}
                   onChange={(e) => setCorrect(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Yanlış
                 </label>
                 <input
@@ -533,11 +533,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   max={totalQuestions}
                   value={wrong}
                   onChange={(e) => handleWrongChange(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Boş
                 </label>
                 <input
@@ -546,7 +546,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   max={totalQuestions}
                   value={blank}
                   onChange={(e) => handleBlankChange(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
             </div>
@@ -554,17 +554,17 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             {/* Live Pace Evaluation Strip */}
             {livePace && (
               <div className="pt-4 border-t border-subtle flex flex-wrap items-center justify-between gap-3">
-                <div className="text-sm text-secondary">
+                <div className="text-base text-secondary">
                   Soru Başına Hız:{' '}
                   <span className="font-mono font-bold tabular-nums text-primary">
                     {livePace.minPerQ.toFixed(2)} dk/soru
                   </span>{' '}
-                  <span className="text-xs text-muted font-mono tabular-nums">
+                  <span className="text-sm text-muted font-mono tabular-nums">
                     ({livePace.secPerQ} sn/soru · {subject} hedefi ~{livePace.targetMinPerQ.toFixed(1)} dk)
                   </span>
                 </div>
                 <span
-                  className="px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap"
+                  className="px-2.5 py-1 rounded-md text-sm font-semibold whitespace-nowrap"
                   style={paceColorStyle(livePace.status)}
                 >
                   {livePace.label}
@@ -576,10 +576,10 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             {wrong > 0 && (
               <div className="pt-4 border-t border-subtle space-y-3">
                 <div>
-                  <div className="text-sm font-semibold text-primary">
+                  <div className="text-base font-semibold text-primary">
                     Hata Kök Nedeni Etiketleme
                   </div>
-                  <p className="text-xs text-muted mt-0.5">
+                  <p className="text-sm text-muted mt-0.5">
                     Yanlışların asıl sebebini işaretlemek hız ve doğruluk stratejisini netleştirir.
                   </p>
                 </div>
@@ -591,7 +591,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                         key={cause}
                         type="button"
                         onClick={() => toggleErrorCause(cause)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                        className={`px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors ${
                           selected
                             ? 'bg-accent text-accent-fg border-accent'
                             : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
@@ -605,10 +605,10 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 {/* Multi-select Lessons Learned */}
                 <div className="pt-3 border-t border-subtle space-y-3">
                   <div>
-                    <div className="text-sm font-semibold text-primary">
+                    <div className="text-base font-semibold text-primary">
                       Yanlıştan Çıkarılan Dersler (Çoklu Seçim)
                     </div>
-                    <p className="text-xs text-muted mt-0.5">
+                    <p className="text-sm text-muted mt-0.5">
                       Hazır maddelerden birden fazla seçebilir veya aşağıdan kendi özel notlarını art arda ekleyebilirsin.
                     </p>
                   </div>
@@ -621,7 +621,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                           key={preset}
                           type="button"
                           onClick={() => toggleLessonLearned(preset)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors text-left ${
+                          className={`px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors text-left ${
                             selected
                               ? 'bg-accent text-accent-fg border-accent'
                               : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
@@ -646,12 +646,12 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                         }
                       }}
                       placeholder="Özel ders maddesi yazıp Ekle'ye bas (Örn: Eksi işaretini dağıtırken kontrol et)"
-                      className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                      className="flex-1 min-w-0 px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
                     />
                     <button
                       type="button"
                       onClick={handleAddCustomLesson}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-4 h-4" />
                       Madde Ekle
@@ -661,7 +661,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   {/* Custom added items list */}
                   {lessonsLearned.some((item) => !PRESET_LESSONS_LEARNED.includes(item)) && (
                     <div className="space-y-1.5 pt-1">
-                      <div className="text-xs font-medium text-muted">
+                      <div className="text-sm font-medium text-muted">
                         Eklenen Özel Maddeler:
                       </div>
                       <div className="divide-y divide-[var(--border-subtle)] border border-subtle rounded-lg bg-canvas px-3">
@@ -670,7 +670,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                           .map((customItem) => (
                             <div
                               key={customItem}
-                              className="py-2 flex items-center justify-between gap-2 text-xs text-primary"
+                              className="py-2 flex items-center justify-between gap-2 text-sm text-primary"
                             >
                               <span>{customItem}</span>
                               <button
@@ -679,7 +679,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                                 aria-label="Özel maddeyi kaldır"
                                 className="p-1 text-muted hover:text-primary rounded"
                               >
-                                <X className="w-3.5 h-3.5" />
+                                <X className="w-4 h-4" />
                               </button>
                             </div>
                           ))}
@@ -688,7 +688,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   )}
 
                   {lessonsLearned.length > 0 && (
-                    <div className="text-xs text-muted font-mono tabular-nums">
+                    <div className="text-sm text-muted font-mono tabular-nums">
                       Seçili toplam {lessonsLearned.length} ders maddesi kaydedilecek.
                     </div>
                   )}
@@ -699,7 +699,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             <div className="pt-2 flex justify-end">
               <button
                 type="submit"
-                className="px-5 py-2.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+                className="px-5 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
               >
                 Çalışmayı Kaydet
               </button>
@@ -709,18 +709,18 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           {/* Built-in Stopwatch Card */}
           <aside className="lg:col-span-4 bg-surface border border-subtle rounded-xl p-6 space-y-5">
             <div>
-              <div className="text-xs text-muted">Dahili Süre Ölçer & Tam Ekran Odak</div>
-              <h2 className="text-base font-bold text-primary mt-0.5">Çalışma Kronometresi</h2>
-              <p className="text-xs text-secondary mt-1 leading-relaxed">
+              <div className="text-sm text-muted">Dahili Süre Ölçer & Tam Ekran Odak</div>
+              <h2 className="text-lg font-bold text-primary mt-0.5">Çalışma Kronometresi</h2>
+              <p className="text-sm text-secondary mt-1 leading-relaxed">
                 Başlat dediğinde dikkat dağıtıcı tüm menüler gizlenir ve tam ekran Odak Modu açılır. Bitirdiğinde süre otomatik forma aktarılır.
               </p>
             </div>
 
             <div className="py-6 text-center rounded-xl bg-canvas border border-subtle">
-              <div className="text-4xl font-bold font-mono tabular-nums tracking-tight text-primary">
+              <div className="text-4xl sm:text-5xl font-bold font-mono tabular-nums tracking-tight text-primary">
                 {formatTimer(timerSeconds)}
               </div>
-              <div className="text-xs text-muted mt-1.5">
+              <div className="text-sm text-muted mt-1.5">
                 {timerRunning ? 'Odak Modu aktif' : timerSeconds > 0 ? 'Duraklatıldı' : 'Hazır'}
               </div>
             </div>
@@ -729,7 +729,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
               <button
                 type="button"
                 onClick={handleStartFocusTimer}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
               >
                 <Play className="w-4 h-4" />
                 {timerSeconds > 0 ? 'Odak Moduna Dön' : 'Başlat'}
@@ -751,7 +751,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
               type="button"
               disabled={timerSeconds < 10}
               onClick={handleFinishAndTransferTimer}
-              className="w-full py-2 text-xs font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover disabled:opacity-45 transition-colors"
+              className="w-full py-2.5 text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover disabled:opacity-45 transition-colors"
             >
               Bitir &amp; Süreyi Forma Aktar ({Math.max(1, Math.round(timerSeconds / 60))} dk)
             </button>
@@ -763,8 +763,8 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
       {activeTab === 'ai-text' && (
         <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
           <div>
-            <h2 className="text-base font-bold text-primary">YZ Hızlı Metin Girişi</h2>
-            <p className="text-xs text-secondary mt-1">
+            <h2 className="text-lg font-bold text-primary">YZ Hızlı Metin Girişi</h2>
+            <p className="text-sm text-secondary mt-1">
               Yaptığın çalışmayı ve kitap okumanı tek cümlede yaz; Gemini verileri otomatik ayrıştırsın, onayladıktan sonra kayıtlara işlensin.
             </p>
           </div>
@@ -775,7 +775,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
               value={quickText}
               onChange={(e) => setQuickText(e.target.value)}
               placeholder="Örn: Bugün 45 dk matematik rasyonel sayılar 25 soru 3 yanlış işlem hatası, 30 sayfa Martı okudum."
-              className="w-full px-4 py-3 text-sm rounded-xl border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+              className="w-full px-4 py-3 text-base rounded-xl border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
@@ -785,14 +785,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                     'Bugün 45 dk matematik rasyonel sayılar 25 soru 3 yanlış işlem hatası, 30 sayfa kitap okudum.'
                   )
                 }
-                className="text-xs text-accent hover:underline"
+                className="text-sm text-accent hover:underline"
               >
                 Örnek metin doldur
               </button>
               <button
                 type="submit"
                 disabled={aiLoading || quickText.trim().length < 5}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
+                className="inline-flex items-center gap-2 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
               >
                 <Sparkles className="w-4 h-4" />
                 {aiLoading ? 'Ayrıştırılıyor...' : 'Metni Ayrıştır'}
@@ -802,14 +802,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
 
           {aiError && (
             <div
-              className="p-4 rounded-xl border text-sm flex items-start gap-2.5"
+              className="p-4 rounded-xl border text-base flex items-start gap-2.5"
               style={{
                 backgroundColor: 'var(--warning-soft)',
                 color: 'var(--warning)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <AlertCircle className="w-4 h-4 shrink-0 mt-1" />
               <span>{aiError}</span>
             </div>
           )}
@@ -817,21 +817,21 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           {parsedPreview && (
             <div className="pt-5 border-t border-subtle space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-bold text-primary">
+                <h3 className="text-base font-bold text-primary">
                   Onay Önizlemesi
                 </h3>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setParsedPreview(null)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                    className="px-3.5 py-1.5 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
                   >
                     İptal
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmParsedEntries}
-                    className="px-4 py-1.5 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                    className="px-4 py-1.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
                   >
                     Onayla ve Kaydet
                   </button>
@@ -843,20 +843,20 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   key={idx}
                   className="p-4 rounded-lg bg-canvas border border-subtle space-y-1.5"
                 >
-                  <div className="text-sm font-semibold text-primary">
+                  <div className="text-base font-semibold text-primary">
                     {entry.subject} — {entry.topic}
                   </div>
-                  <div className="text-xs text-secondary font-mono tabular-nums">
+                  <div className="text-sm text-secondary font-mono tabular-nums">
                     {entry.studyType} · {entry.durationMinutes} dk · {entry.totalQuestions} soru (
                     {entry.correct}D / {entry.wrong}Y / {entry.blank}B)
                   </div>
                   {entry.errorCauses.length > 0 && (
-                    <div className="text-xs text-muted">
+                    <div className="text-sm text-muted">
                       Hata kök nedeni: {entry.errorCauses.join(', ')}
                     </div>
                   )}
                   {getStudyLogLessons(entry).length > 0 && (
-                    <div className="text-xs text-secondary">
+                    <div className="text-sm text-secondary">
                       Çıkarılan dersler: {getStudyLogLessons(entry).join(' · ')}
                     </div>
                   )}
@@ -868,10 +868,10 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   key={idx}
                   className="p-4 rounded-lg bg-canvas border border-subtle space-y-1"
                 >
-                  <div className="text-sm font-semibold text-primary">
+                  <div className="text-base font-semibold text-primary">
                     Okuma: {entry.bookTitle}
                   </div>
-                  <div className="text-xs text-secondary font-mono tabular-nums">
+                  <div className="text-sm text-secondary font-mono tabular-nums">
                     {entry.pages} sayfa · {entry.durationMinutes} dk
                   </div>
                 </div>
@@ -889,15 +889,15 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             className="lg:col-span-6 bg-surface border border-subtle rounded-xl p-6 space-y-4"
           >
             <div>
-              <h2 className="text-base font-bold text-primary">Okuma ve Zihin Rutini</h2>
-              <p className="text-xs text-muted mt-0.5">
+              <h2 className="text-lg font-bold text-primary">Okuma ve Zihin Rutini</h2>
+              <p className="text-sm text-muted mt-0.5">
                 Düzenli kitap okuma paragraf anlama hızını ve yeni nesil soru yorum gücünü doğrudan artırır.
               </p>
             </div>
 
             {readFeedback && (
               <div
-                className="px-3 py-2 rounded-lg text-xs font-medium"
+                className="px-3.5 py-2.5 rounded-lg text-sm font-medium"
                 style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success)' }}
               >
                 {readFeedback}
@@ -906,18 +906,18 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Tarih
                 </label>
                 <input
                   type="date"
                   value={readDate}
                   onChange={(e) => setReadDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Kitap / Metin Adı
                 </label>
                 <input
@@ -926,14 +926,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   value={bookTitle}
                   onChange={(e) => setBookTitle(e.target.value)}
                   placeholder="Örn: Martı Jonathan Livingston"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Okunan Sayfa
                 </label>
                 <input
@@ -941,11 +941,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   min={1}
                   value={pages}
                   onChange={(e) => setPages(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1.5">
+                <label className="block text-sm font-medium text-secondary mb-1.5">
                   Süre (dk)
                 </label>
                 <input
@@ -953,13 +953,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   min={1}
                   value={readMinutes}
                   onChange={(e) => setReadMinutes(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Kısa Not (Opsiyonel)
               </label>
               <input
@@ -967,14 +967,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 value={readNotes}
                 onChange={(e) => setReadNotes(e.target.value)}
                 placeholder="Örn: Dikkatimi dağıtmadan tek oturuşta okudum."
-                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
               />
             </div>
 
             <div className="flex justify-end pt-1">
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+                className="px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
               >
                 Okuma Kaydını Ekle
               </button>
@@ -984,13 +984,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           {/* Recent Reading History */}
           <div className="lg:col-span-6 bg-surface border border-subtle rounded-xl p-6">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-bold text-primary">Son Okuma Kayıtları</h3>
-              <span className="text-xs font-mono tabular-nums text-muted">
+              <h3 className="text-lg font-bold text-primary">Son Okuma Kayıtları</h3>
+              <span className="text-sm font-mono tabular-nums text-muted">
                 Toplam {data.readingLogs.reduce((a, b) => a + b.pages, 0)} sayfa
               </span>
             </div>
             {data.readingLogs.length === 0 ? (
-              <p className="py-6 text-sm text-muted text-center">
+              <p className="py-6 text-base text-muted text-center">
                 Henüz okuma kaydı yok. Soldaki formdan ilk kaydını ekle.
               </p>
             ) : (
@@ -998,14 +998,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 {data.readingLogs.map((r) => (
                   <div key={r.id} className="py-3 flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-primary truncate">
+                      <div className="text-base font-semibold text-primary truncate">
                         {r.bookTitle}
                       </div>
-                      <div className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+                      <div className="text-sm text-muted mt-0.5 font-mono tabular-nums">
                         {formatTurkishDate(r.date)} · {r.pages} sayfa · {r.durationMinutes} dk
                       </div>
                       {r.notes && (
-                        <p className="text-xs text-secondary mt-1">{r.notes}</p>
+                        <p className="text-sm text-secondary mt-1">{r.notes}</p>
                       )}
                     </div>
                     <button
@@ -1028,8 +1028,8 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
       <section className="bg-surface border border-subtle rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-subtle">
           <div>
-            <h2 className="text-base font-bold text-primary">Çalışma Geçmişi ve Hız Kayıtları</h2>
-            <p className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+            <h2 className="text-lg font-bold text-primary">Çalışma Geçmişi ve Hız Kayıtları</h2>
+            <p className="text-sm text-muted mt-0.5 font-mono tabular-nums">
               {filteredStudyLogs.length} kayıt gösteriliyor
             </p>
           </div>
@@ -1041,13 +1041,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 placeholder="Konu veya not ara..."
-                className="pl-9 pr-3 py-1.5 text-xs sm:text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                className="pl-9 pr-3 py-1.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
               />
             </div>
             <select
               value={historyFilterSubject}
               onChange={(e) => setHistoryFilterSubject(e.target.value)}
-              className="px-3 py-1.5 text-xs sm:text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+              className="px-3 py-1.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
             >
               <option value="Tümü">Tüm Dersler</option>
               {SUBJECTS.map((s) => (
@@ -1060,7 +1060,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
         </div>
 
         {filteredStudyLogs.length === 0 ? (
-          <div className="py-10 text-center text-sm text-muted">
+          <div className="py-10 text-center text-base text-muted">
             Seçilen filtreye uygun çalışma kaydı bulunamadı.
           </div>
         ) : (
@@ -1078,30 +1078,30 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                   className="py-4 flex flex-col md:flex-row md:items-start justify-between gap-3"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted">
                       <span className="font-mono tabular-nums">{formatTurkishDate(log.date)}</span>
                       <span>·</span>
                       <span className="font-semibold text-primary">{log.subject}</span>
                       <span>·</span>
                       <span>{log.studyType}</span>
                     </div>
-                    <div className="text-sm font-semibold text-primary">{log.topic}</div>
+                    <div className="text-base font-semibold text-primary">{log.topic}</div>
                     {log.errorCauses.length > 0 && (
-                      <div className="text-xs text-secondary">
+                      <div className="text-sm text-secondary">
                         Hata kök nedeni: <span className="font-medium">{log.errorCauses.join(' / ')}</span>
                       </div>
                     )}
                     {getStudyLogLessons(log).length > 0 && (
-                      <p className="text-xs text-muted leading-relaxed">
+                      <p className="text-sm text-muted leading-relaxed">
                         Çıkarılan dersler: {getStudyLogLessons(log).join(' · ')}
                       </p>
                     )}
                   </div>
 
                   <div className="flex flex-wrap md:flex-col items-center md:items-end gap-2 shrink-0">
-                    <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-secondary">
+                    <div className="flex items-center gap-3 text-sm font-mono tabular-nums text-secondary">
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-muted" />
+                        <Clock className="w-4 h-4 text-muted" />
                         {log.durationMinutes} dk
                       </span>
                       {log.totalQuestions > 0 && (
@@ -1113,7 +1113,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                     <div className="flex items-center gap-2">
                       {pace && (
                         <span
-                          className="px-2 py-0.5 rounded-md text-xs font-medium font-mono tabular-nums"
+                          className="px-2.5 py-0.5 rounded-md text-sm font-medium font-mono tabular-nums"
                           style={paceColorStyle(pace.status)}
                         >
                           {pace.minPerQ.toFixed(2)} dk/s · {pace.label}
@@ -1146,10 +1146,10 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
         >
           {/* Top: Subject & Topic */}
           <div className="text-center max-w-2xl space-y-1.5">
-            <div className="text-xs sm:text-sm font-medium text-muted">
+            <div className="text-sm sm:text-base font-medium text-muted">
               Odak Modu · {studyType}
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-primary">
+            <h2 className="text-2xl sm:text-3xl font-bold text-primary">
               {subject}
               {topic.trim() ? ` — ${topic.trim()}` : ''}
             </h2>
@@ -1160,7 +1160,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             <div className="text-7xl sm:text-8xl md:text-9xl font-bold font-mono tabular-nums tracking-tight text-primary">
               {formatTimer(timerSeconds)}
             </div>
-            <div className="mt-4 text-sm text-secondary">
+            <div className="mt-4 text-base text-secondary">
               {timerRunning ? 'Süre işliyor' : 'Duraklatıldı'}
             </div>
           </div>
@@ -1170,7 +1170,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             <button
               type="button"
               onClick={() => setTimerRunning((r) => !r)}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-medium rounded-xl border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-medium rounded-xl border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
             >
               {timerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
               {timerRunning ? 'Duraklat' : 'Devam Et'}
@@ -1182,7 +1182,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 setTimerRunning(false);
                 setTimerSeconds(0);
               }}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-medium rounded-xl border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-medium rounded-xl border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-4 h-4" />
               Sıfırla
@@ -1191,7 +1191,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
             <button
               type="button"
               onClick={handleFinishAndTransferTimer}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
             >
               <Check className="w-4 h-4" />
               Bitir &amp; Süreyi Forma Aktar

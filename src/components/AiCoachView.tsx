@@ -23,6 +23,7 @@ import {
   getDayOfWeekKey,
 } from '../utils/calculations';
 import { aiService } from '../services/aiService';
+import { SimpleMarkdown } from './SimpleMarkdown';
 
 interface AiCoachViewProps {
   data: AppData;
@@ -236,21 +237,21 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted">
+          <p className="text-sm text-muted">
             Anonim Metrik Tabanlı Rehberlik · Hız, Hata Kök Nedeni ve Yazılı Stratejisi
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Gemini YZ Koç
           </h1>
         </div>
-        <div className="inline-flex items-center gap-1.5 text-xs text-muted">
+        <div className="inline-flex items-center gap-2 text-sm text-muted">
           <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
           <span>Kişisel kimlik bilgisi gönderilmez, yalnızca anonim çalışma verileri kullanılır.</span>
         </div>
       </div>
 
       {/* 4-Task Navigation Tabs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {(
           [
             {
@@ -298,8 +299,8 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
               <Icon
                 className={`w-4 h-4 mb-2 ${active ? 'text-accent' : 'text-muted'}`}
               />
-              <div className="text-sm font-bold text-primary leading-snug">{tab.title}</div>
-              <div className="text-xs text-muted mt-1">{tab.desc}</div>
+              <div className="text-base font-bold text-primary leading-snug">{tab.title}</div>
+              <div className="text-sm text-muted mt-1">{tab.desc}</div>
             </button>
           );
         })}
@@ -307,28 +308,28 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
 
       {errorMsg && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm flex items-start gap-2.5"
+          className="px-4 py-3 rounded-xl border text-base flex items-start gap-2.5"
           style={{
             backgroundColor: 'var(--warning-soft)',
             color: 'var(--warning)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {successMsg && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          className="px-4 py-3 rounded-xl border text-base font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--success-soft)',
             color: 'var(--success)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <Check className="w-4 h-4 shrink-0" />
+          <Check className="w-5 h-5 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
@@ -338,10 +339,10 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
         <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-primary">
+              <h2 className="text-lg font-bold text-primary">
                 Haftalık Strateji ve Hız Raporu
               </h2>
-              <p className="text-xs text-secondary mt-1">
+              <p className="text-sm text-secondary mt-1">
                 Son 14 günün çalışma kayıtları, soru başına hız, hata kök nedenleri, yaklaşan yazılılar ve günlük enerji skorları üzerinden{' '}
                 {data.role === 'coach' ? 'ebeveyn/koç' : 'öğrenci'} perspektifiyle değerlendirme üretir.
               </p>
@@ -350,7 +351,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
               type="button"
               disabled={reportLoading}
               onClick={handleGenerateReport}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4" />
               {reportLoading ? 'Analiz Ediliyor...' : 'Strateji Raporu Üret'}
@@ -358,11 +359,11 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
           </div>
 
           {reportText ? (
-            <div className="pt-4 border-t border-subtle whitespace-pre-wrap text-sm text-primary leading-relaxed">
-              {reportText}
+            <div className="pt-5 border-t border-subtle text-primary">
+              <SimpleMarkdown content={reportText} />
             </div>
           ) : (
-            <div className="py-10 text-center border-t border-subtle text-sm text-muted">
+            <div className="py-10 text-center border-t border-subtle text-base text-muted">
               Mevcut verilerine göre kişiselleştirilmiş hız, hata ve enerji değerlendirmesi almak için yukarıdaki butona tıkla.
             </div>
           )}
@@ -373,10 +374,10 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
       {activeTab === 'weekly-plan' && (
         <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
           <div>
-            <h2 className="text-base font-bold text-primary">
+            <h2 className="text-lg font-bold text-primary">
               Gelecek Hafta Program Taslağı (Sınav Haftası Duyarlı)
             </h2>
-            <p className="text-xs text-secondary mt-1">
+            <p className="text-sm text-secondary mt-1">
               Eksik konuları, hız darboğazlarını, seçtiğin dinlenme gününü ({data.weeklyRestDayKeys.join(', ') || 'Belirtilmedi'}) ve yaklaşan {upcomingExams.length} okul yazılısını dikkate alarak dengeli bir haftalık taslak üretir.
             </p>
           </div>
@@ -387,12 +388,12 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
               value={customPlanNote}
               onChange={(e) => setCustomPlanNote(e.target.value)}
               placeholder="İsteğe bağlı ek not (Örn: Çarşamba basketbol antrenmanım var, o gün hafif olsun)"
-              className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+              className="flex-1 min-w-0 px-3.5 py-2.5 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
             />
             <button
               type="submit"
               disabled={planLoading}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4" />
               {planLoading ? 'Taslak Hazırlanıyor...' : 'Taslak Oluştur'}
@@ -401,12 +402,14 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
 
           {draftPlan && (
             <div className="pt-4 border-t border-subtle space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-sm text-secondary leading-relaxed">{draftPlan.rationale}</p>
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div className="min-w-0 flex-1 text-secondary">
+                  <SimpleMarkdown content={draftPlan.rationale} />
+                </div>
                 <button
                   type="button"
                   onClick={handleImportWeeklyPlan}
-                  className="px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+                  className="px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
                 >
                   Haftalık Planlayıcıya Aktar
                 </button>
@@ -416,16 +419,18 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                 {draftPlan.tasks.map((task, idx) => (
                   <div
                     key={idx}
-                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                   >
                     <div>
-                      <div className="text-sm font-medium text-primary">{task.title}</div>
-                      <div className="text-xs text-muted mt-0.5">
+                      <div className="text-base font-medium text-primary">
+                        <SimpleMarkdown content={task.title} inline />
+                      </div>
+                      <div className="text-sm text-muted mt-0.5">
                         {task.day} · {task.subject}
                         {task.isWrittenExamPrep ? ' · Yazılı Hazırlık' : ''}
                       </div>
                     </div>
-                    <div className="text-xs font-mono tabular-nums text-secondary shrink-0">
+                    <div className="text-sm font-mono tabular-nums text-secondary shrink-0">
                       {task.estimatedMinutes} dk
                       {task.targetQuestions ? ` · ${task.targetQuestions} soru` : ''}
                     </div>
@@ -441,16 +446,16 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
       {activeTab === 'exam-strategist' && (
         <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
           <div>
-            <h2 className="text-base font-bold text-primary">
+            <h2 className="text-lg font-bold text-primary">
               Yazılı Hazırlık Stratejisti (MEB Açık Uçlu Formatı)
             </h2>
-            <p className="text-xs text-secondary mt-1">
+            <p className="text-sm text-secondary mt-1">
               Yaklaşan yazılıları seç; kalan günleri konu özeti, MEB örnek senaryo çözümü ve yanlış tekrarlarına bölen gün gün strateji üretelim.
             </p>
           </div>
 
           {upcomingExams.length === 0 ? (
-            <p className="py-6 text-sm text-muted text-center border-t border-subtle">
+            <p className="py-6 text-base text-muted text-center border-t border-subtle">
               Takvimde yaklaşan okul yazılısı bulunmuyor. Önce Okul Yazılıları modülünden yazılı ekleyin.
             </p>
           ) : (
@@ -480,10 +485,10 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                         className="mt-1 rounded accent-[var(--accent)]"
                       />
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-primary">
+                        <div className="text-base font-semibold text-primary">
                           {exam.subject} — {exam.examName}
                         </div>
-                        <div className="text-xs text-muted font-mono tabular-nums mt-0.5">
+                        <div className="text-sm text-muted font-mono tabular-nums mt-0.5">
                           {formatTurkishDate(exam.date)} · Öncelik: {exam.priority}
                         </div>
                       </div>
@@ -497,7 +502,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                   type="button"
                   disabled={examPlanLoading || selectedExamIds.length === 0}
                   onClick={handleGenerateExamStrategy}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50"
                 >
                   <Sparkles className="w-4 h-4" />
                   {examPlanLoading ? 'Strateji Üretiliyor...' : 'Gün Gün Yazılı Planı Üret'}
@@ -508,12 +513,14 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
 
           {examPlanResult && (
             <div className="pt-4 border-t border-subtle space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-sm text-secondary">{examPlanResult.strategySummary}</p>
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div className="min-w-0 flex-1 text-secondary">
+                  <SimpleMarkdown content={examPlanResult.strategySummary} />
+                </div>
                 <button
                   type="button"
                   onClick={handleImportExamStrategy}
-                  className="px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+                  className="px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
                 >
                   Yazılılara ve Haftalık Plana Aktar
                 </button>
@@ -522,16 +529,20 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                 {examPlanResult.examPlans.map((ep) => (
                   <div
                     key={ep.examId}
-                    className="p-4 rounded-lg bg-canvas border border-subtle space-y-2"
+                    className="p-4 rounded-lg bg-canvas border border-subtle space-y-2.5"
                   >
-                    <div className="text-sm font-bold text-primary">{ep.examLabel}</div>
+                    <div className="text-base font-bold text-primary">
+                      <SimpleMarkdown content={ep.examLabel} inline />
+                    </div>
                     <div className="divide-y divide-[var(--border-subtle)]">
                       {ep.steps.map((st, idx) => (
-                        <div key={idx} className="py-2 text-xs">
+                        <div key={idx} className="py-2.5 text-sm">
                           <div className="font-mono tabular-nums text-muted">
                             {formatTurkishDate(st.date)} · {st.focusType} · {st.estimatedMinutes} dk
                           </div>
-                          <div className="text-primary font-medium mt-0.5">{st.title}</div>
+                          <div className="text-primary font-medium mt-0.5">
+                            <SimpleMarkdown content={st.title} inline />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -548,8 +559,8 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
         <section className="bg-surface border border-subtle rounded-xl p-6 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3 pb-3 border-b border-subtle">
             <div>
-              <h2 className="text-base font-bold text-primary">Koçla Danış</h2>
-              <p className="text-xs text-muted mt-0.5">
+              <h2 className="text-lg font-bold text-primary">Koçla Danış</h2>
+              <p className="text-sm text-muted mt-0.5">
                 Mevcut hız, hata kök nedenleri ve yazılı takvimine göre kişiselleştirilmiş sohbet
               </p>
             </div>
@@ -557,18 +568,18 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
               <button
                 type="button"
                 onClick={handleClearChat}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted hover:text-primary rounded-lg hover:bg-surface-hover"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-muted hover:text-primary rounded-lg hover:bg-surface-hover"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-4 h-4" />
                 Sohbeti Temizle
               </button>
             )}
           </div>
 
-          <div className="min-h-[280px] max-h-[440px] overflow-y-auto space-y-3 pr-1">
+          <div className="min-h-[300px] max-h-[480px] overflow-y-auto space-y-3.5 pr-1">
             {data.coachChatHistory.length === 0 ? (
-              <div className="py-8 text-center space-y-3">
-                <p className="text-sm text-secondary">
+              <div className="py-8 text-center space-y-3.5">
+                <p className="text-base text-secondary">
                   Çalışma tempon, matematik hızın veya yaklaşan yazılıların hakkında soru sorabilirsin.
                 </p>
                 <div className="flex flex-wrap justify-center gap-2">
@@ -581,7 +592,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                       key={prompt}
                       type="button"
                       onClick={() => setChatInput(prompt)}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors text-left"
+                      className="px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors text-left"
                     >
                       {prompt}
                     </button>
@@ -595,19 +606,22 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                   className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`max-w-[88%] rounded-xl px-4 py-3.5 ${
                       msg.role === 'user'
                         ? 'bg-accent text-accent-fg'
                         : 'bg-canvas border border-subtle text-primary'
                     }`}
                   >
-                    {msg.text}
+                    <SimpleMarkdown
+                      content={msg.text}
+                      tone={msg.role === 'user' ? 'inverted' : 'default'}
+                    />
                   </div>
                 </div>
               ))
             )}
             {chatLoading && (
-              <div className="text-xs text-muted px-2">Koç yanıt hazırlıyor...</div>
+              <div className="text-sm text-muted px-2">Koç yanıt hazırlıyor...</div>
             )}
           </div>
 
@@ -617,12 +631,12 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               placeholder="Koça bir soru sor..."
-              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+              className="flex-1 min-w-0 px-3.5 py-2.5 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
             />
             <button
               type="submit"
               disabled={chatLoading || !chatInput.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />
               Gönder

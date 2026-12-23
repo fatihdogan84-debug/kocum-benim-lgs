@@ -28,6 +28,7 @@ import {
   SUBJECTS,
 } from '../utils/calculations';
 import { aiService } from '../services/aiService';
+import { SimpleMarkdown } from './SimpleMarkdown';
 
 interface WrittenExamsViewProps {
   data: AppData;
@@ -338,8 +339,8 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted">MEB Açık Uçlu Sınav Formatı & Gün Gün Hazırlık</p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+          <p className="text-sm text-muted">MEB Açık Uçlu Sınav Formatı & Gün Gün Hazırlık</p>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Okul Yazılıları ve Çalışma Programı
           </h1>
         </div>
@@ -354,7 +355,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                   selectedForAi.length ? selectedForAi : upcomingExams.map((e) => e.id)
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
               {aiLoading
@@ -367,7 +368,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             Yeni Yazılı Ekle
@@ -377,7 +378,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
       {bannerMessage && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          className="px-4 py-3 rounded-xl border text-base font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--success-soft)',
             color: 'var(--success)',
@@ -391,14 +392,14 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
       {aiError && (
         <div
-          className="px-4 py-3 rounded-xl border text-sm flex items-start gap-2"
+          className="px-4 py-3 rounded-xl border text-base flex items-start gap-2"
           style={{
             backgroundColor: 'var(--warning-soft)',
             color: 'var(--warning)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <AlertCircle className="w-4 h-4 shrink-0 mt-1" />
           <span>{aiError}</span>
         </div>
       )}
@@ -406,32 +407,35 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
       {/* AI Generated Written Exam Plan Preview */}
       {aiPlanPreview && (
         <section className="bg-surface border border-accent rounded-xl p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-primary">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0 flex-1">
+              <h2 className="text-lg font-bold text-primary">
                 YZ Yazılı Çalışma Programı Önerisi
               </h2>
-              <p className="text-xs text-secondary mt-1">{aiPlanPreview.strategySummary}</p>
+              <SimpleMarkdown
+                content={aiPlanPreview.strategySummary}
+                className="text-secondary"
+              />
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setAiPlanPreview(null)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
               >
                 Kapat
               </button>
               <button
                 type="button"
                 onClick={() => handleApplyAiExamPlan(false)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-accent text-accent hover:bg-accent-soft"
+                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-accent text-accent hover:bg-accent-soft"
               >
                 Sadece Yazılıya Ekle
               </button>
               <button
                 type="button"
                 onClick={() => handleApplyAiExamPlan(true)}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                className="px-3.5 py-1.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
               >
                 Yazılı + Haftalık Plana Aktar
               </button>
@@ -444,14 +448,18 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 key={plan.examId}
                 className="p-4 rounded-lg bg-canvas border border-subtle space-y-2.5"
               >
-                <div className="text-sm font-bold text-primary">{plan.examLabel}</div>
+                <div className="text-base font-bold text-primary">
+                  <SimpleMarkdown content={plan.examLabel} inline />
+                </div>
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {plan.steps.map((st, idx) => (
-                    <div key={idx} className="py-2 text-xs space-y-0.5">
+                    <div key={idx} className="py-2.5 text-sm space-y-1">
                       <div className="font-mono tabular-nums text-muted">
                         {formatTurkishDate(st.date)} · {st.focusType} · {st.estimatedMinutes} dk
                       </div>
-                      <div className="text-primary font-medium">{st.title}</div>
+                      <div className="text-primary font-medium text-base">
+                        <SimpleMarkdown content={st.title} inline />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -467,14 +475,14 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
           onSubmit={handleAddExam}
           className="bg-surface border border-subtle rounded-xl p-6 space-y-4"
         >
-          <div className="text-sm font-bold text-primary">Yeni Okul Yazılısı Ekle</div>
+          <div className="text-base font-bold text-primary">Yeni Okul Yazılısı Ekle</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">Ders</label>
+              <label className="block text-sm font-medium text-secondary mb-1.5">Ders</label>
               <select
                 value={subject}
                 onChange={(e) => setSubject(e.target.value as Subject)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               >
                 {SUBJECTS.map((s) => (
                   <option key={s} value={s}>
@@ -484,7 +492,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Yazılı Adı
               </label>
               <input
@@ -493,11 +501,11 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 value={examName}
                 onChange={(e) => setExamName(e.target.value)}
                 placeholder="Örn: 1. Dönem 2. Yazılı"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Yazılı Tarihi
               </label>
               <input
@@ -505,15 +513,15 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 required
                 value={examDate}
                 onChange={(e) => setExamDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">Dönem</label>
+              <label className="block text-sm font-medium text-secondary mb-1.5">Dönem</label>
               <select
                 value={term}
                 onChange={(e) => setTerm(e.target.value as ExamTerm)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               >
                 {TERMS.map((t) => (
                   <option key={t} value={t}>
@@ -526,7 +534,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
             <div className="sm:col-span-7">
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Sınav Kapsamı / Konular (virgülle ayırın)
               </label>
               <input
@@ -534,15 +542,15 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 value={topicsInput}
                 onChange={(e) => setTopicsInput(e.target.value)}
                 placeholder="Örn: Rasyonel Sayılar, Cebirsel İfadeler, Örüntüler"
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
               />
             </div>
             <div className="sm:col-span-3">
-              <label className="block text-xs font-medium text-secondary mb-1.5">Öncelik</label>
+              <label className="block text-sm font-medium text-secondary mb-1.5">Öncelik</label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as ExamPriority)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               >
                 {PRIORITIES.map((p) => (
                   <option key={p} value={p}>
@@ -552,7 +560,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
               </select>
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Hedef Not
               </label>
               <input
@@ -561,7 +569,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 max={100}
                 value={targetGrade}
                 onChange={(e) => setTargetGrade(Number(e.target.value) || 0)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           </div>
@@ -570,13 +578,13 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
             >
               İptal
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
             >
               Yazılıyı Kaydet
             </button>
@@ -593,7 +601,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 key={t}
                 type="button"
                 onClick={() => setTermFilter(t)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                   termFilter === t
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
@@ -610,7 +618,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                   statusFilter === st
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
@@ -623,7 +631,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
         </div>
 
         {completedSummary && (
-          <div className="text-xs text-secondary flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="text-sm text-secondary flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               Tamamlanan Yazılı Ortalaması:{' '}
               <strong className="font-mono tabular-nums text-primary">
@@ -643,13 +651,13 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
       {/* Written Exams List */}
       {filteredExams.length === 0 ? (
         <div className="bg-surface border border-subtle rounded-xl p-10 text-center space-y-3">
-          <p className="text-sm text-secondary">
+          <p className="text-base text-secondary">
             Seçili filtrede kayıtlı okul yazılısı bulunmuyor.
           </p>
           <button
             type="button"
             onClick={() => setShowAddForm(true)}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+            className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
           >
             İlk Yazılıyı Ekle
           </button>
@@ -670,7 +678,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 {/* Top Header Row */}
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
                   <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
                       {!isCompleted && (
                         <label className="inline-flex items-center gap-1.5 cursor-pointer text-secondary">
                           <input
@@ -695,10 +703,10 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                       <span>·</span>
                       <span>Öncelik: {exam.priority}</span>
                     </div>
-                    <h2 className="text-lg font-bold text-primary">
+                    <h2 className="text-xl font-bold text-primary">
                       {exam.subject} — {exam.examName}
                     </h2>
-                    <p className="text-xs text-secondary">
+                    <p className="text-sm text-secondary">
                       Kapsam: {exam.topics.join(' · ')}
                     </p>
                   </div>
@@ -707,10 +715,10 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                   <div className="flex flex-wrap items-center gap-3 shrink-0">
                     {isCompleted ? (
                       <div className="text-right font-mono tabular-nums">
-                        <div className="text-xs text-muted">Alınan / Hedef Not</div>
-                        <div className="text-lg font-bold text-primary">
+                        <div className="text-sm text-muted">Alınan / Hedef Not</div>
+                        <div className="text-xl font-bold text-primary">
                           <span style={{ color: 'var(--success)' }}>{exam.actualGrade}</span>
-                          <span className="text-sm font-normal text-muted">
+                          <span className="text-base font-normal text-muted">
                             {' '}
                             / {exam.targetGrade}
                           </span>
@@ -719,7 +727,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                     ) : (
                       <div className="text-right font-mono tabular-nums">
                         <div
-                          className="text-sm font-bold"
+                          className="text-base font-bold"
                           style={{
                             color: daysLeft <= 4 ? 'var(--warning)' : 'var(--accent-text)',
                           }}
@@ -730,7 +738,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                             ? 'Bugün'
                             : `${Math.abs(daysLeft)} gün geçti`}
                         </div>
-                        <div className="text-xs text-muted">Hedef: {exam.targetGrade}</div>
+                        <div className="text-sm text-muted">Hedef: {exam.targetGrade}</div>
                       </div>
                     )}
 
@@ -747,7 +755,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
                 {/* Progress Bar & Actions */}
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <span className="text-secondary font-medium">
                       Yazılı Hazırlık Programı ({exam.steps.filter((s) => s.completed).length}/
                       {exam.steps.length} adım)
@@ -767,7 +775,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                 {/* Study Steps List */}
                 <div className="pt-2 border-t border-subtle space-y-2">
                   {exam.steps.length === 0 ? (
-                    <p className="text-xs text-muted py-2">
+                    <p className="text-sm text-muted py-2">
                       Bu yazılı için henüz çalışma adımı eklenmemiş. Aşağıdan manuel adım ekle veya YZ ile gün gün program oluştur.
                     </p>
                   ) : (
@@ -784,21 +792,21 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                           >
                             {step.completed ? (
                               <CheckCircle2
-                                className="w-4 h-4 shrink-0 mt-0.5"
+                                className="w-5 h-5 shrink-0 mt-0.5"
                                 style={{ color: 'var(--success)' }}
                               />
                             ) : (
-                              <Circle className="w-4 h-4 shrink-0 mt-0.5 text-muted" />
+                              <Circle className="w-5 h-5 shrink-0 mt-0.5 text-muted" />
                             )}
                             <div className="min-w-0">
                               <span
-                                className={`text-sm ${
+                                className={`text-base ${
                                   step.completed ? 'line-through text-muted' : 'text-primary'
                                 }`}
                               >
                                 {step.title}
                               </span>
-                              <span className="ml-2 text-xs font-mono tabular-nums text-muted">
+                              <span className="ml-2 text-sm font-mono tabular-nums text-muted">
                                 {formatTurkishDate(step.date)}
                               </span>
                             </div>
@@ -809,7 +817,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                             aria-label="Adımı sil"
                             className="p-1 text-muted hover:text-primary shrink-0"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       ))}
@@ -827,7 +835,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                           [exam.id]: e.target.value,
                         }))
                       }
-                      className="sm:w-36 px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                      className="sm:w-40 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
                     />
                     <input
                       type="text"
@@ -845,12 +853,12 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                         }
                       }}
                       placeholder="Yeni hazırlık adımı (Örn: MEB örnek senaryo & açık uçlu soru çözümü)"
-                      className="flex-1 min-w-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
+                      className="flex-1 min-w-0 px-3 py-2 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
                     />
                     <button
                       type="button"
                       onClick={() => handleAddStep(exam.id)}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover whitespace-nowrap shrink-0"
                     >
                       Adım Ekle
                     </button>
@@ -865,17 +873,17 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                             type="button"
                             disabled={aiLoading}
                             onClick={() => handleGenerateAiExamPlan([exam.id])}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-accent hover:bg-accent-soft transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle text-accent hover:bg-accent-soft transition-colors"
                           >
-                            <Sparkles className="w-3.5 h-3.5" />
+                            <Sparkles className="w-4 h-4" />
                             Bu Yazılı İçin YZ Planı
                           </button>
                           <button
                             type="button"
                             onClick={() => handleTransferExamStepsToPlanner(exam)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors"
                           >
-                            <CalendarPlus className="w-3.5 h-3.5" />
+                            <CalendarPlus className="w-4 h-4" />
                             Adımları Haftalık Plana Aktar
                           </button>
                         </>
@@ -884,7 +892,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
                     {/* Enter or update Actual Grade */}
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-muted">
+                      <span className="text-sm text-muted">
                         {isCompleted ? 'Notu Güncelle:' : 'Sınav Sonrası Not Gir:'}
                       </span>
                       <input
@@ -902,12 +910,12 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                             [exam.id]: e.target.value,
                           }))
                         }
-                        className="w-20 px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+                        className="w-24 px-2.5 py-1.5 text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
                       />
                       <button
                         type="button"
                         onClick={() => handleSaveGrade(exam.id)}
-                        className="px-2.5 py-1 text-xs font-medium rounded-md bg-accent hover:bg-accent-hover text-accent-fg"
+                        className="px-3 py-1.5 text-sm font-medium rounded-md bg-accent hover:bg-accent-hover text-accent-fg"
                       >
                         Kaydet
                       </button>

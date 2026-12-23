@@ -346,23 +346,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Role contextual welcome & primary quick action */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted">
+          <p className="text-sm text-muted">
             {formatTurkishDate(todayISO)} ·{' '}
             {isCoach ? 'Ebeveyn / Koç Değerlendirme Paneli' : 'Öğrenci Günlük Odak Paneli'}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             {isCoach
               ? 'Strateji, Hız ve İstikrar Özeti'
               : 'Bugünün Odağı ve Sezon İlerlemesi'}
           </h1>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {isCoach ? (
             <>
               <button
                 type="button"
                 onClick={onQuickExport}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-base font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" />
                 JSON Yedek Al
@@ -370,7 +370,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('planner')}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
               >
                 Programı Düzenle
                 <ArrowRight className="w-4 h-4" />
@@ -380,7 +380,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('study-log')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               Hızlı Çalışma Kaydı
@@ -392,27 +392,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* 4-Column Weekly KPI Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-xs text-muted">Son 7 Gün Çalışma</div>
+          <div className="text-sm text-muted">Son 7 Gün Çalışma</div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono tabular-nums text-primary">
+            <span className="text-3xl font-bold font-mono tabular-nums text-primary">
               {weeklyMetrics.totalMinutes}
             </span>
-            <span className="text-sm text-secondary">dk</span>
+            <span className="text-base text-secondary">dk</span>
           </div>
-          <div className="mt-1.5 text-xs text-muted font-mono tabular-nums">
+          <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
             {weeklyMetrics.totalQuestions} soru · Hedef {data.settings.weeklyGoals.totalMinutes} dk
           </div>
         </div>
 
         <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-xs text-muted">Ortalama Soru Hızı</div>
+          <div className="text-sm text-muted">Ortalama Soru Hızı</div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono tabular-nums text-primary">
+            <span className="text-3xl font-bold font-mono tabular-nums text-primary">
               {weeklyMetrics.avgPace !== null ? weeklyMetrics.avgPace.toFixed(2) : '—'}
             </span>
-            <span className="text-sm text-secondary">dk / soru</span>
+            <span className="text-base text-secondary">dk / soru</span>
           </div>
-          <div className="mt-1.5 text-xs text-muted font-mono tabular-nums">
+          <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
             {weeklyMetrics.avgPace !== null
               ? `~${Math.round(weeklyMetrics.avgPace * 60)} sn / soru`
               : 'Süreli soru kaydı bekleniyor'}
@@ -420,24 +420,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-xs text-muted">Haftalık Okuma</div>
+          <div className="text-sm text-muted">Haftalık Okuma</div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono tabular-nums text-primary">
+            <span className="text-3xl font-bold font-mono tabular-nums text-primary">
               {weeklyMetrics.totalPages}
             </span>
-            <span className="text-sm text-secondary">sayfa</span>
+            <span className="text-base text-secondary">sayfa</span>
           </div>
-          <div className="mt-1.5 text-xs text-muted font-mono tabular-nums">
+          <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
             Haftalık hedef: {data.settings.weeklyGoals.readingPages} sayfa
           </div>
         </div>
 
         <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-xs text-muted">Öncelikli Hata Kök Nedeni</div>
-          <div className="mt-2 text-base font-semibold text-primary truncate">
+          <div className="text-sm text-muted">Öncelikli Hata Kök Nedeni</div>
+          <div className="mt-2 text-lg font-semibold text-primary truncate">
             {weeklyMetrics.topCause}
           </div>
-          <div className="mt-1.5 text-xs text-muted">
+          <div className="mt-1.5 text-sm text-muted">
             {weeklyMetrics.topCauseCount > 0
               ? `Son 7 günde ${weeklyMetrics.topCauseCount} kayıtta işaretlendi`
               : 'Yanlış analizi eklendikçe burada görünür'}
@@ -450,11 +450,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <section className="bg-surface border border-subtle rounded-xl p-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <div className="text-xs text-muted">
+              <div className="text-sm text-muted">
                 Aktif Yol Haritası Etabı · {formatTurkishDate(seasonInfo.season.startDate)} –{' '}
                 {formatTurkishDate(seasonInfo.season.endDate)}
               </div>
-              <h2 className="text-xl font-bold text-primary mt-1">
+              <h2 className="text-2xl font-bold text-primary mt-1">
                 {seasonInfo.season.name}{' '}
                 <span className="font-normal text-secondary">
                   ({seasonInfo.season.subtitle})
@@ -463,17 +463,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="flex items-center gap-4 shrink-0">
               <div className="text-right">
-                <div className="text-lg font-bold font-mono tabular-nums text-accent">
+                <div className="text-xl font-bold font-mono tabular-nums text-accent">
                   %{seasonInfo.progressPct}
                 </div>
-                <div className="text-xs text-muted font-mono tabular-nums">
+                <div className="text-sm text-muted font-mono tabular-nums">
                   {seasonInfo.remainingDays} gün kaldı
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAllSeasons((v) => !v)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
               >
                 {showAllSeasons ? 'Yol Haritasını Gizle' : '5 Sezonu Gör'}
               </button>
@@ -504,9 +504,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-xs text-muted font-mono tabular-nums">
                       {formatTurkishShortDate(s.startDate)} – {formatTurkishShortDate(s.endDate)}
                     </div>
-                    <div className="text-sm font-semibold text-primary mt-1">{s.name}</div>
-                    <div className="text-xs text-secondary mt-0.5">{s.subtitle}</div>
-                    <div className="text-xs mt-2 font-medium text-accent">
+                    <div className="text-base font-semibold text-primary mt-1">{s.name}</div>
+                    <div className="text-sm text-secondary mt-0.5">{s.subtitle}</div>
+                    <div className="text-sm mt-2 font-medium text-accent">
                       {isCurrent ? 'Aktif Etap' : isPast ? 'Tamamlandı' : 'Planlandı'}
                     </div>
                   </div>
@@ -525,12 +525,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <section className="bg-surface border border-subtle rounded-xl p-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-primary">Bugünün 3 Ana Odağı</h3>
-                <p className="text-xs text-muted mt-0.5">
+                <h3 className="text-lg font-bold text-primary">Bugünün 3 Ana Odağı</h3>
+                <p className="text-sm text-muted mt-0.5">
                   Çok iş değil, günün en kritik 3 adımını netleştirmek sürdürülebilir başarı getirir.
                 </p>
               </div>
-              <div className="text-xs font-mono tabular-nums text-muted">
+              <div className="text-sm font-mono tabular-nums text-muted shrink-0">
                 {todayCheckIn.focusItems.filter((f) => f.completed).length}/
                 {todayCheckIn.focusItems.length} tamamlandı
               </div>
@@ -538,7 +538,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="mt-4 divide-y divide-[var(--border-subtle)]">
               {todayCheckIn.focusItems.length === 0 ? (
-                <p className="py-3 text-sm text-muted">
+                <p className="py-3 text-base text-muted">
                   Bugün için henüz odak maddesi eklenmedi. Aşağıdan en fazla 3 ana hedef ekleyin.
                 </p>
               ) : (
@@ -561,7 +561,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <Circle className="w-5 h-5 shrink-0 text-muted" />
                       )}
                       <span
-                        className={`text-sm ${
+                        className={`text-base ${
                           item.completed ? 'line-through text-muted' : 'text-primary'
                         }`}
                       >
@@ -588,11 +588,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   value={newFocusText}
                   onChange={(e) => setNewFocusText(e.target.value)}
                   placeholder="Yeni günlük odak ekle (Örn: Matematik 15 soru hız kontrolü)..."
-                  className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+                  className="px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
                 >
                   Ekle
                 </button>
@@ -602,10 +602,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {/* Energy / Mood 1-5 Selector */}
             <div className="mt-6 pt-5 border-t border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-semibold text-primary">
+                <div className="text-base font-semibold text-primary">
                   Günlük Enerji ve Zihin Modu
                 </div>
-                <div className="text-xs text-muted mt-0.5">
+                <div className="text-sm text-muted mt-0.5">
                   Seçili mod:{' '}
                   <span className="font-medium text-secondary">
                     {todayCheckIn.energyLevel}/5 · {ENERGY_LABELS[todayCheckIn.energyLevel]}
@@ -621,7 +621,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       type="button"
                       onClick={() => handleSetEnergy(lvl)}
                       title={ENERGY_LABELS[lvl]}
-                      className={`w-10 h-10 rounded-lg text-sm font-mono font-semibold tabular-nums border transition-colors ${
+                      className={`w-10 h-10 rounded-lg text-base font-mono font-semibold tabular-nums border transition-colors ${
                         active
                           ? 'bg-accent text-accent-fg border-accent'
                           : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
@@ -639,17 +639,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <section className="bg-surface border border-subtle rounded-xl p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-primary">
+                <h3 className="text-lg font-bold text-primary">
                   Yaklaşan Okul Yazılıları (14 Gün)
                 </h3>
-                <p className="text-xs text-muted mt-0.5">
+                <p className="text-sm text-muted mt-0.5">
                   Sınav tarihi yaklaşan dersler ve yazılı çalışma programı ilerlemesi
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('written-exams')}
-                className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+                className="text-sm font-medium text-accent hover:underline whitespace-nowrap shrink-0"
               >
                 Tüm Yazılılar
               </button>
@@ -657,13 +657,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {upcomingExams14d.length === 0 ? (
               <div className="mt-4 py-6 text-center border-t border-subtle">
-                <p className="text-sm text-secondary">
+                <p className="text-base text-secondary">
                   Önümüzdeki 14 gün içinde kayıtlı okul yazılısı bulunmuyor.
                 </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('written-exams')}
-                  className="mt-3 px-3.5 py-2 text-xs font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
+                  className="mt-3 px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
                 >
                   Yazılı Takvimine Ekle
                 </button>
@@ -674,10 +674,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div key={exam.id} className="py-4 first:pt-2 last:pb-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="text-sm font-semibold text-primary">
+                        <div className="text-base font-semibold text-primary">
                           {exam.subject} — {exam.examName}
                         </div>
-                        <div className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+                        <div className="text-sm text-muted mt-0.5 font-mono tabular-nums">
                           {formatTurkishDate(exam.date)} ·{' '}
                           <span
                             style={{
@@ -691,8 +691,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums">
-                        <div className="text-sm font-semibold text-primary">%{progress}</div>
-                        <div className="text-xs text-muted">hazırlık</div>
+                        <div className="text-base font-semibold text-primary">%{progress}</div>
+                        <div className="text-sm text-muted">hazırlık</div>
                       </div>
                     </div>
                     <div className="mt-2.5 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
@@ -712,14 +712,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <section className="bg-surface border border-subtle rounded-xl p-6">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-bold text-primary">
+                  <h3 className="text-lg font-bold text-primary">
                     {isCoach ? 'Koç Gözlem Notları' : 'Ebeveyn / Koç Notları'}
                   </h3>
-                  <p className="text-xs text-muted mt-0.5">
+                  <p className="text-sm text-muted mt-0.5">
                     Haftalık tempo, hız ve denge üzerine yapıcı gözlemler
                   </p>
                 </div>
-                <MessageSquarePlus className="w-4 h-4 text-muted shrink-0" />
+                <MessageSquarePlus className="w-5 h-5 text-muted shrink-0" />
               </div>
 
               {isCoach && (
@@ -730,7 +730,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         key={cat}
                         type="button"
                         onClick={() => setObsCategory(cat)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                        className={`px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors ${
                           obsCategory === cat
                             ? 'bg-accent-soft text-accent border-accent'
                             : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
@@ -746,11 +746,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       value={obsNote}
                       onChange={(e) => setObsNote(e.target.value)}
                       placeholder="Haftalık koç gözlemi veya strateji notu yazın..."
-                      className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                      className="flex-1 min-w-0 px-3.5 py-2.5 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+                      className="px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
                     >
                       Not Ekle
                     </button>
@@ -760,17 +760,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="mt-4 divide-y divide-[var(--border-subtle)]">
                 {data.coachObservations.length === 0 ? (
-                  <p className="py-3 text-sm text-muted">
+                  <p className="py-3 text-base text-muted">
                     Henüz gözlem notu eklenmemiş.
                   </p>
                 ) : (
                   data.coachObservations.slice(0, 5).map((obs) => (
                     <div key={obs.id} className="py-3.5 first:pt-2 last:pb-0 flex gap-3 justify-between">
                       <div className="min-w-0">
-                        <div className="text-xs text-muted">
+                        <div className="text-sm text-muted">
                           {obs.category} · <span className="font-mono tabular-nums">{formatTurkishDate(obs.date)}</span>
                         </div>
-                        <p className="text-sm text-primary mt-1 leading-relaxed">{obs.note}</p>
+                        <p className="text-base text-primary mt-1 leading-relaxed">{obs.note}</p>
                       </div>
                       {isCoach && (
                         <button
@@ -793,33 +793,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Right Column (5 cols) */}
         <div className="lg:col-span-5 space-y-6">
           {/* Enriched Weekly Rhythm & Rest Plan Card (Two separated layers: manual mode + automatic log badge) */}
-          <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
+          <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-primary">
+                <h3 className="text-lg font-bold text-primary">
                   Haftalık Ritim &amp; Dinlenme Planı
                 </h3>
-                <p className="text-xs text-muted mt-0.5">
+                <p className="text-sm text-muted mt-0.5">
                   Haftalık Planlayıcı ile çift yönlü senkron çalışır
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 font-mono tabular-nums text-accent font-bold text-lg shrink-0">
+              <div className="flex items-center gap-1.5 font-mono tabular-nums text-accent font-bold text-xl shrink-0">
                 <Flame className="w-5 h-5" />
                 {streakInfo.streakCount} gün
               </div>
             </div>
 
             {/* 7 Clickable Current Week Day Tiles (Pzt - Paz) — Bugün sits cleanly above today's box, labels never truncate */}
-            <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {streakInfo.days.map((d) => {
                 const isRest = d.isRest;
                 const hasActivity = d.hasActivity;
                 return (
-                  <div key={d.date} className="flex flex-col items-center">
+                  <div key={d.date} className="flex flex-col items-center min-w-0">
                     {/* Separate legible top indicator row so Bugün is always clearly above the box */}
-                    <div className="h-4 mb-1 flex items-center justify-center">
+                    <div className="h-5 mb-1 flex items-center justify-center">
                       {d.isToday ? (
-                        <span className="text-[10px] font-bold text-accent leading-none whitespace-nowrap">
+                        <span className="text-[11px] sm:text-xs font-bold text-accent leading-none whitespace-nowrap">
                           Bugün
                         </span>
                       ) : (
@@ -836,7 +836,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           ? 'Mola (Dinlenme Günü) — Çalışma gününe çevirmek için tıkla'
                           : 'Aktif (Çalışma Günü) — Dinlenme günü yapmak için tıkla'
                       }${hasActivity ? ' · Bu güne ait çalışma kaydı var' : ''}`}
-                      className={`relative w-full flex flex-col items-center justify-between py-2.5 px-1 rounded-xl border transition-all group focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      className={`relative w-full flex flex-col items-center justify-between py-2.5 px-0.5 rounded-xl border transition-all group focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         d.isToday
                           ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-surface)]'
                           : ''
@@ -871,7 +871,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                       {/* Day Short Name */}
                       <span
-                        className={`text-[11px] font-semibold leading-none whitespace-nowrap ${
+                        className={`text-xs font-semibold leading-none whitespace-nowrap ${
                           d.isToday
                             ? 'text-accent'
                             : isRest
@@ -905,7 +905,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                       {/* Crisp, Non-Truncating Mode Label */}
                       <span
-                        className={`text-[10px] leading-none whitespace-nowrap ${
+                        className={`text-[11px] sm:text-xs leading-none whitespace-nowrap ${
                           isRest ? 'font-semibold' : 'font-medium text-muted'
                         }`}
                         style={isRest ? { color: 'var(--warning)' } : undefined}
@@ -920,7 +920,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Complete 3-Symbol Legend + Usage Hint */}
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-secondary">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-secondary">
                 <span className="inline-flex items-center gap-1.5">
                   <BookOpen className="w-3.5 h-3.5 text-accent shrink-0" />
                   <span>Aktif (Çalışma)</span>
@@ -942,14 +942,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span>Kayıt Girildi</span>
                 </span>
               </div>
-              <p className="text-[11px] text-muted">
+              <p className="text-xs text-muted">
                 Aktif / Mola geçişi için herhangi bir güne tıkla.
               </p>
             </div>
 
             {/* 1. Weekly Balance Bar */}
             <div className="pt-4 border-t border-subtle space-y-2">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="font-semibold text-primary">Haftalık Denge Çubuğu</span>
                 <span className="font-mono tabular-nums text-secondary">
                   Plan: %{weeklyRhythmStats.planCompletionPct} ({weeklyRhythmStats.completedTasks}/
@@ -973,7 +973,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }}
                 />
               </div>
-              <div className="text-xs text-muted font-mono tabular-nums">
+              <div className="text-sm text-muted font-mono tabular-nums">
                 {weeklyRhythmStats.studiedDaysCount} gün kayıt girildi ·{' '}
                 {weeklyRhythmStats.restDaysCount} dinlenme günü ·{' '}
                 {weeklyRhythmStats.plannedStudyDaysCount} planlı çalışma günü
@@ -982,18 +982,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* 2. Streak Protection Info */}
             <div className="pt-4 border-t border-subtle flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-secondary">
+              <div className="flex items-center gap-2 text-sm text-secondary">
                 <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
                 <span>Dinlenme günü seçildiğinde seri korunur</span>
               </div>
-              <span className="text-xs font-mono tabular-nums font-semibold text-primary shrink-0">
+              <span className="text-sm font-mono tabular-nums font-semibold text-primary shrink-0">
                 Aktif seri: {streakInfo.streakCount} gün
               </span>
             </div>
 
             {/* 3. Today's Quick Mode Summary & Synchronized Action Button */}
             <div className="pt-4 border-t border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-secondary leading-relaxed">
+              <div className="text-sm text-secondary leading-relaxed">
                 {todayIsRestDay
                   ? 'Bugün planlı toparlanma günü — zihnini dinlendir'
                   : 'Bugün aktif çalışma günü'}
@@ -1001,7 +1001,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={handleToggleTodayRestDay}
-                className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3.5 py-2 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   todayIsRestDay
                     ? 'bg-accent text-accent-fg border-accent hover:bg-accent-hover'
                     : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
@@ -1018,8 +1018,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <section className="bg-surface border border-subtle rounded-xl p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs text-muted">LGS 2028 Vizyon Hedefi · %0,5 Dilim</div>
-                <h3 className="text-base font-bold text-primary mt-0.5">
+                <div className="text-sm text-muted">LGS 2028 Vizyon Hedefi · %0,5 Dilim</div>
+                <h3 className="text-lg font-bold text-primary mt-0.5">
                   Hedef Okul Vizyon Kartı
                 </h3>
               </div>
@@ -1040,38 +1040,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {editingVision ? (
               <form onSubmit={handleSaveVision} className="mt-4 space-y-3">
                 <div>
-                  <label className="block text-xs font-medium text-secondary mb-1">
+                  <label className="block text-sm font-medium text-secondary mb-1">
                     Hedef Liseler (virgülle ayırın)
                   </label>
                   <input
                     type="text"
                     value={visionSchoolsInput}
                     onChange={(e) => setVisionSchoolsInput(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                    className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-secondary mb-1">
+                  <label className="block text-sm font-medium text-secondary mb-1">
                     Motivasyon ve Strateji Notu
                   </label>
                   <textarea
                     rows={3}
                     value={visionNoteInput}
                     onChange={(e) => setVisionNoteInput(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                    className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                   />
                 </div>
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingVision(false)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                    className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
                   >
                     Vazgeç
                   </button>
                   <button
                     type="submit"
-                    className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                    className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
                   >
                     Kaydet
                   </button>
@@ -1083,16 +1083,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {data.settings.visionBoard.targetSchools.map((school, idx) => (
                     <li
                       key={`${school}-${idx}`}
-                      className="flex items-center gap-3 text-sm text-primary"
+                      className="flex items-center gap-3 text-base text-primary"
                     >
-                      <span className="font-mono tabular-nums text-xs font-semibold text-accent w-5">
+                      <span className="font-mono tabular-nums text-sm font-semibold text-accent w-6">
                         0{idx + 1}.
                       </span>
                       <span className="font-medium">{school}</span>
                     </li>
                   ))}
                 </ol>
-                <p className="pt-3 border-t border-subtle text-sm text-secondary leading-relaxed">
+                <p className="pt-3 border-t border-subtle text-base text-secondary leading-relaxed">
                   {data.settings.visionBoard.visionNote}
                 </p>
               </div>
@@ -1104,14 +1104,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Quote className="w-4 h-4 text-accent shrink-0" />
-                <h3 className="text-sm font-bold text-primary">Günün Motivasyonu</h3>
+                <h3 className="text-base font-bold text-primary">Günün Motivasyonu</h3>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleShuffleQuote}
                   title="Başka Söz Göster"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
                 >
                   <Shuffle className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Başka Söz</span>
@@ -1121,7 +1121,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={aiQuoteLoading}
                   onClick={handleRequestAiQuote}
                   title="YZ'den Yeni Söz İste"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{aiQuoteLoading ? '...' : "YZ'den İste"}</span>
@@ -1129,11 +1129,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            <blockquote className="text-sm sm:text-[15px] text-primary leading-relaxed font-medium">
+            <blockquote className="text-base sm:text-lg text-primary leading-relaxed font-medium">
               “{currentQuote.text}”
             </blockquote>
 
-            <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+            <div className="flex items-center justify-between gap-2 pt-1 text-sm">
               <span className="font-semibold text-accent">— {currentQuote.author}</span>
               <span className="text-muted">
                 {aiQuote ? 'YZ Önerisi' : 'Günün Seçkisi'}
@@ -1141,7 +1141,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {aiQuoteError && (
-              <p className="text-xs" style={{ color: 'var(--warning)' }}>
+              <p className="text-sm" style={{ color: 'var(--warning)' }}>
                 {aiQuoteError}
               </p>
             )}
@@ -1149,73 +1149,73 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Quick Navigation Shortcuts tailored by role */}
           <section className="bg-surface border border-subtle rounded-xl p-5">
-            <h3 className="text-sm font-bold text-primary mb-3">Hızlı Erişim</h3>
+            <h3 className="text-base font-bold text-primary mb-3">Hızlı Erişim</h3>
             <div className="divide-y divide-[var(--border-subtle)]">
               <button
                 type="button"
                 onClick={() => onNavigate('arsenal')}
                 className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
               >
-                <span className="flex items-center gap-2.5 text-sm text-secondary">
-                  <Layers className="w-4 h-4 text-accent" />
+                <span className="flex items-center gap-2.5 text-base text-secondary">
+                  <Layers className="w-4 h-4 text-accent shrink-0" />
                   LGS Cephaneliği · Günün 2 Kartı &amp; Yoklama
                 </span>
-                <ArrowRight className="w-4 h-4 text-muted" />
+                <ArrowRight className="w-4 h-4 text-muted shrink-0" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('study-log')}
                 className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
               >
-                <span className="flex items-center gap-2.5 text-sm text-secondary">
-                  <Gauge className="w-4 h-4 text-accent" />
+                <span className="flex items-center gap-2.5 text-base text-secondary">
+                  <Gauge className="w-4 h-4 text-accent shrink-0" />
                   Kronometre &amp; Hız Odaklı Kayıt Gir
                 </span>
-                <ArrowRight className="w-4 h-4 text-muted" />
+                <ArrowRight className="w-4 h-4 text-muted shrink-0" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('mock-exams')}
                 className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
               >
-                <span className="flex items-center gap-2.5 text-sm text-secondary">
-                  <Target className="w-4 h-4 text-accent" />
+                <span className="flex items-center gap-2.5 text-base text-secondary">
+                  <Target className="w-4 h-4 text-accent shrink-0" />
                   Deneme Net &amp; Hata Kök Nedeni Grafikleri
                 </span>
-                <ArrowRight className="w-4 h-4 text-muted" />
+                <ArrowRight className="w-4 h-4 text-muted shrink-0" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('ai-coach')}
                 className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
               >
-                <span className="flex items-center gap-2.5 text-sm text-secondary">
-                  <Compass className="w-4 h-4 text-accent" />
+                <span className="flex items-center gap-2.5 text-base text-secondary">
+                  <Compass className="w-4 h-4 text-accent shrink-0" />
                   Gemini YZ Koç ile Haftalık Rapor Al
                 </span>
-                <ArrowRight className="w-4 h-4 text-muted" />
+                <ArrowRight className="w-4 h-4 text-muted shrink-0" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('written-exams')}
                 className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
               >
-                <span className="flex items-center gap-2.5 text-sm text-secondary">
-                  <Calendar className="w-4 h-4 text-accent" />
+                <span className="flex items-center gap-2.5 text-base text-secondary">
+                  <Calendar className="w-4 h-4 text-accent shrink-0" />
                   Okul Yazılı Programını Yönet
                 </span>
-                <ArrowRight className="w-4 h-4 text-muted" />
+                <ArrowRight className="w-4 h-4 text-muted shrink-0" />
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('study-log')}
                 className="w-full pt-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
               >
-                <span className="flex items-center gap-2.5 text-sm text-secondary">
-                  <BookOpen className="w-4 h-4 text-accent" />
+                <span className="flex items-center gap-2.5 text-base text-secondary">
+                  <BookOpen className="w-4 h-4 text-accent shrink-0" />
                   Günlük Okuma Rutini Ekle
                 </span>
-                <ArrowRight className="w-4 h-4 text-muted" />
+                <ArrowRight className="w-4 h-4 text-muted shrink-0" />
               </button>
             </div>
           </section>

@@ -301,10 +301,10 @@ export default function App() {
   return (
     <div className="min-h-screen bg-canvas text-primary flex">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-surface border-r border-subtle z-30">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-subtle">
+      <aside className="hidden lg:flex lg:flex-col lg:w-[272px] lg:fixed lg:inset-y-0 bg-surface border-r border-subtle z-30">
+        <div className="h-15 px-5 flex items-center gap-2.5 border-b border-subtle">
           <GraduationCap className="w-5 h-5 text-accent shrink-0" />
-          <span className="font-display font-bold text-lg tracking-tight text-primary whitespace-nowrap">
+          <span className="font-display font-bold text-xl tracking-tight text-primary whitespace-nowrap">
             KOÇum Benim
           </span>
         </div>
@@ -318,7 +318,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-base font-medium transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-accent-soft text-accent font-semibold'
                     : 'text-secondary hover:bg-surface-hover hover:text-primary'
@@ -335,7 +335,7 @@ export default function App() {
         <div className="border-t border-subtle">
           {activeSeason && (
             <div className="p-4">
-              <div className="text-xs font-medium text-primary truncate">
+              <div className="text-sm font-medium text-primary truncate">
                 {activeSeason.season.name}
               </div>
               <div className="flex items-center justify-between text-xs text-muted mt-1 font-mono tabular-nums">
@@ -351,12 +351,12 @@ export default function App() {
             </div>
           )}
 
-          <div className="px-4 py-3 border-t border-subtle flex items-center justify-between gap-2 text-xs">
+          <div className="px-4 py-3 border-t border-subtle flex items-center justify-between gap-2 text-sm">
             {appMode === 'cloud' ? (
               <>
                 <div className="flex items-center gap-1.5 min-w-0 text-secondary">
-                  <Cloud className="w-3.5 h-3.5 text-accent shrink-0" />
-                  <span className="truncate font-mono" title={firebaseUser?.email || ''}>
+                  <Cloud className="w-4 h-4 text-accent shrink-0" />
+                  <span className="truncate font-mono text-xs" title={firebaseUser?.email || ''}>
                     {firebaseUser?.email}
                   </span>
                 </div>
@@ -366,19 +366,19 @@ export default function App() {
                   title="Çıkış Yap"
                   className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <LogOut className="w-4 h-4" />
                 </button>
               </>
             ) : (
               <>
                 <div className="flex items-center gap-1.5 min-w-0 text-muted">
-                  <Laptop className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Yerel Önizleme</span>
+                  <Laptop className="w-4 h-4 shrink-0" />
+                  <span className="truncate text-sm">Yerel Önizleme</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleSwitchToCloudLogin}
-                  className="text-accent font-medium hover:underline whitespace-nowrap shrink-0"
+                  className="text-accent text-sm font-medium hover:underline whitespace-nowrap shrink-0"
                 >
                   Giriş Yap
                 </button>
@@ -389,22 +389,22 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-[272px]">
         {/* Top Bar (Clean 3-zone structure, compact height) */}
-        <header className="sticky top-0 z-20 h-14 bg-surface/95 backdrop-blur border-b border-subtle px-4 lg:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-15 bg-surface/95 backdrop-blur border-b border-subtle px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left Zone: Brand on mobile, current section on desktop */}
           <div className="flex items-center gap-2 min-w-0">
             <GraduationCap className="w-5 h-5 text-accent lg:hidden shrink-0" />
-            <span className="font-display font-bold text-base text-primary lg:hidden whitespace-nowrap">
+            <span className="font-display font-bold text-lg text-primary lg:hidden whitespace-nowrap">
               KOÇum Benim
             </span>
-            <span className="hidden lg:inline text-sm font-semibold text-primary whitespace-nowrap">
+            <span className="hidden lg:inline text-base font-semibold text-primary whitespace-nowrap">
               {activeNavMeta.label}
             </span>
           </div>
 
           {/* Middle Zone: Calm, non-pressuring LGS Countdown */}
-          <div className="hidden sm:flex items-center text-xs text-secondary font-mono tabular-nums whitespace-nowrap shrink-0">
+          <div className="hidden md:flex items-center text-sm text-secondary font-mono tabular-nums whitespace-nowrap shrink-0">
             11 Haziran 2028 LGS&apos;ye{' '}
             <strong className="mx-1 text-primary font-semibold">{daysToLgs}</strong> Gün
           </div>
@@ -419,25 +419,25 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleRoleSwitch('student')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   data.role === 'student'
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
                 }`}
               >
-                <User className="w-3.5 h-3.5" />
+                <User className="w-3.5 h-3.5 shrink-0" />
                 <span>Öğrenci</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleRoleSwitch('coach')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   data.role === 'coach'
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
                 }`}
               >
-                <Users className="w-3.5 h-3.5" />
+                <Users className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Ebeveyn / Koç</span>
                 <span className="sm:hidden">Koç</span>
               </button>
@@ -458,10 +458,10 @@ export default function App() {
           </div>
         </header>
 
-        {/* Mobile quiet LGS countdown bar (non-sticky, flows with content) */}
-        <div className="sm:hidden px-4 py-2 bg-surface-muted/60 border-b border-subtle text-xs text-secondary font-mono tabular-nums flex items-center justify-between">
-          <span>11 Haziran 2028 LGS&apos;ye {daysToLgs} Gün</span>
-          {activeSeason && <span>%{activeSeason.progressPct} Etap</span>}
+        {/* Mobile/Tablet quiet LGS countdown bar (non-sticky, flows with content) */}
+        <div className="md:hidden px-4 py-2 bg-surface-muted/60 border-b border-subtle text-sm text-secondary font-mono tabular-nums flex items-center justify-between gap-2">
+          <span className="truncate">11 Haziran 2028 LGS&apos;ye {daysToLgs} Gün</span>
+          {activeSeason && <span className="shrink-0">%{activeSeason.progressPct} Etap</span>}
         </div>
 
         {/* Main Viewport */}
@@ -510,7 +510,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar (7 core modules; Settings is in top bar) */}
       <nav
         aria-label="Mobil alt menü"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-surface border-t border-subtle grid grid-cols-7"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-15 bg-surface border-t border-subtle grid grid-cols-7"
       >
         {NAV_ITEMS.filter((item) => item.id !== 'settings').map((item) => {
           const Icon = item.icon;
@@ -520,11 +520,11 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight transition-colors ${
                 active ? 'text-accent' : 'text-muted hover:text-primary'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
             </button>
           );

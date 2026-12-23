@@ -252,17 +252,17 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-muted">
+          <p className="text-sm text-muted">
             3 Yanlış 1 Doğruyu Götürür · Net, Hız ve Kök Neden Odaklı (LGS Puan Tahmini Yapılmaz)
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Deneme Sınavı ve Analiz
           </h1>
         </div>
         <button
           type="button"
           onClick={() => setShowAddForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           Yeni Deneme Ekle
@@ -275,11 +275,11 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           onSubmit={handleSaveMock}
           className="bg-surface border border-subtle rounded-xl p-6 space-y-5"
         >
-          <div className="text-base font-bold text-primary">Yeni Deneme Sınavı Kaydı</div>
+          <div className="text-lg font-bold text-primary">Yeni Deneme Sınavı Kaydı</div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Deneme Adı
               </label>
               <input
@@ -288,21 +288,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Örn: 7. Sınıf Ocak Genel Deneme #3"
-                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">Tarih</label>
+              <label className="block text-sm font-medium text-secondary mb-1.5">Tarih</label>
               <input
                 type="date"
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-secondary mb-1.5">
+              <label className="block text-sm font-medium text-secondary mb-1.5">
                 Toplam Süre (dk)
               </label>
               <input
@@ -310,16 +310,16 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 min={1}
                 value={totalDuration}
                 onChange={(e) => setTotalDuration(Math.max(1, Number(e.target.value) || 0))}
-                className="w-full px-3.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3.5 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
           </div>
 
           {/* 6-Branch Table */}
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full text-left border-collapse text-base">
               <thead>
-                <tr className="border-b border-subtle text-xs text-muted">
+                <tr className="border-b border-subtle text-sm text-muted">
                   <th className="py-2 pr-3 font-medium">Branş</th>
                   <th className="py-2 px-2 font-medium text-right">Doğru</th>
                   <th className="py-2 px-2 font-medium text-right">Yanlış</th>
@@ -333,7 +333,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                   <tr key={b.branch}>
                     <td className="py-2 pr-3 font-medium text-primary whitespace-nowrap">
                       {b.branch}{' '}
-                      <span className="text-xs text-muted font-mono">
+                      <span className="text-sm text-muted font-mono">
                         ({DEFAULT_BRANCH_QUESTION_CAPS[b.branch]}s)
                       </span>
                     </td>
@@ -343,7 +343,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         min={0}
                         value={b.correct}
                         onChange={(e) => updateBranchField(idx, 'correct', e.target.value)}
-                        className="w-16 px-2 py-1 text-right text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+                        className="w-20 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
                       />
                     </td>
                     <td className="py-2 px-2 text-right">
@@ -352,7 +352,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         min={0}
                         value={b.wrong}
                         onChange={(e) => updateBranchField(idx, 'wrong', e.target.value)}
-                        className="w-16 px-2 py-1 text-right text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+                        className="w-20 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
                       />
                     </td>
                     <td className="py-2 px-2 text-right">
@@ -361,7 +361,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         min={0}
                         value={b.blank}
                         onChange={(e) => updateBranchField(idx, 'blank', e.target.value)}
-                        className="w-16 px-2 py-1 text-right text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+                        className="w-20 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
                       />
                     </td>
                     <td className="py-2 px-2 text-right">
@@ -371,7 +371,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         placeholder="—"
                         value={b.durationMinutes ?? ''}
                         onChange={(e) => updateBranchField(idx, 'durationMinutes', e.target.value)}
-                        className="w-20 px-2 py-1 text-right text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+                        className="w-24 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
                       />
                     </td>
                     <td className="py-2 pl-2 text-right font-mono tabular-nums font-semibold text-accent">
@@ -385,13 +385,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
 
           {/* Error Root Cause Counts */}
           <div className="pt-4 border-t border-subtle space-y-3">
-            <div className="text-xs font-semibold text-primary">
+            <div className="text-sm font-semibold text-primary">
               Deneme Yanlışları Hata Kök Nedeni Dağılımı (Soru Adedi)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               {ERROR_ROOT_CAUSES.map((cause) => (
                 <div key={cause}>
-                  <label className="block text-xs text-muted mb-1 truncate" title={cause}>
+                  <label className="block text-sm text-muted mb-1 truncate" title={cause}>
                     {cause}
                   </label>
                   <input
@@ -404,7 +404,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         [cause]: Math.max(0, Number(e.target.value) || 0),
                       }))
                     }
-                    className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                    className="w-full px-2.5 py-1.5 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
                   />
                 </div>
               ))}
@@ -412,7 +412,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-secondary mb-1.5">
+            <label className="block text-sm font-medium text-secondary mb-1.5">
               Deneme Değerlendirme Notu
             </label>
             <input
@@ -420,7 +420,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Örn: Matematik zaman yönetimi geçen denemeye göre belirgin iyileşti."
-              className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              className="w-full px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
             />
           </div>
 
@@ -428,13 +428,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
             >
               Vazgeç
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
             >
               Denemeyi Kaydet
             </button>
@@ -448,8 +448,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         <section className="lg:col-span-7 bg-surface border border-subtle rounded-xl p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-primary">Deneme Net Gelişimi</h2>
-              <p className="text-xs text-muted mt-0.5">
+              <h2 className="text-lg font-bold text-primary">Deneme Net Gelişimi</h2>
+              <p className="text-sm text-muted mt-0.5">
                 Toplam veya branş bazlı net eğilimini takip edin
               </p>
             </div>
@@ -459,7 +459,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               onChange={(e) =>
                 setChartBranchFilter(e.target.value as 'Toplam' | MockBranch)
               }
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle bg-canvas text-primary self-start sm:self-auto"
+              className="px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary self-start sm:self-auto"
             >
               <option value="Toplam">Toplam Net</option>
               {MOCK_BRANCHES.map((b) => (
@@ -471,22 +471,22 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           </div>
 
           {netProgressionData.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-sm text-muted">
+            <div className="h-64 flex items-center justify-center text-base text-muted">
               Grafik için en az bir deneme kaydı ekleyin.
             </div>
           ) : (
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={netProgressionData} margin={{ top: 10, right: 16, left: -12, bottom: 0 }}>
+                <LineChart data={netProgressionData} margin={{ top: 10, right: 16, left: -8, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                  <XAxis dataKey="label" stroke="var(--chart-axis)" fontSize={12} />
-                  <YAxis stroke="var(--chart-axis)" fontSize={12} />
+                  <XAxis dataKey="label" stroke="var(--chart-axis)" fontSize={13} />
+                  <YAxis stroke="var(--chart-axis)" fontSize={13} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
                       borderRadius: '0.5rem',
-                      fontSize: '12px',
+                      fontSize: '13px',
                       color: 'var(--text-primary)',
                     }}
                   />
@@ -508,28 +508,28 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         {/* Chart 3: Error Root Cause Distribution */}
         <section className="lg:col-span-5 bg-surface border border-subtle rounded-xl p-6 space-y-4">
           <div>
-            <h2 className="text-base font-bold text-primary">Hata Kök Nedeni Dağılımı</h2>
-            <p className="text-xs text-muted mt-0.5">
+            <h2 className="text-lg font-bold text-primary">Hata Kök Nedeni Dağılımı</h2>
+            <p className="text-sm text-muted mt-0.5">
               Çalışma ve denemelerden biriken toplam hata kaynakları
             </p>
           </div>
 
           {top3Causes.length > 0 && (
-            <div className="p-3 rounded-lg bg-canvas border border-subtle">
-              <div className="text-xs font-semibold text-secondary mb-1.5">
+            <div className="p-3.5 rounded-lg bg-canvas border border-subtle">
+              <div className="text-sm font-semibold text-secondary mb-1.5">
                 En Çok Net Kaybettiren İlk 3 Neden
               </div>
               <div className="space-y-1">
                 {top3Causes.map((item, idx) => (
                   <div
                     key={item.name}
-                    className="flex items-center justify-between text-xs"
+                    className="flex items-center justify-between gap-2 text-sm"
                   >
                     <span className="text-primary">
                       <span className="font-mono text-accent mr-1.5">0{idx + 1}.</span>
                       {item.name}
                     </span>
-                    <span className="font-mono tabular-nums font-semibold text-secondary">
+                    <span className="font-mono tabular-nums font-semibold text-secondary shrink-0">
                       {item.count} yanlış
                     </span>
                   </div>
@@ -538,7 +538,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             </div>
           )}
 
-          <div className="h-52 w-full">
+          <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={errorCauseData}
@@ -546,20 +546,20 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 margin={{ top: 0, right: 16, left: 8, bottom: 0 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" horizontal={false} />
-                <XAxis type="number" stroke="var(--chart-axis)" fontSize={11} />
+                <XAxis type="number" stroke="var(--chart-axis)" fontSize={12} />
                 <YAxis
                   type="category"
                   dataKey="name"
-                  width={132}
+                  width={148}
                   stroke="var(--chart-axis)"
-                  fontSize={11}
+                  fontSize={12}
                 />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',
                     borderRadius: '0.5rem',
-                    fontSize: '12px',
+                    fontSize: '13px',
                     color: 'var(--text-primary)',
                   }}
                 />
@@ -576,16 +576,16 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         {/* Chart 2: Pace vs Accuracy Analysis */}
         <section className="lg:col-span-12 bg-surface border border-subtle rounded-xl p-6 space-y-4">
           <div>
-            <h2 className="text-base font-bold text-primary">
+            <h2 className="text-lg font-bold text-primary">
               Hız (dk/soru) vs. Doğruluk (%) Analizi
             </h2>
-            <p className="text-xs text-muted mt-0.5">
+            <p className="text-sm text-muted mt-0.5">
               Ders bazlı ortalama soru çözme hızı, hedef hız bandı ve doğruluk yüzdesi kıyaslaması
             </p>
           </div>
 
           {paceAccuracyData.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-sm text-muted">
+            <div className="h-64 flex items-center justify-center text-base text-muted">
               Hız analizi için süreli çalışma veya deneme kaydı ekleyin.
             </div>
           ) : (
@@ -593,14 +593,14 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
                   data={paceAccuracyData}
-                  margin={{ top: 10, right: 20, left: -8, bottom: 0 }}
+                  margin={{ top: 10, right: 20, left: -4, bottom: 0 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                  <XAxis dataKey="subject" stroke="var(--chart-axis)" fontSize={12} />
+                  <XAxis dataKey="subject" stroke="var(--chart-axis)" fontSize={13} />
                   <YAxis
                     yAxisId="left"
                     stroke="var(--chart-axis)"
-                    fontSize={12}
+                    fontSize={13}
                     unit=" dk"
                   />
                   <YAxis
@@ -608,7 +608,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                     orientation="right"
                     domain={[0, 100]}
                     stroke="var(--chart-axis)"
-                    fontSize={12}
+                    fontSize={13}
                     unit="%"
                   />
                   <Tooltip
@@ -616,11 +616,11 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
                       borderRadius: '0.5rem',
-                      fontSize: '12px',
+                      fontSize: '13px',
                       color: 'var(--text-primary)',
                     }}
                   />
-                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  <Legend wrapperStyle={{ fontSize: '13px' }} />
                   <Bar
                     yAxisId="left"
                     dataKey="avgPace"
@@ -656,24 +656,24 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         <section className="lg:col-span-12 bg-surface border border-subtle rounded-xl p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-primary">
+              <h2 className="text-lg font-bold text-primary">
                 Yanlıştan Çıkarılan Dersler Analizi
               </h2>
-              <p className="text-xs text-muted mt-0.5">
+              <p className="text-sm text-muted mt-0.5">
                 Çalışma kayıtlarında en sık tekrarlanan çözüm alışkanlıkları ve dikkat noktaları
               </p>
             </div>
-            <span className="text-xs font-mono tabular-nums text-muted">
+            <span className="text-sm font-mono tabular-nums text-muted">
               {lessonsLearnedStats.totalTags} toplam ders işaretlemesi
             </span>
           </div>
 
           {lessonsLearnedStats.items.length === 0 ? (
-            <div className="py-8 text-center text-sm text-muted">
+            <div className="py-8 text-center text-base text-muted">
               Çalışma kayıtlarında yanlıştan çıkarılan ders maddeleri işaretledikçe tekrar eden odak alışkanlıkların burada özetlenir.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3.5 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4 pt-1">
               {lessonsLearnedStats.items.slice(0, 8).map((item, idx) => {
                 const widthPct = Math.max(
                   10,
@@ -681,14 +681,14 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 );
                 return (
                   <div key={item.lesson} className="space-y-1.5">
-                    <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <div className="flex items-baseline justify-between gap-3 text-base">
                       <span className="text-primary font-medium truncate">
-                        <span className="font-mono text-xs text-accent mr-2">
+                        <span className="font-mono text-sm text-accent mr-2">
                           0{idx + 1}.
                         </span>
                         {item.lesson}
                       </span>
-                      <span className="font-mono tabular-nums text-xs font-semibold text-secondary shrink-0">
+                      <span className="font-mono tabular-nums text-sm font-semibold text-secondary shrink-0">
                         {item.count} kez
                       </span>
                     </div>
@@ -698,7 +698,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
-                    <div className="text-xs text-muted">
+                    <div className="text-sm text-muted">
                       {item.subjects.join(' · ')}
                     </div>
                   </div>
@@ -712,14 +712,14 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       {/* Mock Exam History Table */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-primary">Kayıtlı Deneme Sınavları</h2>
-          <span className="text-xs font-mono tabular-nums text-muted">
+          <h2 className="text-lg font-bold text-primary">Kayıtlı Deneme Sınavları</h2>
+          <span className="text-sm font-mono tabular-nums text-muted">
             {sortedMocks.length} deneme
           </span>
         </div>
 
         {sortedMocks.length === 0 ? (
-          <p className="py-6 text-sm text-muted text-center">
+          <p className="py-6 text-base text-muted text-center">
             Henüz deneme sınavı kaydı eklenmemiş.
           </p>
         ) : (
@@ -730,18 +730,18 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 <div key={exam.id} className="py-4 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="text-sm font-bold text-primary">{exam.name}</div>
-                      <div className="text-xs text-muted font-mono tabular-nums mt-0.5">
+                      <div className="text-base font-bold text-primary">{exam.name}</div>
+                      <div className="text-sm text-muted font-mono tabular-nums mt-0.5">
                         {formatTurkishDate(exam.date)} · {exam.totalDurationMinutes} dk · Ort. Hız:{' '}
                         {summary.avgPaceMinPerQ.toFixed(2)} dk/soru
                       </div>
                     </div>
                     <div className="flex items-center gap-4">
                       <div className="text-right font-mono tabular-nums">
-                        <div className="text-lg font-bold text-accent">
+                        <div className="text-xl font-bold text-accent">
                           {summary.totalNet.toFixed(2)} Net
                         </div>
-                        <div className="text-xs text-muted">
+                        <div className="text-sm text-muted">
                           {summary.totalCorrect}D / {summary.totalWrong}Y / {summary.totalBlank}B
                         </div>
                       </div>
@@ -761,13 +761,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                     {exam.branches.map((b) => (
                       <div
                         key={b.branch}
-                        className="px-3 py-2 rounded-lg bg-canvas border border-subtle"
+                        className="px-3 py-2.5 rounded-lg bg-canvas border border-subtle"
                       >
-                        <div className="text-xs text-muted truncate">{b.branch}</div>
-                        <div className="text-sm font-bold font-mono tabular-nums text-primary mt-0.5">
+                        <div className="text-sm text-muted truncate">{b.branch}</div>
+                        <div className="text-base font-bold font-mono tabular-nums text-primary mt-0.5">
                           {calculateBranchNet(b).toFixed(2)} net
                         </div>
-                        <div className="text-[11px] font-mono tabular-nums text-muted">
+                        <div className="text-xs font-mono tabular-nums text-muted">
                           {b.correct}D {b.wrong}Y {b.blank}B
                           {b.durationMinutes ? ` · ${b.durationMinutes}dk` : ''}
                         </div>
@@ -776,7 +776,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                   </div>
 
                   {exam.notes && (
-                    <p className="text-xs text-secondary">{exam.notes}</p>
+                    <p className="text-sm text-secondary">{exam.notes}</p>
                   )}
                 </div>
               );

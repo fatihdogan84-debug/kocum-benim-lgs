@@ -1,0 +1,196 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* 1. Minimal Aydınlık */
+:root,
+[data-theme="minimal-light"] {
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f1f5f9;
+  --bg-surface-hover: #e2e8f0;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-fg: #ffffff;
+  --accent-text: #1d4ed8;
+  --success: #15803d;
+  --success-soft: #f0fdf4;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+  --chart-grid: #e2e8f0;
+  --chart-axis: #64748b;
+}
+
+/* 2. Derin Uzay */
+[data-theme="deep-space"] {
+  --bg-canvas: #0b1120;
+  --bg-surface: #111a2e;
+  --bg-surface-muted: #18233a;
+  --bg-surface-hover: #1f2e4a;
+  --border-subtle: #1e2d48;
+  --border-strong: #2e4166;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-hover: #0ea5e9;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-fg: #082f49;
+  --accent-text: #7dd3fc;
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, 0.12);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.12);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.12);
+  --chart-grid: #1e2d48;
+  --chart-axis: #94a3b8;
+}
+
+/* 3. Orman & Odak */
+[data-theme="forest-focus"] {
+  --bg-canvas: #f3f6f2;
+  --bg-surface: #fbfcf9;
+  --bg-surface-muted: #e8efe7;
+  --bg-surface-hover: #dce6da;
+  --border-subtle: #d6e2d5;
+  --border-strong: #b9ccb7;
+  --text-primary: #18261e;
+  --text-secondary: #3b5244;
+  --text-muted: #5b7264;
+  --accent: #1f6f4a;
+  --accent-hover: #175739;
+  --accent-soft: #e6f3ec;
+  --accent-fg: #ffffff;
+  --accent-text: #16593a;
+  --success: #15803d;
+  --success-soft: #e6f4ea;
+  --warning: #a16207;
+  --warning-soft: #fef9e7;
+  --info: #0f766e;
+  --info-soft: #e6f4f1;
+  --chart-grid: #d6e2d5;
+  --chart-axis: #5b7264;
+}
+
+/* 4. Dinamik Akademi */
+[data-theme="dynamic-academy"] {
+  --bg-canvas: #f7f6fb;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #efedf8;
+  --bg-surface-hover: #e4e0f4;
+  --border-subtle: #e2def2;
+  --border-strong: #c9c2e6;
+  --text-primary: #1e1b4b;
+  --text-secondary: #433f73;
+  --text-muted: #676296;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --accent-fg: #ffffff;
+  --accent-text: #4338ca;
+  --success: #047857;
+  --success-soft: #ecfdf5;
+  --warning: #b45309;
+  --warning-soft: #fef3c7;
+  --info: #0369a1;
+  --info-soft: #e0f2fe;
+  --chart-grid: #e2def2;
+  --chart-axis: #676296;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+[data-theme="deep-space"] body {
+  letter-spacing: 0.008em;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Semantic utility classes backed by theme CSS variables */
+.bg-canvas {
+  background-color: var(--bg-canvas);
+}
+.bg-surface {
+  background-color: var(--bg-surface);
+}
+.bg-surface-muted {
+  background-color: var(--bg-surface-muted);
+}
+.hover\:bg-surface-hover:hover {
+  background-color: var(--bg-surface-hover);
+}
+.border-subtle {
+  border-color: var(--border-subtle);
+}
+.border-strong {
+  border-color: var(--border-strong);
+}
+.text-primary {
+  color: var(--text-primary);
+}
+.text-secondary {
+  color: var(--text-secondary);
+}
+.text-muted {
+  color: var(--text-muted);
+}
+.bg-accent {
+  background-color: var(--accent);
+}
+.hover\:bg-accent-hover:hover {
+  background-color: var(--accent-hover);
+}
+.bg-accent-soft {
+  background-color: var(--accent-soft);
+}
+.text-accent-fg {
+  color: var(--accent-fg);
+}
+.text-accent {
+  color: var(--accent-text);
+}
+.border-accent {
+  border-color: var(--accent);
+}
+
+/* Smooth reduced-motion compliant transitions */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

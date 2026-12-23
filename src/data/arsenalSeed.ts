@@ -1,0 +1,633 @@
+import { ArsenalCard, ArsenalCategory } from '../types';
+import { addDaysISO, getTodayISO } from '../utils/calculations';
+
+export const ARSENAL_CATEGORY_META: Record<
+  ArsenalCategory,
+  { label: string; shortLabel: string; description: string }
+> = {
+  deyimler: {
+    label: 'Deyimler ve Atasözleri',
+    shortLabel: 'Deyim & Atasözü',
+    description: 'MEB LGS paragraf ve sözcükte anlam sorularında sık yoklanan deyim ve atasözleri',
+  },
+  tdk: {
+    label: 'TDK Yazım & Noktalama Tuzakları',
+    shortLabel: 'TDK Yazım',
+    description: 'Her yıl sorulan ayrı/bitişik yazım, büyük harf ve noktalama incelikleri',
+  },
+  ingilizce: {
+    label: 'LGS İngilizce Altın Kalıplar',
+    shortLabel: 'İngilizce',
+    description: 'LGS İngilizce sorularında en sık eş anlamlısı sorulan temel kalıplar',
+  },
+  kavramlar: {
+    label: 'Sık Karıştırılan Kavramlar',
+    shortLabel: 'Kavramlar',
+    description: 'Türkçe ve Sosyal/İnkılap metinlerinde ince fark taşıyan kavram ikilileri',
+  },
+  'mat-fen': {
+    label: 'Matematik & Fen Hız-Tuzak Kartları',
+    shortLabel: 'Mat & Fen',
+    description: '7. ve 8. sınıf ortak temelini hızlandıran kritik kurallar ve soru kökü tuzakları',
+  },
+};
+
+export const ARSENAL_CATEGORIES: ArsenalCategory[] = [
+  'deyimler',
+  'tdk',
+  'ingilizce',
+  'kavramlar',
+  'mat-fen',
+];
+
+type SeedCardInput = Omit<
+  ArsenalCard,
+  'status' | 'firstStudiedAt' | 'lastAuditedAt' | 'correctAuditCount'
+>;
+
+const BASE_SEED_CARDS: SeedCardInput[] = [
+  // =========================================================================
+  // 1. DEYİMLER VE ATASÖZLERİ (12 kart)
+  // =========================================================================
+  {
+    id: 'ars-dey-01',
+    category: 'deyimler',
+    title: 'Aba altından sopa göstermek',
+    meaning: 'Yumuşak ve sakin görünerek birini üstü kapalı biçimde tehdit etmek, korkutmak.',
+    example: 'Müdür, "Bu kurala uyulmazsa sonuçları ağır olur" diyerek aba altından sopa gösterdi.',
+    tip: 'Açıkça bağırmak değil, kibar veya dolaylı ifadeyle gözdağı vermek anlamındadır.',
+  },
+  {
+    id: 'ars-dey-02',
+    category: 'deyimler',
+    title: 'Ağzı kulaklarına varmak',
+    meaning: 'Çok sevinmek, duyduğu büyük mutluluk yüz ifadesine ve gülümsemesine yansımak.',
+    example: 'Matematik yazılısından 98 aldığını öğrenince ağzı kulaklarına vardı.',
+    tip: 'Şaşırmakla ("ağzı açık kalmak") karıştırılmamalıdır; burada saf sevinç vardır.',
+  },
+  {
+    id: 'ars-dey-03',
+    category: 'deyimler',
+    title: 'Burnundan solumak',
+    meaning: 'Aşırı derecede öfkelenmek, öfkesi yüzüne ve nefesine yansıyacak kadar sinirlenmek.',
+    example: 'Haksız yere suçlandığını duyunca öfkeden burnundan soluyarak odaya girdi.',
+    tip: 'Yorgunluk ("burnundan gelmek") ile karıştırılır; burnundan solumak yoğun öfke bildirir.',
+  },
+  {
+    id: 'ars-dey-04',
+    category: 'deyimler',
+    title: 'Çam devirmek',
+    meaning: 'Farkında olmadan karşısındakini kıracak, ortama uymayan patavatsız bir söz söylemek.',
+    example: 'Sürpriz doğum gününü yanlışlıkla söyleyerek büyük bir çam devirdi.',
+    tip: 'Kasıtlı hakaret değil, düşüncesizlik veya dalgınlıkla yapılan kırıcı gaf anlamındadır.',
+  },
+  {
+    id: 'ars-dey-05',
+    category: 'deyimler',
+    title: 'Etekleri zil çalmak',
+    meaning: 'Çok sevinmek, içi içine sığmayacak kadar neşelenmek.',
+    example: 'Tatil planının onaylandığını duyan çocukların etekleri zil çalıyordu.',
+    tip: '"Etekleri tutuşmak" (çok telaşlanmak) deyimiyle tam ters duygudur; dikkat!',
+  },
+  {
+    id: 'ars-dey-06',
+    category: 'deyimler',
+    title: 'Göze girmek',
+    meaning: 'Yaptığı güzel davranış ve başarılarla birinin beğenisini, güvenini ve sevgisini kazanmak.',
+    example: 'Düzenli çalışması ve sorumluluk bilinciyle tüm öğretmenlerinin gözüne girdi.',
+    tip: '"Göze batmak" (hoş karşılanmayıp dikkat çekmek) ile sık karıştırılır.',
+  },
+  {
+    id: 'ars-dey-07',
+    category: 'deyimler',
+    title: 'İnce eleyip sık dokumak',
+    meaning: 'Bir işi veya kararı en küçük ayrıntısına kadar titizlikle, özenle araştırıp incelemek.',
+    example: 'Fen projesinin her aşamasını ince eleyip sık dokuyarak hazırladık.',
+    tip: 'Olumlu anlamda titizlik ve detaycılık bildirir; kararsızlık anlamı taşımaz.',
+  },
+  {
+    id: 'ars-dey-08',
+    category: 'deyimler',
+    title: 'Kulak misafiri olmak',
+    meaning: 'Yanında konuşulanları dinlemek niyeti olmadan, tesadüfen duymak.',
+    example: 'Kütüphanede ders çalışırken yan masadaki konuşmaya kulak misafiri oldum.',
+    tip: 'Gizlice dinlemek ("kulak kabartmak") değildir; kasıtsız duyma söz konusudur.',
+  },
+  {
+    id: 'ars-dey-09',
+    category: 'deyimler',
+    title: 'Saman altından su yürütmek',
+    meaning: 'Hiç belli etmeden, gizlice iş çevirmek veya başkalarının aleyhine kurnazca plan yapmak.',
+    example: 'Sakin göründüğüne bakma, meğer haftalardır saman altından su yürütüyormuş.',
+    tip: 'Gizli ve dürüst olmayan bir tutumu anlatır.',
+  },
+  {
+    id: 'ars-dey-10',
+    category: 'deyimler',
+    title: 'Taş atıp da kolu mu yoruldu?',
+    meaning: 'Hiç emek harcamadan, yorulmadan kazanç veya başarı elde edenler için söylenir.',
+    example: 'Hazır notlarla yüksek puan alınca arkadaşları "Taş atıp da kolun mu yoruldu?" diye takıldı.',
+    tip: 'Cümlede zahmetsiz elde edilen bir sonuç vurgusu aranmalıdır.',
+  },
+  {
+    id: 'ars-dey-11',
+    category: 'deyimler',
+    title: 'Pireyi deve yapmak',
+    meaning: 'Küçük, önemsiz bir olayı gereğinden fazla büyütmek, abartmak.',
+    example: 'Ufak bir yanlış anlaşılmayı bu kadar uzatıp pireyi deve yapmaya gerek yok.',
+    tip: 'Paragraflarda "abartma" tutumunu karşılamak için sık kullanılır.',
+  },
+  {
+    id: 'ars-dey-12',
+    category: 'deyimler',
+    title: 'Yüz göz olmak',
+    meaning: 'Aşırı senli benli davranmak yüzünden aradaki saygı ve mesafeyi kaybetmek.',
+    example: 'Sınırları korumadıkları için kısa sürede herkesle yüz göz oldular.',
+    tip: 'Samimi dostluk değil, saygı sınırının aşılması nedeniyle yaşanan rahatsızlık anlamındadır.',
+  },
+
+  // =========================================================================
+  // 2. TDK YAZIM & NOKTALAMA TUZAKLARI (12 kart)
+  // =========================================================================
+  {
+    id: 'ars-tdk-01',
+    category: 'tdk',
+    title: 'Pek çok / Birçok / Birkaç / Hiçbir',
+    meaning: 'DOĞRU: pek çok (ayrı), birçok, birkaç, hiçbir (bitişik). YANLIŞ: pekçok, bir çok, hiç bir.',
+    example: 'Sınavda pek çok öğrenci bu soruyu çözdü ancak birkaç kişi işlem hatası yaptı.',
+    tip: '"Pek çok" her zaman ayrı; "birçok, birkaç, hiçbir, biraz" kalıplaştığı için bitişik yazılır.',
+  },
+  {
+    id: 'ars-tdk-02',
+    category: 'tdk',
+    title: 'Her şey / Herhangi bir / "Şey" sözcüğü',
+    meaning: 'DOĞRU: her şey, bir şey, hiçbir şey, herhangi bir. YANLIŞ: herşey, birşey, her hangi bir.',
+    example: 'Her şey planlı gittiğinde herhangi bir aksaklık yaşanmaz.',
+    tip: '"Şey" sözcüğü Türkçede daima ayrı yazılır. "Herhangi" bitişik, ardından gelen "bir" ayrıdır.',
+  },
+  {
+    id: 'ars-tdk-03',
+    category: 'tdk',
+    title: 'Art arda / Yanı sıra / Peşi sıra / Sıra sözcüğü',
+    meaning: 'DOĞRU: art arda, yanı sıra, peşi sıra, ardı sıra, aklı sıra. YANLIŞ: artarda, yanısıra.',
+    example: 'Art arda çözülen iki denemenin yanı sıra yanlış defteri de tekrar edildi.',
+    tip: 'İkilemeler (art arda, el ele) ve "sıra" ile kurulan söz öbekleri TDK’ye göre her zaman ayrı yazılır.',
+  },
+  {
+    id: 'ars-tdk-04',
+    category: 'tdk',
+    title: '-de / -da Bağlacı ile Bulunma Hâl Eki Farkı',
+    meaning: 'DOĞRU: Sen de gel (bağlaç, ayrı) · Defter masada (ek, bitişik). Bağlaç asla -te/-ta olmaz.',
+    example: 'Bu konuyu evde de tekrar ettim, okulda da öğretmenime sordum.',
+    tip: 'Cümleden çıkardığında anlam bozulmuyorsa bağlaçtır (ayrı), bozuluyorsa ektir (bitişik).',
+  },
+  {
+    id: 'ars-tdk-05',
+    category: 'tdk',
+    title: '-ki Bağlacı ve Kalıplaşmış Bitişik -ki (SOMBaHÇeMi)',
+    meaning: 'DOĞRU: Biliyorum ki başaracaksın (ayrı) · Sanki, oysaki, mademki, belki, hâlbuki, çünkü, meğerki, illaki (bitişik).',
+    example: 'Oysaki akşamki derste bu kuralın üzerinde özellikle durmuştuk.',
+    tip: 'Sözcüğe "-ler" eki getir: anlamlıysa (akşamkiler) bitişik, anlamsızsa ayrıdır (SOMBaHÇeMi hariç).',
+  },
+  {
+    id: 'ars-tdk-06',
+    category: 'tdk',
+    title: 'Kısaltmalara Gelen Eklerin Yazımı',
+    meaning: 'DOĞRU: TDK’ye, MEB’in, kg’dan, cm’yi. YANLIŞ: TDK’ya, MEB’e (açılıma göre değil, okunuşa göre!).',
+    example: 'TDK’ye göre büyük harfli kısaltmalarda ek, son harfin okunuşuna (ke → ye) göre getirilir.',
+    tip: 'Büyük harfli kısaltmalarda son harf okunuşu (ka değil ke!), küçük harflilerde ise kelimenin okunuşu esas alınır.',
+  },
+  {
+    id: 'ars-tdk-07',
+    category: 'tdk',
+    title: 'Sayıların ve Üleştirme Sayılarının Yazımı',
+    meaning: 'DOĞRU: on beş, ikişer, 5’inci (veya 5.). YANLIŞ: onbeş, 2’şer, 5’nci.',
+    example: 'Öğrenciler ikişer kişilik gruplar hâlinde yirmi beş dakika çalıştı.',
+    tip: 'Üleştirme sayıları (ikişer, beşer) rakamla değil, mutlaka yazıyla yazılır.',
+  },
+  {
+    id: 'ars-tdk-08',
+    category: 'tdk',
+    title: 'Tarih, Ay ve Gün Adlarında Büyük Harf Kuralı',
+    meaning: 'DOĞRU: 11 Haziran 2028 Pazar günü · Her haziran ayında. YANLIŞ: 11 haziran 2028.',
+    example: '11 Haziran 2028 Pazar günü yapılacak LGS için tempolu hazırlanıyoruz.',
+    tip: 'Yanında belirli bir rakam (gün/yıl) varsa ay ve gün adları büyük, yoksa küçük harfle başlar.',
+  },
+  {
+    id: 'ars-tdk-09',
+    category: 'tdk',
+    title: 'Noktalı Virgül (;) vs. İki Nokta (:) Farkı',
+    meaning: 'DOĞRU: Tür/takım ayırmada noktalı virgül (;); açıklama ve örnek sıralamada iki nokta (:).',
+    example: 'Sayısal dersler: Matematik, Fen. Ali; Ayşe, Zeynep ve Mert’ten daha hızlı çözdü.',
+    tip: 'Noktalı virgül tek başına kullanılmaz; o cümlede mutlaka başka virgüller de bulunmalıdır.',
+  },
+  {
+    id: 'ars-tdk-10',
+    category: 'tdk',
+    title: 'Düzeltme İşareti (^) ile Anlam Ayrımı',
+    meaning: 'DOĞRU: hâlâ (henüz) / hala (babanın kız kardeşi), kâr (kazanç) / kar (yağış), âlem / alem.',
+    example: 'Dışarıda kar yağarken hâlâ masasının başında test çözüyordu.',
+    tip: 'Yazılışları aynı ama anlamları farklı sözcüklerde düzeltme işareti kullanılmazsa yazım yanlışı oluşur.',
+  },
+  {
+    id: 'ars-tdk-11',
+    category: 'tdk',
+    title: 'Yardımcı Eylemle Kurulan Birleşik Fiiller',
+    meaning: 'DOĞRU: hissetmek, affetmek, kaybolmak (bitişik) · terk etmek, fark etmek, arz etmek (ayrı).',
+    example: 'Hatasını hemen fark etti ve çözümü yeniden kontrol etmekten vazgeçmedi.',
+    tip: 'İlk sözcükte ses düşmesi veya ses türemesi varsa bitişik, yoksa ayrı yazılır.',
+  },
+  {
+    id: 'ars-tdk-12',
+    category: 'tdk',
+    title: 'Soru Eki "mi"nin Yazımı',
+    meaning: 'DOĞRU: Çalıştın mı?, Güzel mi güzel, Geliyor musun? YANLIŞ: Çalıştınmı?, Geliyormusun?',
+    example: 'Soruyu dikkatli okudun mu, işlem hatası olasılığı hızla düşer.',
+    tip: '"mi" soru anlamı katmasa (pekiştirme veya zaman anlamı katsa) bile önceki sözcükten daima ayrı yazılır.',
+  },
+
+  // =========================================================================
+  // 3. LGS İNGİLİZCE ALTIN KALIPLAR & EŞ ANLAMLILAR (12 kart)
+  // =========================================================================
+  {
+    id: 'ars-ing-01',
+    category: 'ingilizce',
+    title: 'count on',
+    meaning: 'Güvenmek, bel bağlamak',
+    synonyms: 'rely on = trust = depend on',
+    example: 'I can always count on Mert because he never tells my secrets.',
+    tip: 'LGS Friendship ünitesinin en sık sorulan eş anlamlı üçlüsüdür.',
+  },
+  {
+    id: 'ars-ing-02',
+    category: 'ingilizce',
+    title: 'back up',
+    meaning: 'Desteklemek, arka çıkmak',
+    synonyms: 'support = help = stand by',
+    example: 'True friends always back each other up in difficult times.',
+    tip: 'Diyaloglarda "always helps me" ifadesi seçeneklerde "backs me up" olarak verilir.',
+  },
+  {
+    id: 'ars-ing-03',
+    category: 'ingilizce',
+    title: 'get on well with',
+    meaning: 'Biriyle iyi anlaşmak',
+    synonyms: 'have a good relationship with',
+    example: 'Defne gets on well with her classmates because she is honest and kind.',
+    tip: 'Zıt anlamlısı: "argue with" veya "don’t get on well with".',
+  },
+  {
+    id: 'ars-ing-04',
+    category: 'ingilizce',
+    title: 'laid-back',
+    meaning: 'Rahat, kaygısız, sakin mizaçlı',
+    synonyms: 'relaxed = easy-going = calm',
+    example: 'My cousin is quite laid-back; he rarely stresses about small problems.',
+    tip: 'LGS kişilik özelliklerinde "never gets stressed" tanımıyla eşleştirilir.',
+  },
+  {
+    id: 'ars-ing-05',
+    category: 'ingilizce',
+    title: 'refuse',
+    meaning: 'Reddetmek, kabul etmemek',
+    synonyms: 'turn down = reject = not accept',
+    example: 'He refused the invitation because he had to study for his math exam.',
+    tip: 'Davet sorularında "I’d love to, but..." cümlesi refuse / turn down işaretidir.',
+  },
+  {
+    id: 'ars-ing-06',
+    category: 'ingilizce',
+    title: 'awesome',
+    meaning: 'Harika, müthiş, etkileyici',
+    synonyms: 'terrific = great = fantastic = impressive',
+    example: 'That sounds awesome! What time shall we meet?',
+    tip: '"Terrific" sözcüğü "terrible" (korkunç) ile karıştırılmamalı; terrific = harika!',
+  },
+  {
+    id: 'ars-ing-07',
+    category: 'ingilizce',
+    title: 'fond of',
+    meaning: 'Bir şeye düşkün olmak, çok sevmek',
+    synonyms: 'keen on = interested in = crazy about',
+    example: 'Selin is fond of reading science magazines in her free time.',
+    tip: 'Bu kalıplardan sonra fiil gelirse mutlaka "-ing" eki alır (fond of reading).',
+  },
+  {
+    id: 'ars-ing-08',
+    category: 'ingilizce',
+    title: 'give up',
+    meaning: 'Vazgeçmek, bırakmak',
+    synonyms: 'quit = stop trying',
+    example: 'Even when a question looks tough, never give up before trying a second way.',
+    tip: 'Biyografi ve başarı metinlerinde "never gave up" = "kept trying" şeklinde sorulur.',
+  },
+  {
+    id: 'ars-ing-09',
+    category: 'ingilizce',
+    title: 'keep in touch',
+    meaning: 'İletişimde kalmak, haberleşmek',
+    synonyms: 'stay connected = communicate regularly',
+    example: 'We use video calls to keep in touch with our friends abroad.',
+    tip: 'On the Phone ve The Internet ünitelerinde sıkça test edilir.',
+  },
+  {
+    id: 'ars-ing-10',
+    category: 'ingilizce',
+    title: 'make an excuse',
+    meaning: 'Mazeret bildirmek, bahane / gerekçe sunmak',
+    synonyms: 'give a reason (for refusing)',
+    example: 'She apologized and made an excuse for not attending the party.',
+    tip: 'Sorularda "Which of the following is an excuse?" denildiğinde reddetme sebebini ara.',
+  },
+  {
+    id: 'ars-ing-11',
+    category: 'ingilizce',
+    title: 'have something in common',
+    meaning: 'Ortak noktaları / benzer ilgi alanları olmak',
+    synonyms: 'share similar interests / hobbies',
+    example: 'Ege and Kerem have a lot in common; they both love chess and robotics.',
+    tip: 'Tablo/grafik sorularında iki kişinin ortak sevdiği etkinliği buldurur.',
+  },
+  {
+    id: 'ars-ing-12',
+    category: 'ingilizce',
+    title: 'apologize',
+    meaning: 'Özür dilemek',
+    synonyms: 'say sorry',
+    example: 'I apologize for being late; the school bus got stuck in traffic.',
+    tip: '"I’m sorry, I can’t make it" cümlesinde hem özür (apologize) hem red (refuse) vardır.',
+  },
+
+  // =========================================================================
+  // 4. SIK KARIŞTIRILAN KAVRAMLAR (TÜRKÇE & SOSYAL/İNKILAP) (12 kart)
+  // =========================================================================
+  {
+    id: 'ars-kav-01',
+    category: 'kavramlar',
+    title: 'Azımsamak vs. Küçümsemek',
+    meaning: 'Azımsamak: Bir şeyin miktarını/sayısını yetersiz bulmak. Küçümsemek: Bir kişi veya işi değersiz/önemsiz görmek.',
+    example: 'Azımsama: "Bu kadar çalışma 90 almaya yetmez." · Küçümseme: "Sen kim, bu yarışı kazanmak kim?"',
+    tip: 'Azımsamada sayı/miktar ölçüsü, küçümsemede değer/nitelik yargısı vardır.',
+  },
+  {
+    id: 'ars-kav-02',
+    category: 'kavramlar',
+    title: 'Üslup (Biçem) vs. İçerik (Konu)',
+    meaning: 'İçerik: Eserde NE anlatıldığıdır. Üslup: O konunun NASIL (hangi dil ve anlatım tarzıyla) anlatıldığıdır.',
+    example: 'İçerik: "Roman, Kurtuluş Savaşı yıllarını anlatıyor." · Üslup: "Yazar, kısa ve akıcı cümleler seçmiş."',
+    tip: '"Ne anlatıyor?" sorusunun cevabı içerik; "Nasıl anlatıyor?" sorusunun cevabı üsluptur.',
+  },
+  {
+    id: 'ars-kav-03',
+    category: 'kavramlar',
+    title: 'Öznel Yargı vs. Nesnel Yargı',
+    meaning: 'Öznel: Kişisel beğeni ve yorum içerir, kanıtlanamaz. Nesnel: Kişiden kişiye değişmez, doğruluğu kanıtlanabilir.',
+    example: 'Öznel: "Yazarın en etkileyici kitabı budur." · Nesnel: "Kitap 2021 yılında 180 sayfa olarak yayımlandı."',
+    tip: 'Sıfatlara dikkat et: "etkileyici, sıkıcı, sürükleyici" gibi kelimeler cümleyi öznel yapar.',
+  },
+  {
+    id: 'ars-kav-04',
+    category: 'kavramlar',
+    title: 'Varsayım vs. Tahmin',
+    meaning: 'Varsayım: Gerçekleşmemiş bir durumu geçici olarak gerçekleşmiş kabul etmek. Tahmin: İpuçlarına dayanarak olacakları öngörmek.',
+    example: 'Varsayım: "Diyelim ki sınav yarın yapıldı." · Tahmin: "Hava bulutlandı, akşama yağmur yağabilir."',
+    tip: 'Varsayımda "tut ki, diyelim ki, farz et ki" kalıpları; tahminde akla/veriye dayalı öngörü bulunur.',
+  },
+  {
+    id: 'ars-kav-05',
+    category: 'kavramlar',
+    title: 'Hayıflanma vs. Pişmanlık',
+    meaning: 'Hayıflanma: YAPILMAYAN bir iş için üzülmek. Pişmanlık: YAPILAN yanlış bir iş için üzülmek.',
+    example: 'Hayıflanma: "Keşke o kitabı zamanında okusaydım." · Pişmanlık: "Keşke acele edip şıkkı değiştirmeseydim."',
+    tip: 'Eylem gerçekleştiyse pişmanlık, kaçırıldıysa (yapılmadıysa) hayıflanmadır.',
+  },
+  {
+    id: 'ars-kav-06',
+    category: 'kavramlar',
+    title: 'Ön Yargı vs. Kanıksama',
+    meaning: 'Ön Yargı: Henüz sonuçlanmamış bir konuda peşin hüküm vermek. Kanıksama: Olumsuz bir duruma çok tekrarlandığı için alışıp tepki vermez olmak.',
+    example: 'Ön Yargı: "Bu konuyu zaten yapamayacak." · Kanıksama: "Gürültüye o kadar alıştık ki artık duymuyoruz bile."',
+    tip: 'Ön yargı olumlu da olabilir ("Kesin kazanır"); kanıksama ise alışıp duyarsızlaşmaktır.',
+  },
+  {
+    id: 'ars-kav-07',
+    category: 'kavramlar',
+    title: 'Ulusal Egemenlik vs. Ulusal Bağımsızlık',
+    meaning: 'Ulusal Egemenlik: Ülke yönetiminde söz hakkının millete ait olması (Meclis, demokrasi). Ulusal Bağımsızlık: Ülkenin dış baskı ve işgalden özgür olması.',
+    example: 'TBMM’nin açılması ulusal egemenliği; düşmanın yurttan atılması ulusal bağımsızlığı simgeler.',
+    tip: 'Egemenlik = iç yönetim (halk iradesi); Bağımsızlık = dış özgürlük (manda ve himayesizlik).',
+  },
+  {
+    id: 'ars-kav-08',
+    category: 'kavramlar',
+    title: 'Doğrudan Anlatım vs. Dolaylı Anlatım',
+    meaning: 'Doğrudan: Başkasının sözünü hiç değiştirmeden aktarmak ("... dedi"). Dolaylı: Sözü kendi cümlemize uyarlayarak aktarmak ("... gerektiğini söyledi").',
+    example: 'Doğrudan: Öğretmen, "Soru kökünü iyi okuyun." dedi. · Dolaylı: Öğretmen soru kökünü iyi okumamızı söyledi.',
+    tip: 'Tırnak içi veya virgülle ayrılmış "dedi" kalıbı doğrudan anlatımdır.',
+  },
+  {
+    id: 'ars-kav-09',
+    category: 'kavramlar',
+    title: 'Saptama (Tespit) vs. Çıkarım',
+    meaning: 'Saptama: Gözlem veya veriyle var olan durumu doğrudan belirlemek. Çıkarım: Eldeki verilerden akıl yürüterek yeni bir sonuca ulaşmak.',
+    example: 'Saptama: "Son 3 denemede 8 işlem hatası yaptım." · Çıkarım: "Demek ki hızlandıkça dikkat kontrolünü azaltıyorum."',
+    tip: 'Saptama veriyi söyler, çıkarım veriden anlam ve sonuç üretir.',
+  },
+  {
+    id: 'ars-kav-10',
+    category: 'kavramlar',
+    title: 'Aşamalı Durum vs. Karşılaştırma',
+    meaning: 'Aşamalı Durum: Bir olayın zaman içinde giderek artması veya azalması. Karşılaştırma: İki varlık ya da durumu ortak/farklı yönleriyle kıyaslamak.',
+    example: 'Aşamalı: "Her hafta okuma hızım giderek artıyor." · Karşılaştırma: "Türkçede Matematike göre daha hızlıyım."',
+    tip: '"Giderek, gün geçtikçe, yavaş yavaş" aşamalı durumun anahtar kelimeleridir.',
+  },
+  {
+    id: 'ars-kav-11',
+    category: 'kavramlar',
+    title: 'Neden-Sonuç vs. Amaç-Sonuç Cümlesi',
+    meaning: 'Neden-Sonuç: Gerekçe gerçekleşmiştir. Amaç-Sonuç: Hedeflenen durumun gerçekleşip gerçekleşmediği henüz belli değildir.',
+    example: 'Neden-Sonuç: "Çok çalıştığı için kazandı." · Amaç-Sonuç: "Kazanmak için düzenli çalışıyor."',
+    tip: '"-mak için / amacıyla" kalıbı varsa amaç-sonuç; "-dığı için / -den dolayı" varsa neden-sonuçtur.',
+  },
+  {
+    id: 'ars-kav-12',
+    category: 'kavramlar',
+    title: 'Eleştiri vs. Öz Eleştiri',
+    meaning: 'Eleştiri: Bir eser, kişi veya durumun olumlu/olumsuz yönlerini değerlendirmek. Öz Eleştiri: Kişinin kendi davranışlarını ve hatalarını dürüstçe değerlendirmesi.',
+    example: 'Öz Eleştiri: "Süreyi doğru yönetemediğim için son 3 soruya bakamadım."',
+    tip: 'Eleştiri sadece olumsuz olmak zorunda değildir; olumlu değerlendirmeler de eleştiridir.',
+  },
+
+  // =========================================================================
+  // 5. MATEMATİK & FEN HIZ-TUZAK KARTLARI (12 kart)
+  // =========================================================================
+  {
+    id: 'ars-mf-01',
+    category: 'mat-fen',
+    title: '11²–20² Tam Kareler Hız Tablosu',
+    meaning: '11²=121 · 12²=144 · 13²=169 · 14²=196 · 15²=225 · 16²=256 · 17²=289 · 18²=324 · 19²=361 · 20²=400.',
+    example: 'Kareköklü ve alan sorularında 17²=289’u doğrudan görmek soru başına 20–30 saniye kazandırır.',
+    tip: '13² (169) ile 14² (196) rakamlarının yer değişimini görsel olarak kodla.',
+  },
+  {
+    id: 'ars-mf-02',
+    category: 'mat-fen',
+    title: '2¹–2¹⁰ İkinin Kuvvetleri Ezberi',
+    meaning: '2¹=2, 2²=4, 2³=8, 2⁴=16, 2⁵=32, 2⁶=64, 2⁷=128, 2⁸=256, 2⁹=512, 2¹⁰=1024.',
+    example: 'Üslü ifadelerde 128 · 32 işlemini 2⁷ · 2⁵ = 2¹² olarak anında yazabilirsin.',
+    tip: 'Ayrıca 3⁵=243 ve 5⁴=625 değerlerini de aklında tutmak büyük hız sağlar.',
+  },
+  {
+    id: 'ars-mf-03',
+    category: 'mat-fen',
+    title: '"Rakam" vs. "Sayı" Soru Kökü Tuzağı',
+    meaning: 'Rakamlar yalnızca 0, 1, 2, 3, 4, 5, 6, 7, 8, 9’dur (10 tanedir). Sayılar ise rakamlardan oluşan tüm değerlerdir (negatifler dâhil).',
+    example: '"İki farklı rakamın toplamı en çok kaçtır?" → 9 + 8 = 17. "10" bir rakam değildir!',
+    tip: '"Rakamları farklı" ifadesiyle "birbirinden farklı sayılar" ifadesini her zaman altını çizerek ayır.',
+  },
+  {
+    id: 'ars-mf-04',
+    category: 'mat-fen',
+    title: '"En Az / En Çok / Farklı Asal" Tuzağı',
+    meaning: 'En küçük asal sayı 2’dir (1 asal değildir!). 2, tek çift asal sayıdır. "Farklı asal çarpan" denirse aynı asal tekrar sayılmaz.',
+    example: '12 = 2² · 3 → 12’nin 2 tane farklı asal çarpanı vardır (2 ve 3).',
+    tip: 'Soru kökünde "en az / en çok / farklı / pozitif tam sayı" sözcüklerini daire içine al.',
+  },
+  {
+    id: 'ars-mf-05',
+    category: 'mat-fen',
+    title: 'Negatif Sayının Parantez İçi ve Dışı Çift Kuvveti',
+    meaning: '(-3)² = (-3)·(-3) = +9 (parantez dışında çift üs pozitif yapar). -3² = -(3·3) = -9 ve (-3²) = -9!',
+    example: '(-2)⁴ - (-2⁴) = (+16) - (-16) = 32. Parantez yerini kontrol etmeyenlerin çoğu 0 bulup yanılır.',
+    tip: 'Çift kuvvet ancak parantezin DIŞINDAYSA eksi işaretini artıya çevirir.',
+  },
+  {
+    id: 'ars-mf-06',
+    category: 'mat-fen',
+    title: 'Rasyonel Sayılarda Çarpma Öncesi Sadeleştirme',
+    meaning: 'Pay ve paydayı önce çarpıp sonra sadeleştirmek yerine, çapraz veya alt-üst sadeleştirme yapmak işlem hatasını ve süreyi yarıya indirir.',
+    example: '(14/15) · (25/21) → 14 ile 21’i 7’ye, 25 ile 15’i 5’e böl → (2/3) · (5/3) = 10/9.',
+    tip: 'Sadeleştirmeyi mutlaka kalemle üzerini çizerek yap, zihinden takip etme.',
+  },
+  {
+    id: 'ars-mf-07',
+    category: 'mat-fen',
+    title: 'Fen: Kütle vs. Ağırlık Farkı',
+    meaning: 'Kütle: Değişmeyen madde miktarıdır, eşit kollu teraziyle ölçülür (kg/g). Ağırlık: Kütleye etki eden yer çekimi kuvvetidir, dinamometreyle ölçülür (Newton).',
+    example: 'Ay’a giden bir astronotun kütlesi değişmez, ağırlığı Dünya’dakinin 1/6’sına düşer.',
+    tip: 'Kutuplarda yer çekimi biraz daha fazla olduğu için ağırlık Ekvator’dan kutuplara doğru artar.',
+  },
+  {
+    id: 'ars-mf-08',
+    category: 'mat-fen',
+    title: 'Fen: Isı vs. Sıcaklık Farkı',
+    meaning: 'Isı: Bir enerji türüdür, kalorimetre kabı ile hesaplanır (Joule/kalori). Sıcaklık: Enerji değil, taneciklerin ortalama hareket ölçüsüdür; termometreyle ölçülür (°C).',
+    example: 'Bir kova 50°C su ile bir bardak 50°C suyun sıcaklıkları eşittir ama kovanın sahip olduğu ısı enerjisi daha fazladır.',
+    tip: '"Sıcaklık alışverişi" diye bir kavram yoktur; maddeler arasında daima ISI alışverişi olur.',
+  },
+  {
+    id: 'ars-mf-09',
+    category: 'mat-fen',
+    title: 'Fen: Bağımlı / Bağımsız / Kontrol Edilen Değişken',
+    meaning: 'Bağımsız: Deneyde bizim değiştirdiğimiz etken. Bağımlı: Bu değişime bağlı olarak gözlemlediğimiz sonuç. Kontrol: İki düzenekte de sabit tutulanlar.',
+    example: 'İki özdeş bitkiye farklı miktarda su verip boy uzamasını ölçüyorsak: Su miktarı = Bağımsız, Boy uzaması = Bağımlı, Işık/toprak = Kontrol.',
+    tip: 'Kendine şu soruyu sor: "Neyi bilerek farklı yaptım?" → Bağımsız. "Bunun sonucunda ne değişti?" → Bağımlı.',
+  },
+  {
+    id: 'ars-mf-10',
+    category: 'mat-fen',
+    title: 'Fen: Fiziksel vs. Kimyasal Değişim',
+    meaning: 'Fiziksel: Maddenin sadece dış görünümü/hâli değişir, kimliği korunur (erime, kırılma, çözünme). Kimyasal: Yeni madde oluşur, iç yapı değişir (yanma, paslanma, mayalanma, küflenme).',
+    example: 'Şekerin suda çözünmesi fiziksel; sütten yoğurt yapılması ve demirin paslanması kimyasaldır.',
+    tip: 'Tüm hâl değişimleri (erime, donma, buharlaşma, yoğuşma) istisnasız FİZİKSELDİR.',
+  },
+  {
+    id: 'ars-mf-11',
+    category: 'mat-fen',
+    title: 'Fen: Mitoz vs. Mayoz Bölünme Temel Farkları',
+    meaning: 'Mitoz: 2 yeni hücre oluşur, kromozom sayısı sabit kalır, kalıtsal çeşitlilik YOKTUR. Mayoz: 4 yeni hücre oluşur, kromozom sayısı yarıya iner, parça değişimi ile kalıtsal çeşitlilik VARDIR.',
+    example: 'Yaraların iyileşmesi ve büyüme mitozla; üreme hücrelerinin oluşumu mayozla gerçekleşir.',
+    tip: 'Kromozom sayısının yarıya inmesi ve parça değişimi Mayoz I evresinde gerçekleşir.',
+  },
+  {
+    id: 'ars-mf-12',
+    category: 'mat-fen',
+    title: 'Fen: Kinetik ve Çekim Potansiyel Enerji',
+    meaning: 'Kinetik enerji kütle ve sürate bağlıdır. Çekim potansiyel enerji ise ağırlık (kütle) ve yerden yüksekliğe bağlıdır.',
+    example: 'Yukarıdan serbest bırakılan bir top yere inerken potansiyel enerjisi azalır, kinetik enerjisi artar (sürtünmesiz ortamda toplam enerji korunur).',
+    tip: 'Sürat sabit kalıyorsa kinetik enerji değişmez; yükseklik sabit kalıyorsa potansiyel enerji değişmez.',
+  },
+];
+
+export function createSeedArsenalCards(withDemoProgress: boolean): ArsenalCard[] {
+  const today = getTodayISO();
+
+  const demoOverrides: Record<
+    string,
+    Pick<ArsenalCard, 'status' | 'firstStudiedAt' | 'lastAuditedAt' | 'correctAuditCount'>
+  > = {
+    'ars-dey-01': {
+      status: 'Öğrenildi',
+      firstStudiedAt: addDaysISO(today, -5),
+      lastAuditedAt: addDaysISO(today, -4),
+      correctAuditCount: 1,
+    },
+    'ars-dey-05': {
+      status: 'Tekrar Gerekli',
+      firstStudiedAt: addDaysISO(today, -4),
+      lastAuditedAt: addDaysISO(today, -2),
+      correctAuditCount: 0,
+    },
+    'ars-dey-08': {
+      status: 'Pekiştirildi',
+      firstStudiedAt: addDaysISO(today, -6),
+      lastAuditedAt: addDaysISO(today, -1),
+      correctAuditCount: 2,
+    },
+    'ars-tdk-01': {
+      status: 'Pekiştirildi',
+      firstStudiedAt: addDaysISO(today, -6),
+      lastAuditedAt: addDaysISO(today, -2),
+      correctAuditCount: 2,
+    },
+    'ars-tdk-05': {
+      status: 'Tekrar Gerekli',
+      firstStudiedAt: addDaysISO(today, -3),
+      lastAuditedAt: addDaysISO(today, -2),
+      correctAuditCount: 0,
+    },
+    'ars-ing-01': {
+      status: 'Öğrenildi',
+      firstStudiedAt: addDaysISO(today, -4),
+      lastAuditedAt: addDaysISO(today, -4),
+      correctAuditCount: 1,
+    },
+    'ars-ing-06': {
+      status: 'Tekrar Gerekli',
+      firstStudiedAt: addDaysISO(today, -3),
+      lastAuditedAt: addDaysISO(today, -1),
+      correctAuditCount: 0,
+    },
+    'ars-kav-01': {
+      status: 'Öğrenildi',
+      firstStudiedAt: addDaysISO(today, -5),
+      correctAuditCount: 0,
+    },
+    'ars-mf-05': {
+      status: 'Öğrenildi',
+      firstStudiedAt: addDaysISO(today, -2),
+      correctAuditCount: 0,
+    },
+  };
+
+  return BASE_SEED_CARDS.map((card) => {
+    const preset = withDemoProgress ? demoOverrides[card.id] : undefined;
+    return {
+      ...card,
+      status: preset?.status ?? 'Yeni',
+      firstStudiedAt: preset?.firstStudiedAt,
+      lastAuditedAt: preset?.lastAuditedAt,
+      correctAuditCount: preset?.correctAuditCount ?? 0,
+    };
+  });
+}

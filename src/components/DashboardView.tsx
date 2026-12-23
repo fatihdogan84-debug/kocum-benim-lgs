@@ -1,0 +1,1226 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Circle,
+  Coffee,
+  Compass,
+  Download,
+  Edit3,
+  Flame,
+  Gauge,
+  Layers,
+  MessageSquarePlus,
+  Plus,
+  Quote,
+  ShieldCheck,
+  Shuffle,
+  Sparkles,
+  Target,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { AppData, CoachObservation, DayOfWeekKey, MotivationQuote, NavTab } from '../types';
+import {
+  addDaysISO,
+  calculateWeeklyStreak,
+  daysBetweenISO,
+  formatTurkishDate,
+  formatTurkishShortDate,
+  getActiveSeasonInfo,
+  getDayOfWeekKey,
+  getExamPrepProgress,
+  getTodayISO,
+  toggleRestDayInAppData,
+} from '../utils/calculations';
+import { getDailyQuoteIndex, MOTIVATION_QUOTES } from '../data/motivationQuotes';
+import { aiService } from '../services/aiService';
+
+interface DashboardViewProps {
+  data: AppData;
+  onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  onNavigate: (tab: NavTab) => void;
+  onQuickExport: () => void;
+}
+
+const ENERGY_LABELS: Record<number, string> = {
+  1: 'Çok Yorgun',
+  2: 'Düşük',
+  3: 'Dengeli',
+  4: 'Odaklı',
+  5: 'Zinde',
+};
+
+const OBSERVATION_CATEGORIES: CoachObservation['category'][] = [
+  'Hız & Strateji',
+  'Yazılı Hazırlık',
+  'Motivasyon & Denge',
+  'Hata Analizi',
+];
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  data,
+  onUpdateData,
+  onNavigate,
+  onQuickExport,
+}) => {
+  const todayISO = getTodayISO();
+  const isCoach = data.role === 'coach';
+
+  const [showAllSeasons, setShowAllSeasons] = useState(false);
+  const [newFocusText, setNewFocusText] = useState('');
+  const [editingVision, setEditingVision] = useState(false);
+  const [visionSchoolsInput, setVisionSchoolsInput] = useState(
+    data.settings.visionBoard.targetSchools.join(', ')
+  );
+  const [visionNoteInput, setVisionNoteInput] = useState(
+    data.settings.visionBoard.visionNote
+  );
+
+  // Coach observation form state
+  const [obsCategory, setObsCategory] =
+    useState<CoachObservation['category']>('Hız & Strateji');
+  const [obsNote, setObsNote] = useState('');
+
+  // Daily Motivation Quote state (deterministic per date, with shuffle & optional AI)
+  const [quoteIdx, setQuoteIdx] = useState<number>(() => getDailyQuoteIndex(todayISO));
+  const [aiQuote, setAiQuote] = useState<MotivationQuote | null>(null);
+  const [aiQuoteLoading, setAiQuoteLoading] = useState(false);
+  const [aiQuoteError, setAiQuoteError] = useState<string | null>(null);
+
+  const currentQuote: MotivationQuote = aiQuote ?? MOTIVATION_QUOTES[quoteIdx];
+
+  const handleShuffleQuote = () => {
+    setAiQuote(null);
+    setAiQuoteError(null);
+    setQuoteIdx((prev) => {
+      if (MOTIVATION_QUOTES.length <= 1) return 0;
+      let next = Math.floor(Math.random() * MOTIVATION_QUOTES.length);
+      if (next === prev) next = (prev + 1) % MOTIVATION_QUOTES.length;
+      return next;
+    });
+  };
+
+  const handleRequestAiQuote = async () => {
+    setAiQuoteLoading(true);
+    setAiQuoteError(null);
+    try {
+      const res = await aiService.generateMotivationQuote([currentQuote.author]);
+      if (res.text && res.author) {
+        setAiQuote({
+          id: `ai-q-${Date.now()}`,
+          text: res.text,
+          author: res.author,
+        });
+      }
+    } catch (err) {
+      setAiQuoteError(
+        err instanceof Error ? err.message : 'Yeni söz alınırken bir hata oluştu.'
+      );
+    } finally {
+      setAiQuoteLoading(false);
+    }
+  };
+
+  const seasonInfo = useMemo(
+    () => getActiveSeasonInfo(data.settings.seasons, todayISO),
+    [data.settings.seasons, todayISO]
+  );
+
+  const todayCheckIn = data.dailyCheckIns[todayISO] ?? {
+    date: todayISO,
+    energyLevel: 3,
+    focusItems: [],
+  };
+
+  const todayDayKey = useMemo(() => getDayOfWeekKey(todayISO), [todayISO]);
+
+  const streakInfo = useMemo(
+    () => calculateWeeklyStreak(data, todayISO),
+    [data, todayISO]
+  );
+
+  const todayIsRestDay =
+    streakInfo.days.find((d) => d.isToday)?.isRest ??
+    (data.restDays.includes(todayISO) || data.weeklyRestDayKeys.includes(todayDayKey));
+
+  const weeklyRhythmStats = useMemo(() => {
+    const studiedDaysCount = streakInfo.days.filter((d) => d.hasActivity).length;
+    const restDaysCount = streakInfo.days.filter((d) => d.isRest).length;
+    const plannedStudyDaysCount = Math.max(0, 7 - restDaysCount);
+    const totalTasks = data.plannerTasks.length;
+    const completedTasks = data.plannerTasks.filter((t) => t.completed).length;
+    const planCompletionPct =
+      totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+    return {
+      studiedDaysCount,
+      restDaysCount,
+      plannedStudyDaysCount,
+      totalTasks,
+      completedTasks,
+      planCompletionPct,
+    };
+  }, [streakInfo.days, data.plannerTasks]);
+
+  // Weekly metrics (last 7 days)
+  const weeklyMetrics = useMemo(() => {
+    const startISO = addDaysISO(todayISO, -6);
+    const weekStudies = data.studyLogs.filter((l) => l.date >= startISO);
+    const weekReadings = data.readingLogs.filter((r) => r.date >= startISO);
+
+    const totalMinutes = weekStudies.reduce((sum, s) => sum + s.durationMinutes, 0);
+    const timedLogs = weekStudies.filter((s) => s.totalQuestions > 0 && s.durationMinutes > 0);
+    const timedMinutes = timedLogs.reduce((sum, s) => sum + s.durationMinutes, 0);
+    const timedQuestions = timedLogs.reduce((sum, s) => sum + s.totalQuestions, 0);
+    const avgPace = timedQuestions > 0 ? timedMinutes / timedQuestions : null;
+
+    const totalPages = weekReadings.reduce((sum, r) => sum + r.pages, 0);
+
+    const causeMap: Record<string, number> = {};
+    for (const log of weekStudies) {
+      for (const c of log.errorCauses) {
+        causeMap[c] = (causeMap[c] || 0) + 1;
+      }
+    }
+    const topCauseEntry = Object.entries(causeMap).sort((a, b) => b[1] - a[1])[0];
+
+    return {
+      totalMinutes,
+      totalQuestions: weekStudies.reduce((sum, s) => sum + s.totalQuestions, 0),
+      avgPace,
+      totalPages,
+      topCause: topCauseEntry ? topCauseEntry[0] : 'Henüz hata kaydı yok',
+      topCauseCount: topCauseEntry ? topCauseEntry[1] : 0,
+    };
+  }, [data.studyLogs, data.readingLogs, todayISO]);
+
+  // Upcoming written exams within 14 days
+  const upcomingExams14d = useMemo(() => {
+    return data.writtenExams
+      .filter((e) => e.actualGrade === null || e.actualGrade === undefined)
+      .map((e) => ({
+        exam: e,
+        daysLeft: daysBetweenISO(todayISO, e.date),
+        progress: getExamPrepProgress(e),
+      }))
+      .filter((item) => item.daysLeft >= 0 && item.daysLeft <= 14)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+  }, [data.writtenExams, todayISO]);
+
+  const handleSetEnergy = (level: number) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      dailyCheckIns: {
+        ...prev.dailyCheckIns,
+        [todayISO]: {
+          ...(prev.dailyCheckIns[todayISO] ?? { date: todayISO, focusItems: [] }),
+          energyLevel: level,
+        },
+      },
+    }));
+  };
+
+  const handleToggleFocus = (id: string) => {
+    onUpdateData((prev) => {
+      const current = prev.dailyCheckIns[todayISO] ?? {
+        date: todayISO,
+        energyLevel: 3,
+        focusItems: [],
+      };
+      return {
+        ...prev,
+        dailyCheckIns: {
+          ...prev.dailyCheckIns,
+          [todayISO]: {
+            ...current,
+            focusItems: current.focusItems.map((f) =>
+              f.id === id ? { ...f, completed: !f.completed } : f
+            ),
+          },
+        },
+      };
+    });
+  };
+
+  const handleAddFocus = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFocusText.trim();
+    if (!trimmed) return;
+    onUpdateData((prev) => {
+      const current = prev.dailyCheckIns[todayISO] ?? {
+        date: todayISO,
+        energyLevel: 3,
+        focusItems: [],
+      };
+      return {
+        ...prev,
+        dailyCheckIns: {
+          ...prev.dailyCheckIns,
+          [todayISO]: {
+            ...current,
+            focusItems: [
+              ...current.focusItems,
+              { id: `fi-${Date.now()}`, text: trimmed, completed: false },
+            ],
+          },
+        },
+      };
+    });
+    setNewFocusText('');
+  };
+
+  const handleRemoveFocus = (id: string) => {
+    onUpdateData((prev) => {
+      const current = prev.dailyCheckIns[todayISO];
+      if (!current) return prev;
+      return {
+        ...prev,
+        dailyCheckIns: {
+          ...prev.dailyCheckIns,
+          [todayISO]: {
+            ...current,
+            focusItems: current.focusItems.filter((f) => f.id !== id),
+          },
+        },
+      };
+    });
+  };
+
+  const handleToggleDayRest = (dateISO: string, dayKey: DayOfWeekKey) => {
+    onUpdateData((prev) => toggleRestDayInAppData(prev, dateISO, dayKey));
+  };
+
+  const handleToggleTodayRestDay = () => {
+    onUpdateData((prev) => toggleRestDayInAppData(prev, todayISO, todayDayKey));
+  };
+
+  const handleSaveVision = (e: React.FormEvent) => {
+    e.preventDefault();
+    const schools = visionSchoolsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    onUpdateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        visionBoard: {
+          targetSchools: schools.length ? schools : prev.settings.visionBoard.targetSchools,
+          visionNote: visionNoteInput.trim(),
+        },
+      },
+    }));
+    setEditingVision(false);
+  };
+
+  const handleAddObservation = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!obsNote.trim()) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      coachObservations: [
+        {
+          id: `co-${Date.now()}`,
+          date: todayISO,
+          category: obsCategory,
+          note: obsNote.trim(),
+        },
+        ...prev.coachObservations,
+      ],
+    }));
+    setObsNote('');
+  };
+
+  const handleDeleteObservation = (id: string) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      coachObservations: prev.coachObservations.filter((o) => o.id !== id),
+    }));
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Role contextual welcome & primary quick action */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs text-muted">
+            {formatTurkishDate(todayISO)} ·{' '}
+            {isCoach ? 'Ebeveyn / Koç Değerlendirme Paneli' : 'Öğrenci Günlük Odak Paneli'}
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+            {isCoach
+              ? 'Strateji, Hız ve İstikrar Özeti'
+              : 'Bugünün Odağı ve Sezon İlerlemesi'}
+          </h1>
+        </div>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {isCoach ? (
+            <>
+              <button
+                type="button"
+                onClick={onQuickExport}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                JSON Yedek Al
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('planner')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+              >
+                Programı Düzenle
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate('study-log')}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Hızlı Çalışma Kaydı
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 4-Column Weekly KPI Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-surface border border-subtle rounded-xl p-5">
+          <div className="text-xs text-muted">Son 7 Gün Çalışma</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-primary">
+              {weeklyMetrics.totalMinutes}
+            </span>
+            <span className="text-sm text-secondary">dk</span>
+          </div>
+          <div className="mt-1.5 text-xs text-muted font-mono tabular-nums">
+            {weeklyMetrics.totalQuestions} soru · Hedef {data.settings.weeklyGoals.totalMinutes} dk
+          </div>
+        </div>
+
+        <div className="bg-surface border border-subtle rounded-xl p-5">
+          <div className="text-xs text-muted">Ortalama Soru Hızı</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-primary">
+              {weeklyMetrics.avgPace !== null ? weeklyMetrics.avgPace.toFixed(2) : '—'}
+            </span>
+            <span className="text-sm text-secondary">dk / soru</span>
+          </div>
+          <div className="mt-1.5 text-xs text-muted font-mono tabular-nums">
+            {weeklyMetrics.avgPace !== null
+              ? `~${Math.round(weeklyMetrics.avgPace * 60)} sn / soru`
+              : 'Süreli soru kaydı bekleniyor'}
+          </div>
+        </div>
+
+        <div className="bg-surface border border-subtle rounded-xl p-5">
+          <div className="text-xs text-muted">Haftalık Okuma</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-primary">
+              {weeklyMetrics.totalPages}
+            </span>
+            <span className="text-sm text-secondary">sayfa</span>
+          </div>
+          <div className="mt-1.5 text-xs text-muted font-mono tabular-nums">
+            Haftalık hedef: {data.settings.weeklyGoals.readingPages} sayfa
+          </div>
+        </div>
+
+        <div className="bg-surface border border-subtle rounded-xl p-5">
+          <div className="text-xs text-muted">Öncelikli Hata Kök Nedeni</div>
+          <div className="mt-2 text-base font-semibold text-primary truncate">
+            {weeklyMetrics.topCause}
+          </div>
+          <div className="mt-1.5 text-xs text-muted">
+            {weeklyMetrics.topCauseCount > 0
+              ? `Son 7 günde ${weeklyMetrics.topCauseCount} kayıtta işaretlendi`
+              : 'Yanlış analizi eklendikçe burada görünür'}
+          </div>
+        </div>
+      </div>
+
+      {/* Active Season Progress Card (Focal Anchor) */}
+      {seasonInfo && (
+        <section className="bg-surface border border-subtle rounded-xl p-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="text-xs text-muted">
+                Aktif Yol Haritası Etabı · {formatTurkishDate(seasonInfo.season.startDate)} –{' '}
+                {formatTurkishDate(seasonInfo.season.endDate)}
+              </div>
+              <h2 className="text-xl font-bold text-primary mt-1">
+                {seasonInfo.season.name}{' '}
+                <span className="font-normal text-secondary">
+                  ({seasonInfo.season.subtitle})
+                </span>
+              </h2>
+            </div>
+            <div className="flex items-center gap-4 shrink-0">
+              <div className="text-right">
+                <div className="text-lg font-bold font-mono tabular-nums text-accent">
+                  %{seasonInfo.progressPct}
+                </div>
+                <div className="text-xs text-muted font-mono tabular-nums">
+                  {seasonInfo.remainingDays} gün kaldı
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllSeasons((v) => !v)}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+              >
+                {showAllSeasons ? 'Yol Haritasını Gizle' : '5 Sezonu Gör'}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
+            <div
+              className="h-full rounded-full bg-accent transition-all duration-300"
+              style={{ width: `${seasonInfo.progressPct}%` }}
+            />
+          </div>
+
+          {showAllSeasons && (
+            <div className="mt-5 pt-5 border-t border-subtle grid grid-cols-1 md:grid-cols-5 gap-3">
+              {data.settings.seasons.map((s) => {
+                const isCurrent = s.id === seasonInfo.season.id;
+                const isPast = todayISO > s.endDate;
+                return (
+                  <div
+                    key={s.id}
+                    className={`p-3 rounded-lg border ${
+                      isCurrent
+                        ? 'border-accent bg-accent-soft'
+                        : 'border-subtle bg-surface-muted/40'
+                    }`}
+                  >
+                    <div className="text-xs text-muted font-mono tabular-nums">
+                      {formatTurkishShortDate(s.startDate)} – {formatTurkishShortDate(s.endDate)}
+                    </div>
+                    <div className="text-sm font-semibold text-primary mt-1">{s.name}</div>
+                    <div className="text-xs text-secondary mt-0.5">{s.subtitle}</div>
+                    <div className="text-xs mt-2 font-medium text-accent">
+                      {isCurrent ? 'Aktif Etap' : isPast ? 'Tamamlandı' : 'Planlandı'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Main 2-Column Workspace Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column (7 cols) */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* Today's 3 Main Focuses + Energy Check-in */}
+          <section className="bg-surface border border-subtle rounded-xl p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-primary">Bugünün 3 Ana Odağı</h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Çok iş değil, günün en kritik 3 adımını netleştirmek sürdürülebilir başarı getirir.
+                </p>
+              </div>
+              <div className="text-xs font-mono tabular-nums text-muted">
+                {todayCheckIn.focusItems.filter((f) => f.completed).length}/
+                {todayCheckIn.focusItems.length} tamamlandı
+              </div>
+            </div>
+
+            <div className="mt-4 divide-y divide-[var(--border-subtle)]">
+              {todayCheckIn.focusItems.length === 0 ? (
+                <p className="py-3 text-sm text-muted">
+                  Bugün için henüz odak maddesi eklenmedi. Aşağıdan en fazla 3 ana hedef ekleyin.
+                </p>
+              ) : (
+                todayCheckIn.focusItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="py-3 flex items-center justify-between gap-3 group"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFocus(item.id)}
+                      className="flex items-center gap-3 text-left flex-1 min-w-0"
+                    >
+                      {item.completed ? (
+                        <CheckCircle2
+                          className="w-5 h-5 shrink-0"
+                          style={{ color: 'var(--success)' }}
+                        />
+                      ) : (
+                        <Circle className="w-5 h-5 shrink-0 text-muted" />
+                      )}
+                      <span
+                        className={`text-sm ${
+                          item.completed ? 'line-through text-muted' : 'text-primary'
+                        }`}
+                      >
+                        {item.text}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveFocus(item.id)}
+                      aria-label="Odak maddesini sil"
+                      className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {todayCheckIn.focusItems.length < 5 && (
+              <form onSubmit={handleAddFocus} className="mt-4 flex gap-2">
+                <input
+                  type="text"
+                  value={newFocusText}
+                  onChange={(e) => setNewFocusText(e.target.value)}
+                  placeholder="Yeni günlük odak ekle (Örn: Matematik 15 soru hız kontrolü)..."
+                  className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ekle
+                </button>
+              </form>
+            )}
+
+            {/* Energy / Mood 1-5 Selector */}
+            <div className="mt-6 pt-5 border-t border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-primary">
+                  Günlük Enerji ve Zihin Modu
+                </div>
+                <div className="text-xs text-muted mt-0.5">
+                  Seçili mod:{' '}
+                  <span className="font-medium text-secondary">
+                    {todayCheckIn.energyLevel}/5 · {ENERGY_LABELS[todayCheckIn.energyLevel]}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((lvl) => {
+                  const active = todayCheckIn.energyLevel === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => handleSetEnergy(lvl)}
+                      title={ENERGY_LABELS[lvl]}
+                      className={`w-10 h-10 rounded-lg text-sm font-mono font-semibold tabular-nums border transition-colors ${
+                        active
+                          ? 'bg-accent text-accent-fg border-accent'
+                          : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Upcoming Written Exams Mini Card (Next 14 Days) */}
+          <section className="bg-surface border border-subtle rounded-xl p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-primary">
+                  Yaklaşan Okul Yazılıları (14 Gün)
+                </h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Sınav tarihi yaklaşan dersler ve yazılı çalışma programı ilerlemesi
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('written-exams')}
+                className="text-xs font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+              >
+                Tüm Yazılılar
+              </button>
+            </div>
+
+            {upcomingExams14d.length === 0 ? (
+              <div className="mt-4 py-6 text-center border-t border-subtle">
+                <p className="text-sm text-secondary">
+                  Önümüzdeki 14 gün içinde kayıtlı okul yazılısı bulunmuyor.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('written-exams')}
+                  className="mt-3 px-3.5 py-2 text-xs font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
+                >
+                  Yazılı Takvimine Ekle
+                </button>
+              </div>
+            ) : (
+              <div className="mt-4 divide-y divide-[var(--border-subtle)]">
+                {upcomingExams14d.map(({ exam, daysLeft, progress }) => (
+                  <div key={exam.id} className="py-4 first:pt-2 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-primary">
+                          {exam.subject} — {exam.examName}
+                        </div>
+                        <div className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+                          {formatTurkishDate(exam.date)} ·{' '}
+                          <span
+                            style={{
+                              color: daysLeft <= 4 ? 'var(--warning)' : 'var(--accent-text)',
+                            }}
+                            className="font-semibold"
+                          >
+                            {daysLeft === 0 ? 'Bugün' : `${daysLeft} gün kaldı`}
+                          </span>{' '}
+                          · Öncelik: {exam.priority}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums">
+                        <div className="text-sm font-semibold text-primary">%{progress}</div>
+                        <div className="text-xs text-muted">hazırlık</div>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-accent transition-all"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Coach Observation Notes (Prominent in Coach Mode, Readable in Student Mode) */}
+          {(isCoach || data.coachObservations.length > 0) && (
+            <section className="bg-surface border border-subtle rounded-xl p-6">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-primary">
+                    {isCoach ? 'Koç Gözlem Notları' : 'Ebeveyn / Koç Notları'}
+                  </h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Haftalık tempo, hız ve denge üzerine yapıcı gözlemler
+                  </p>
+                </div>
+                <MessageSquarePlus className="w-4 h-4 text-muted shrink-0" />
+              </div>
+
+              {isCoach && (
+                <form onSubmit={handleAddObservation} className="mt-4 space-y-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {OBSERVATION_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setObsCategory(cat)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                          obsCategory === cat
+                            ? 'bg-accent-soft text-accent border-accent'
+                            : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={obsNote}
+                      onChange={(e) => setObsNote(e.target.value)}
+                      placeholder="Haftalık koç gözlemi veya strateji notu yazın..."
+                      className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Not Ekle
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="mt-4 divide-y divide-[var(--border-subtle)]">
+                {data.coachObservations.length === 0 ? (
+                  <p className="py-3 text-sm text-muted">
+                    Henüz gözlem notu eklenmemiş.
+                  </p>
+                ) : (
+                  data.coachObservations.slice(0, 5).map((obs) => (
+                    <div key={obs.id} className="py-3.5 first:pt-2 last:pb-0 flex gap-3 justify-between">
+                      <div className="min-w-0">
+                        <div className="text-xs text-muted">
+                          {obs.category} · <span className="font-mono tabular-nums">{formatTurkishDate(obs.date)}</span>
+                        </div>
+                        <p className="text-sm text-primary mt-1 leading-relaxed">{obs.note}</p>
+                      </div>
+                      {isCoach && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteObservation(obs.id)}
+                          aria-label="Notu sil"
+                          className="p-1.5 self-start rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        {/* Right Column (5 cols) */}
+        <div className="lg:col-span-5 space-y-6">
+          {/* Enriched Weekly Rhythm & Rest Plan Card (Two separated layers: manual mode + automatic log badge) */}
+          <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-primary">
+                  Haftalık Ritim &amp; Dinlenme Planı
+                </h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Haftalık Planlayıcı ile çift yönlü senkron çalışır
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 font-mono tabular-nums text-accent font-bold text-lg shrink-0">
+                <Flame className="w-5 h-5" />
+                {streakInfo.streakCount} gün
+              </div>
+            </div>
+
+            {/* 7 Clickable Current Week Day Tiles (Pzt - Paz) — Bugün sits cleanly above today's box, labels never truncate */}
+            <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+              {streakInfo.days.map((d) => {
+                const isRest = d.isRest;
+                const hasActivity = d.hasActivity;
+                return (
+                  <div key={d.date} className="flex flex-col items-center">
+                    {/* Separate legible top indicator row so Bugün is always clearly above the box */}
+                    <div className="h-4 mb-1 flex items-center justify-center">
+                      {d.isToday ? (
+                        <span className="text-[10px] font-bold text-accent leading-none whitespace-nowrap">
+                          Bugün
+                        </span>
+                      ) : (
+                        <span className="sr-only">{d.dayShort}</span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleDayRest(d.date, d.dayKey)}
+                      aria-pressed={isRest}
+                      title={`${d.dayKey} (${formatTurkishShortDate(d.date)}) · ${
+                        isRest
+                          ? 'Mola (Dinlenme Günü) — Çalışma gününe çevirmek için tıkla'
+                          : 'Aktif (Çalışma Günü) — Dinlenme günü yapmak için tıkla'
+                      }${hasActivity ? ' · Bu güne ait çalışma kaydı var' : ''}`}
+                      className={`relative w-full flex flex-col items-center justify-between py-2.5 px-1 rounded-xl border transition-all group focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        d.isToday
+                          ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-surface)]'
+                          : ''
+                      } ${
+                        isRest
+                          ? 'border-transparent'
+                          : 'bg-canvas border-subtle hover:border-strong'
+                      }`}
+                      style={
+                        isRest
+                          ? {
+                              backgroundColor: 'var(--warning-soft)',
+                              borderColor: 'var(--warning)',
+                            }
+                          : undefined
+                      }
+                    >
+                      {/* Independent Automatic Study Log Check Badge (Top-Right Corner) */}
+                      {hasActivity && (
+                        <span
+                          title="Bu güne ait çalışma kaydı var"
+                          aria-label="Bu güne ait çalışma kaydı var"
+                          className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full flex items-center justify-center shadow-xs"
+                          style={{
+                            backgroundColor: 'var(--success)',
+                            color: '#ffffff',
+                          }}
+                        >
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
+
+                      {/* Day Short Name */}
+                      <span
+                        className={`text-[11px] font-semibold leading-none whitespace-nowrap ${
+                          d.isToday
+                            ? 'text-accent'
+                            : isRest
+                            ? ''
+                            : 'text-secondary group-hover:text-primary'
+                        }`}
+                        style={isRest && !d.isToday ? { color: 'var(--warning)' } : undefined}
+                      >
+                        {d.dayShort}
+                      </span>
+
+                      {/* Primary Manual Mode Icon (Never overwritten by automatic log badge) */}
+                      <div
+                        className={`my-2 w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                          isRest ? '' : 'bg-accent-soft text-accent'
+                        }`}
+                        style={
+                          isRest
+                            ? {
+                                color: 'var(--warning)',
+                              }
+                            : undefined
+                        }
+                      >
+                        {isRest ? (
+                          <Coffee className="w-4 h-4" />
+                        ) : (
+                          <BookOpen className="w-4 h-4" />
+                        )}
+                      </div>
+
+                      {/* Crisp, Non-Truncating Mode Label */}
+                      <span
+                        className={`text-[10px] leading-none whitespace-nowrap ${
+                          isRest ? 'font-semibold' : 'font-medium text-muted'
+                        }`}
+                        style={isRest ? { color: 'var(--warning)' } : undefined}
+                      >
+                        {isRest ? 'Mola' : 'Aktif'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Complete 3-Symbol Legend + Usage Hint */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-secondary">
+                <span className="inline-flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>Aktif (Çalışma)</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Coffee
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: 'var(--warning)' }}
+                  />
+                  <span>Mola (Dinlenme)</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full inline-flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: 'var(--success)', color: '#ffffff' }}
+                  >
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                  </span>
+                  <span>Kayıt Girildi</span>
+                </span>
+              </div>
+              <p className="text-[11px] text-muted">
+                Aktif / Mola geçişi için herhangi bir güne tıkla.
+              </p>
+            </div>
+
+            {/* 1. Weekly Balance Bar */}
+            <div className="pt-4 border-t border-subtle space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-primary">Haftalık Denge Çubuğu</span>
+                <span className="font-mono tabular-nums text-secondary">
+                  Plan: %{weeklyRhythmStats.planCompletionPct} ({weeklyRhythmStats.completedTasks}/
+                  {weeklyRhythmStats.totalTasks} görev)
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-surface-muted overflow-hidden flex">
+                <div
+                  className="h-full bg-accent transition-all"
+                  title={`${weeklyRhythmStats.plannedStudyDaysCount} planlı çalışma günü`}
+                  style={{
+                    width: `${Math.round((weeklyRhythmStats.plannedStudyDaysCount / 7) * 100)}%`,
+                  }}
+                />
+                <div
+                  className="h-full transition-all"
+                  title={`${weeklyRhythmStats.restDaysCount} dinlenme günü`}
+                  style={{
+                    width: `${Math.round((weeklyRhythmStats.restDaysCount / 7) * 100)}%`,
+                    backgroundColor: 'var(--warning)',
+                  }}
+                />
+              </div>
+              <div className="text-xs text-muted font-mono tabular-nums">
+                {weeklyRhythmStats.studiedDaysCount} gün kayıt girildi ·{' '}
+                {weeklyRhythmStats.restDaysCount} dinlenme günü ·{' '}
+                {weeklyRhythmStats.plannedStudyDaysCount} planlı çalışma günü
+              </div>
+            </div>
+
+            {/* 2. Streak Protection Info */}
+            <div className="pt-4 border-t border-subtle flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-secondary">
+                <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
+                <span>Dinlenme günü seçildiğinde seri korunur</span>
+              </div>
+              <span className="text-xs font-mono tabular-nums font-semibold text-primary shrink-0">
+                Aktif seri: {streakInfo.streakCount} gün
+              </span>
+            </div>
+
+            {/* 3. Today's Quick Mode Summary & Synchronized Action Button */}
+            <div className="pt-4 border-t border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-secondary leading-relaxed">
+                {todayIsRestDay
+                  ? 'Bugün planlı toparlanma günü — zihnini dinlendir'
+                  : 'Bugün aktif çalışma günü'}
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleTodayRestDay}
+                className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  todayIsRestDay
+                    ? 'bg-accent text-accent-fg border-accent hover:bg-accent-hover'
+                    : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
+                }`}
+              >
+                {todayIsRestDay
+                  ? 'Bugünü Çalışma Gününe Çevir'
+                  : 'Bugünü Dinlenme Günü Yap'}
+              </button>
+            </div>
+          </section>
+
+          {/* Target School Vision Card */}
+          <section className="bg-surface border border-subtle rounded-xl p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-xs text-muted">LGS 2028 Vizyon Hedefi · %0,5 Dilim</div>
+                <h3 className="text-base font-bold text-primary mt-0.5">
+                  Hedef Okul Vizyon Kartı
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setVisionSchoolsInput(data.settings.visionBoard.targetSchools.join(', '));
+                  setVisionNoteInput(data.settings.visionBoard.visionNote);
+                  setEditingVision((v) => !v);
+                }}
+                aria-label="Vizyon kartını düzenle"
+                className="p-2 rounded-lg text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+              >
+                <Edit3 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editingVision ? (
+              <form onSubmit={handleSaveVision} className="mt-4 space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-secondary mb-1">
+                    Hedef Liseler (virgülle ayırın)
+                  </label>
+                  <input
+                    type="text"
+                    value={visionSchoolsInput}
+                    onChange={(e) => setVisionSchoolsInput(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-secondary mb-1">
+                    Motivasyon ve Strateji Notu
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={visionNoteInput}
+                    onChange={(e) => setVisionNoteInput(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingVision(false)}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                  >
+                    Kaydet
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <ol className="space-y-2">
+                  {data.settings.visionBoard.targetSchools.map((school, idx) => (
+                    <li
+                      key={`${school}-${idx}`}
+                      className="flex items-center gap-3 text-sm text-primary"
+                    >
+                      <span className="font-mono tabular-nums text-xs font-semibold text-accent w-5">
+                        0{idx + 1}.
+                      </span>
+                      <span className="font-medium">{school}</span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="pt-3 border-t border-subtle text-sm text-secondary leading-relaxed">
+                  {data.settings.visionBoard.visionNote}
+                </p>
+              </div>
+            )}
+          </section>
+
+          {/* Daily Motivation Quote Card (Immediately beneath Target School Vision Card) */}
+          <section className="bg-surface border border-subtle rounded-xl p-6 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Quote className="w-4 h-4 text-accent shrink-0" />
+                <h3 className="text-sm font-bold text-primary">Günün Motivasyonu</h3>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleShuffleQuote}
+                  title="Başka Söz Göster"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Başka Söz</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={aiQuoteLoading}
+                  onClick={handleRequestAiQuote}
+                  title="YZ'den Yeni Söz İste"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{aiQuoteLoading ? '...' : "YZ'den İste"}</span>
+                </button>
+              </div>
+            </div>
+
+            <blockquote className="text-sm sm:text-[15px] text-primary leading-relaxed font-medium">
+              “{currentQuote.text}”
+            </blockquote>
+
+            <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+              <span className="font-semibold text-accent">— {currentQuote.author}</span>
+              <span className="text-muted">
+                {aiQuote ? 'YZ Önerisi' : 'Günün Seçkisi'}
+              </span>
+            </div>
+
+            {aiQuoteError && (
+              <p className="text-xs" style={{ color: 'var(--warning)' }}>
+                {aiQuoteError}
+              </p>
+            )}
+          </section>
+
+          {/* Quick Navigation Shortcuts tailored by role */}
+          <section className="bg-surface border border-subtle rounded-xl p-5">
+            <h3 className="text-sm font-bold text-primary mb-3">Hızlı Erişim</h3>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => onNavigate('arsenal')}
+                className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
+              >
+                <span className="flex items-center gap-2.5 text-sm text-secondary">
+                  <Layers className="w-4 h-4 text-accent" />
+                  LGS Cephaneliği · Günün 2 Kartı &amp; Yoklama
+                </span>
+                <ArrowRight className="w-4 h-4 text-muted" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('study-log')}
+                className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
+              >
+                <span className="flex items-center gap-2.5 text-sm text-secondary">
+                  <Gauge className="w-4 h-4 text-accent" />
+                  Kronometre &amp; Hız Odaklı Kayıt Gir
+                </span>
+                <ArrowRight className="w-4 h-4 text-muted" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('mock-exams')}
+                className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
+              >
+                <span className="flex items-center gap-2.5 text-sm text-secondary">
+                  <Target className="w-4 h-4 text-accent" />
+                  Deneme Net &amp; Hata Kök Nedeni Grafikleri
+                </span>
+                <ArrowRight className="w-4 h-4 text-muted" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('ai-coach')}
+                className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
+              >
+                <span className="flex items-center gap-2.5 text-sm text-secondary">
+                  <Compass className="w-4 h-4 text-accent" />
+                  Gemini YZ Koç ile Haftalık Rapor Al
+                </span>
+                <ArrowRight className="w-4 h-4 text-muted" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('written-exams')}
+                className="w-full py-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
+              >
+                <span className="flex items-center gap-2.5 text-sm text-secondary">
+                  <Calendar className="w-4 h-4 text-accent" />
+                  Okul Yazılı Programını Yönet
+                </span>
+                <ArrowRight className="w-4 h-4 text-muted" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('study-log')}
+                className="w-full pt-2.5 flex items-center justify-between text-left hover:text-accent transition-colors"
+              >
+                <span className="flex items-center gap-2.5 text-sm text-secondary">
+                  <BookOpen className="w-4 h-4 text-accent" />
+                  Günlük Okuma Rutini Ekle
+                </span>
+                <ArrowRight className="w-4 h-4 text-muted" />
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};

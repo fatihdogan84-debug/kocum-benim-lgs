@@ -1,0 +1,6 @@
+{
+  "name": "KOÇum Benim",
+  "description": "7. sınıf LGS 2028 hazırlık, okul yazılı takip, soru hızı analizi, hata kök nedeni takibi ve yapay zeka destekli çalışma koçu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,924 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CalendarPlus,
+  Check,
+  CheckCircle2,
+  Circle,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import {
+  AiExamPlanResponse,
+  AppData,
+  ExamPriority,
+  ExamTerm,
+  PlannerTask,
+  Subject,
+  WrittenExam,
+  WrittenExamStep,
+} from '../types';
+import {
+  daysBetweenISO,
+  formatTurkishDate,
+  getDayOfWeekKey,
+  getExamPrepProgress,
+  getTodayISO,
+  SUBJECTS,
+} from '../utils/calculations';
+import { aiService } from '../services/aiService';
+
+interface WrittenExamsViewProps {
+  data: AppData;
+  onUpdateData: (updater: (prev: AppData) => AppData) => void;
+}
+
+const PRIORITIES: ExamPriority[] = ['Yüksek', 'Orta', 'Normal'];
+const TERMS: ExamTerm[] = ['1. Dönem', '2. Dönem'];
+
+export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
+  data,
+  onUpdateData,
+}) => {
+  const todayISO = getTodayISO();
+
+  // Filter states
+  const [termFilter, setTermFilter] = useState<'Tümü' | ExamTerm>('Tümü');
+  const [statusFilter, setStatusFilter] = useState<'Tümü' | 'Yaklaşan' | 'Tamamlanan'>('Tümü');
+  const [showAddForm, setShowAddForm] = useState(false);
+
+  // Add exam form states
+  const [subject, setSubject] = useState<Subject>('Matematik');
+  const [examName, setExamName] = useState('1. Dönem 2. Yazılı');
+  const [examDate, setExamDate] = useState(todayISO);
+  const [term, setTerm] = useState<ExamTerm>('1. Dönem');
+  const [topicsInput, setTopicsInput] = useState('');
+  const [priority, setPriority] = useState<ExamPriority>('Yüksek');
+  const [targetGrade, setTargetGrade] = useState<number>(92);
+
+  // Inline step add state keyed by examId
+  const [stepTitleByExam, setStepTitleByExam] = useState<Record<string, string>>({});
+  const [stepDateByExam, setStepDateByExam] = useState<Record<string, string>>({});
+  const [gradeDraftByExam, setGradeDraftByExam] = useState<Record<string, string>>({});
+
+  // AI exam planner state
+  const [selectedForAi, setSelectedForAi] = useState<string[]>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiPlanPreview, setAiPlanPreview] = useState<AiExamPlanResponse | null>(null);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+
+  const notify = (msg: string) => {
+    setBannerMessage(msg);
+    window.setTimeout(() => setBannerMessage(null), 4000);
+  };
+
+  const filteredExams = useMemo(() => {
+    return data.writtenExams
+      .filter((exam) => {
+        if (termFilter !== 'Tümü' && exam.term !== termFilter) return false;
+        const isCompleted = exam.actualGrade !== null && exam.actualGrade !== undefined;
+        if (statusFilter === 'Yaklaşan' && isCompleted) return false;
+        if (statusFilter === 'Tamamlanan' && !isCompleted) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [data.writtenExams, termFilter, statusFilter]);
+
+  const completedSummary = useMemo(() => {
+    const completed = data.writtenExams.filter(
+      (e) => e.actualGrade !== null && e.actualGrade !== undefined
+    );
+    if (!completed.length) return null;
+    const avg =
+      completed.reduce((sum, e) => sum + (e.actualGrade || 0), 0) / completed.length;
+    const bySubject: Record<string, number[]> = {};
+    for (const e of completed) {
+      if (!bySubject[e.subject]) bySubject[e.subject] = [];
+      bySubject[e.subject].push(e.actualGrade || 0);
+    }
+    const subjectAverages = Object.entries(bySubject).map(([subj, grades]) => ({
+      subject: subj,
+      avg: Math.round((grades.reduce((a, b) => a + b, 0) / grades.length) * 10) / 10,
+      count: grades.length,
+    }));
+    return {
+      overallAvg: Math.round(avg * 10) / 10,
+      count: completed.length,
+      subjectAverages,
+    };
+  }, [data.writtenExams]);
+
+  const upcomingExams = useMemo(
+    () =>
+      data.writtenExams.filter(
+        (e) => e.actualGrade === null || e.actualGrade === undefined
+      ),
+    [data.writtenExams]
+  );
+
+  const handleAddExam = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!examName.trim()) return;
+    const topics = topicsInput
+      .split(/[,\n]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    const newExam: WrittenExam = {
+      id: `we-${Date.now()}`,
+      subject,
+      examName: examName.trim(),
+      date: examDate,
+      term,
+      topics: topics.length ? topics : ['Genel Dönem Konuları'],
+      priority,
+      targetGrade: Math.min(100, Math.max(0, Number(targetGrade) || 90)),
+      actualGrade: null,
+      steps: [],
+    };
+
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: [...prev.writtenExams, newExam],
+    }));
+
+    setTopicsInput('');
+    setShowAddForm(false);
+    notify(`${subject} — ${examName.trim()} takvime eklendi.`);
+  };
+
+  const handleDeleteExam = (id: string) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.filter((e) => e.id !== id),
+    }));
+  };
+
+  const handleSaveGrade = (examId: string) => {
+    const raw = gradeDraftByExam[examId];
+    if (raw === undefined || raw === '') return;
+    const num = Math.min(100, Math.max(0, Number(raw)));
+    if (Number.isNaN(num)) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.map((e) =>
+        e.id === examId ? { ...e, actualGrade: num } : e
+      ),
+    }));
+    setGradeDraftByExam((prev) => {
+      const next = { ...prev };
+      delete next[examId];
+      return next;
+    });
+    notify('Yazılı notu kaydedildi.');
+  };
+
+  const handleAddStep = (examId: string) => {
+    const title = (stepTitleByExam[examId] || '').trim();
+    if (!title) return;
+    const stepDate = stepDateByExam[examId] || todayISO;
+    const newStep: WrittenExamStep = {
+      id: `wes-${Date.now()}`,
+      date: stepDate,
+      title,
+      completed: false,
+    };
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.map((e) =>
+        e.id === examId
+          ? {
+              ...e,
+              steps: [...e.steps, newStep].sort((a, b) => a.date.localeCompare(b.date)),
+            }
+          : e
+      ),
+    }));
+    setStepTitleByExam((prev) => ({ ...prev, [examId]: '' }));
+  };
+
+  const handleToggleStep = (examId: string, stepId: string) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.map((e) =>
+        e.id === examId
+          ? {
+              ...e,
+              steps: e.steps.map((s) =>
+                s.id === stepId ? { ...s, completed: !s.completed } : s
+              ),
+            }
+          : e
+      ),
+    }));
+  };
+
+  const handleDeleteStep = (examId: string, stepId: string) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.map((e) =>
+        e.id === examId
+          ? { ...e, steps: e.steps.filter((s) => s.id !== stepId) }
+          : e
+      ),
+    }));
+  };
+
+  const handleTransferExamStepsToPlanner = (exam: WrittenExam) => {
+    if (!exam.steps.length) return;
+    const tasksToAdd: PlannerTask[] = exam.steps
+      .filter((s) => !s.completed)
+      .map((step, idx) => ({
+        id: `pt-we-${Date.now()}-${idx}`,
+        title: `${exam.subject} (${exam.examName}): ${step.title}`,
+        subject: exam.subject,
+        day: getDayOfWeekKey(step.date),
+        estimatedMinutes: 35,
+        completed: false,
+        isWrittenExamPrep: true,
+        linkedExamId: exam.id,
+        createdBy: data.role,
+      }));
+
+    if (!tasksToAdd.length) {
+      notify('Aktarılacak tamamlanmamış çalışma adımı bulunmuyor.');
+      return;
+    }
+
+    onUpdateData((prev) => ({
+      ...prev,
+      plannerTasks: [...prev.plannerTasks, ...tasksToAdd],
+    }));
+    notify(`${tasksToAdd.length} yazılı hazırlık adımı Haftalık Planlayıcıya aktarıldı.`);
+  };
+
+  const handleGenerateAiExamPlan = async (examIds: string[]) => {
+    const targets = data.writtenExams.filter((e) => examIds.includes(e.id));
+    if (!targets.length) {
+      setAiError('Lütfen plan oluşturulacak en az bir yaklaşan yazılı seçin.');
+      return;
+    }
+    setAiLoading(true);
+    setAiError(null);
+    setAiPlanPreview(null);
+    try {
+      const response = await aiService.generateExamPlan(targets);
+      setAiPlanPreview(response);
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : 'Yazılı çalışma programı oluşturulurken bir hata oluştu.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleApplyAiExamPlan = (alsoToPlanner: boolean) => {
+    if (!aiPlanPreview) return;
+    const now = Date.now();
+    const newPlannerTasks: PlannerTask[] = [];
+
+    onUpdateData((prev) => {
+      const updatedExams = prev.writtenExams.map((exam) => {
+        const matched = aiPlanPreview.examPlans.find((p) => p.examId === exam.id);
+        if (!matched) return exam;
+
+        const generatedSteps: WrittenExamStep[] = matched.steps.map((st, idx) => {
+          if (alsoToPlanner) {
+            newPlannerTasks.push({
+              id: `pt-ai-we-${now}-${exam.id}-${idx}`,
+              title: `${exam.subject} (${st.focusType}): ${st.title}`,
+              subject: exam.subject,
+              day: getDayOfWeekKey(st.date),
+              estimatedMinutes: st.estimatedMinutes,
+              completed: false,
+              isWrittenExamPrep: true,
+              linkedExamId: exam.id,
+              createdBy: prev.role,
+            });
+          }
+          return {
+            id: `wes-ai-${now}-${idx}`,
+            date: st.date,
+            title: `[${st.focusType}] ${st.title}`,
+            completed: false,
+          };
+        });
+
+        return {
+          ...exam,
+          steps: [...exam.steps, ...generatedSteps].sort((a, b) =>
+            a.date.localeCompare(b.date)
+          ),
+        };
+      });
+
+      return {
+        ...prev,
+        writtenExams: updatedExams,
+        plannerTasks: alsoToPlanner
+          ? [...prev.plannerTasks, ...newPlannerTasks]
+          : prev.plannerTasks,
+      };
+    });
+
+    setAiPlanPreview(null);
+    notify(
+      alsoToPlanner
+        ? 'YZ yazılı çalışma adımları hem yazılı kartlarına hem Haftalık Planlayıcıya aktarıldı.'
+        : 'YZ yazılı çalışma adımları yazılı kartlarına eklendi.'
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs text-muted">MEB Açık Uçlu Sınav Formatı & Gün Gün Hazırlık</p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+            Okul Yazılıları ve Çalışma Programı
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {upcomingExams.length > 0 && (
+            <button
+              type="button"
+              disabled={aiLoading}
+              onClick={() =>
+                handleGenerateAiExamPlan(
+                  selectedForAi.length ? selectedForAi : upcomingExams.map((e) => e.id)
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+            >
+              <Sparkles className="w-4 h-4" />
+              {aiLoading
+                ? 'Program Üretiliyor...'
+                : selectedForAi.length
+                ? `Seçili (${selectedForAi.length}) İçin YZ Planı`
+                : 'YZ ile Yazılı Programı Oluştur'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Yeni Yazılı Ekle
+          </button>
+        </div>
+      </div>
+
+      {bannerMessage && (
+        <div
+          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--success-soft)',
+            color: 'var(--success)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <Check className="w-4 h-4 shrink-0" />
+          {bannerMessage}
+        </div>
+      )}
+
+      {aiError && (
+        <div
+          className="px-4 py-3 rounded-xl border text-sm flex items-start gap-2"
+          style={{
+            backgroundColor: 'var(--warning-soft)',
+            color: 'var(--warning)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{aiError}</span>
+        </div>
+      )}
+
+      {/* AI Generated Written Exam Plan Preview */}
+      {aiPlanPreview && (
+        <section className="bg-surface border border-accent rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-primary">
+                YZ Yazılı Çalışma Programı Önerisi
+              </h2>
+              <p className="text-xs text-secondary mt-1">{aiPlanPreview.strategySummary}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAiPlanPreview(null)}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              >
+                Kapat
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyAiExamPlan(false)}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-accent text-accent hover:bg-accent-soft"
+              >
+                Sadece Yazılıya Ekle
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyAiExamPlan(true)}
+                className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              >
+                Yazılı + Haftalık Plana Aktar
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            {aiPlanPreview.examPlans.map((plan) => (
+              <div
+                key={plan.examId}
+                className="p-4 rounded-lg bg-canvas border border-subtle space-y-2.5"
+              >
+                <div className="text-sm font-bold text-primary">{plan.examLabel}</div>
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {plan.steps.map((st, idx) => (
+                    <div key={idx} className="py-2 text-xs space-y-0.5">
+                      <div className="font-mono tabular-nums text-muted">
+                        {formatTurkishDate(st.date)} · {st.focusType} · {st.estimatedMinutes} dk
+                      </div>
+                      <div className="text-primary font-medium">{st.title}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Add New Written Exam Form */}
+      {showAddForm && (
+        <form
+          onSubmit={handleAddExam}
+          className="bg-surface border border-subtle rounded-xl p-6 space-y-4"
+        >
+          <div className="text-sm font-bold text-primary">Yeni Okul Yazılısı Ekle</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-secondary mb-1.5">Ders</label>
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value as Subject)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              >
+                {SUBJECTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-secondary mb-1.5">
+                Yazılı Adı
+              </label>
+              <input
+                type="text"
+                required
+                value={examName}
+                onChange={(e) => setExamName(e.target.value)}
+                placeholder="Örn: 1. Dönem 2. Yazılı"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-secondary mb-1.5">
+                Yazılı Tarihi
+              </label>
+              <input
+                type="date"
+                required
+                value={examDate}
+                onChange={(e) => setExamDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-secondary mb-1.5">Dönem</label>
+              <select
+                value={term}
+                onChange={(e) => setTerm(e.target.value as ExamTerm)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              >
+                {TERMS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+            <div className="sm:col-span-7">
+              <label className="block text-xs font-medium text-secondary mb-1.5">
+                Sınav Kapsamı / Konular (virgülle ayırın)
+              </label>
+              <input
+                type="text"
+                value={topicsInput}
+                onChange={(e) => setTopicsInput(e.target.value)}
+                placeholder="Örn: Rasyonel Sayılar, Cebirsel İfadeler, Örüntüler"
+                className="w-full px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-medium text-secondary mb-1.5">Öncelik</label>
+              <select
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as ExamPriority)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+              >
+                {PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-secondary mb-1.5">
+                Hedef Not
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={targetGrade}
+                onChange={(e) => setTargetGrade(Number(e.target.value) || 0)}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAddForm(false)}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+            >
+              İptal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+            >
+              Yazılıyı Kaydet
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Filters & Completed Average Summary */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex p-1 rounded-lg bg-surface-muted border border-subtle">
+            {(['Tümü', '1. Dönem', '2. Dönem'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTermFilter(t)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  termFilter === t
+                    ? 'bg-surface text-primary shadow-xs'
+                    : 'text-secondary hover:text-primary'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex p-1 rounded-lg bg-surface-muted border border-subtle">
+            {(['Tümü', 'Yaklaşan', 'Tamamlanan'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  statusFilter === st
+                    ? 'bg-surface text-primary shadow-xs'
+                    : 'text-secondary hover:text-primary'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {completedSummary && (
+          <div className="text-xs text-secondary flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              Tamamlanan Yazılı Ortalaması:{' '}
+              <strong className="font-mono tabular-nums text-primary">
+                {completedSummary.overallAvg}
+              </strong>{' '}
+              ({completedSummary.count} sınav)
+            </span>
+            {completedSummary.subjectAverages.map((sa) => (
+              <span key={sa.subject} className="text-muted font-mono tabular-nums">
+                · {sa.subject}: {sa.avg}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Written Exams List */}
+      {filteredExams.length === 0 ? (
+        <div className="bg-surface border border-subtle rounded-xl p-10 text-center space-y-3">
+          <p className="text-sm text-secondary">
+            Seçili filtrede kayıtlı okul yazılısı bulunmuyor.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowAddForm(true)}
+            className="px-4 py-2 text-xs font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+          >
+            İlk Yazılıyı Ekle
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {filteredExams.map((exam) => {
+            const isCompleted = exam.actualGrade !== null && exam.actualGrade !== undefined;
+            const daysLeft = daysBetweenISO(todayISO, exam.date);
+            const progress = getExamPrepProgress(exam);
+            const isCheckedForAi = selectedForAi.includes(exam.id);
+
+            return (
+              <article
+                key={exam.id}
+                className="bg-surface border border-subtle rounded-xl p-6 space-y-4"
+              >
+                {/* Top Header Row */}
+                <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                      {!isCompleted && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-secondary">
+                          <input
+                            type="checkbox"
+                            checked={isCheckedForAi}
+                            onChange={() =>
+                              setSelectedForAi((prev) =>
+                                prev.includes(exam.id)
+                                  ? prev.filter((id) => id !== exam.id)
+                                  : [...prev, exam.id]
+                              )
+                            }
+                            className="rounded accent-[var(--accent)]"
+                          />
+                          <span>YZ Planına Dahil Et</span>
+                          <span>·</span>
+                        </label>
+                      )}
+                      <span>{exam.term}</span>
+                      <span>·</span>
+                      <span className="font-mono tabular-nums">{formatTurkishDate(exam.date)}</span>
+                      <span>·</span>
+                      <span>Öncelik: {exam.priority}</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-primary">
+                      {exam.subject} — {exam.examName}
+                    </h2>
+                    <p className="text-xs text-secondary">
+                      Kapsam: {exam.topics.join(' · ')}
+                    </p>
+                  </div>
+
+                  {/* Right Status / Grade Area */}
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    {isCompleted ? (
+                      <div className="text-right font-mono tabular-nums">
+                        <div className="text-xs text-muted">Alınan / Hedef Not</div>
+                        <div className="text-lg font-bold text-primary">
+                          <span style={{ color: 'var(--success)' }}>{exam.actualGrade}</span>
+                          <span className="text-sm font-normal text-muted">
+                            {' '}
+                            / {exam.targetGrade}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-right font-mono tabular-nums">
+                        <div
+                          className="text-sm font-bold"
+                          style={{
+                            color: daysLeft <= 4 ? 'var(--warning)' : 'var(--accent-text)',
+                          }}
+                        >
+                          {daysLeft > 0
+                            ? `${daysLeft} gün kaldı`
+                            : daysLeft === 0
+                            ? 'Bugün'
+                            : `${Math.abs(daysLeft)} gün geçti`}
+                        </div>
+                        <div className="text-xs text-muted">Hedef: {exam.targetGrade}</div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteExam(exam.id)}
+                      aria-label="Yazılıyı sil"
+                      className="p-2 rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Progress Bar & Actions */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-secondary font-medium">
+                      Yazılı Hazırlık Programı ({exam.steps.filter((s) => s.completed).length}/
+                      {exam.steps.length} adım)
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-primary">
+                      %{progress}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-surface-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Study Steps List */}
+                <div className="pt-2 border-t border-subtle space-y-2">
+                  {exam.steps.length === 0 ? (
+                    <p className="text-xs text-muted py-2">
+                      Bu yazılı için henüz çalışma adımı eklenmemiş. Aşağıdan manuel adım ekle veya YZ ile gün gün program oluştur.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {exam.steps.map((step) => (
+                        <div
+                          key={step.id}
+                          className="py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStep(exam.id, step.id)}
+                            className="flex items-start gap-2.5 text-left flex-1 min-w-0"
+                          >
+                            {step.completed ? (
+                              <CheckCircle2
+                                className="w-4 h-4 shrink-0 mt-0.5"
+                                style={{ color: 'var(--success)' }}
+                              />
+                            ) : (
+                              <Circle className="w-4 h-4 shrink-0 mt-0.5 text-muted" />
+                            )}
+                            <div className="min-w-0">
+                              <span
+                                className={`text-sm ${
+                                  step.completed ? 'line-through text-muted' : 'text-primary'
+                                }`}
+                              >
+                                {step.title}
+                              </span>
+                              <span className="ml-2 text-xs font-mono tabular-nums text-muted">
+                                {formatTurkishDate(step.date)}
+                              </span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStep(exam.id, step.id)}
+                            aria-label="Adımı sil"
+                            className="p-1 text-muted hover:text-primary shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Add Manual Step Row */}
+                  <div className="pt-3 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="date"
+                      value={stepDateByExam[exam.id] || todayISO}
+                      onChange={(e) =>
+                        setStepDateByExam((prev) => ({
+                          ...prev,
+                          [exam.id]: e.target.value,
+                        }))
+                      }
+                      className="sm:w-36 px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                    />
+                    <input
+                      type="text"
+                      value={stepTitleByExam[exam.id] || ''}
+                      onChange={(e) =>
+                        setStepTitleByExam((prev) => ({
+                          ...prev,
+                          [exam.id]: e.target.value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddStep(exam.id);
+                        }
+                      }}
+                      placeholder="Yeni hazırlık adımı (Örn: MEB örnek senaryo & açık uçlu soru çözümü)"
+                      className="flex-1 min-w-0 px-3 py-1.5 text-xs sm:text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddStep(exam.id)}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover whitespace-nowrap shrink-0"
+                    >
+                      Adım Ekle
+                    </button>
+                  </div>
+
+                  {/* Card Footer Utilities */}
+                  <div className="pt-3 border-t border-subtle flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isCompleted && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={aiLoading}
+                            onClick={() => handleGenerateAiExamPlan([exam.id])}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-accent hover:bg-accent-soft transition-colors"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Bu Yazılı İçin YZ Planı
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleTransferExamStepsToPlanner(exam)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors"
+                          >
+                            <CalendarPlus className="w-3.5 h-3.5" />
+                            Adımları Haftalık Plana Aktar
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Enter or update Actual Grade */}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted">
+                        {isCompleted ? 'Notu Güncelle:' : 'Sınav Sonrası Not Gir:'}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        placeholder="0-100"
+                        value={
+                          gradeDraftByExam[exam.id] ??
+                          (isCompleted ? String(exam.actualGrade) : '')
+                        }
+                        onChange={(e) =>
+                          setGradeDraftByExam((prev) => ({
+                            ...prev,
+                            [exam.id]: e.target.value,
+                          }))
+                        }
+                        className="w-20 px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveGrade(exam.id)}
+                        className="px-2.5 py-1 text-xs font-medium rounded-md bg-accent hover:bg-accent-hover text-accent-fg"
+                      >
+                        Kaydet
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

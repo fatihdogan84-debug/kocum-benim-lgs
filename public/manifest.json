@@ -1,0 +1,21 @@
+{
+  "id": "./",
+  "name": "KOÇum Benim — LGS 2028 Koçu",
+  "short_name": "KOÇum Benim",
+  "description": "7. sınıf LGS 2028 hazırlık, okul yazılı takip, soru hızı analizi, hata kök nedeni takibi ve yapay zeka destekli çalışma koçu.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

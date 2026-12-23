@@ -1,0 +1,635 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CalendarCheck2,
+  Check,
+  FileText,
+  MessageCircle,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import {
+  AiDraftWeeklyPlan,
+  AiExamPlanResponse,
+  AppData,
+  ChatMessage,
+  PlannerTask,
+  WrittenExamStep,
+} from '../types';
+import {
+  formatTurkishDate,
+  getDayOfWeekKey,
+} from '../utils/calculations';
+import { aiService } from '../services/aiService';
+
+interface AiCoachViewProps {
+  data: AppData;
+  onUpdateData: (updater: (prev: AppData) => AppData) => void;
+}
+
+type CoachPanelTab = 'report' | 'weekly-plan' | 'exam-strategist' | 'chat';
+
+export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) => {
+  const [activeTab, setActiveTab] = useState<CoachPanelTab>('report');
+
+  // Panel 1: Weekly Report
+  const [reportText, setReportText] = useState<string | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+
+  // Panel 2: Weekly Draft Plan
+  const [customPlanNote, setCustomPlanNote] = useState('');
+  const [draftPlan, setDraftPlan] = useState<AiDraftWeeklyPlan | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+
+  // Panel 3: Written Exam Strategist
+  const upcomingExams = useMemo(
+    () =>
+      data.writtenExams.filter(
+        (e) => e.actualGrade === null || e.actualGrade === undefined
+      ),
+    [data.writtenExams]
+  );
+  const [selectedExamIds, setSelectedExamIds] = useState<string[]>(() =>
+    upcomingExams.map((e) => e.id)
+  );
+  const [examPlanResult, setExamPlanResult] = useState<AiExamPlanResponse | null>(null);
+  const [examPlanLoading, setExamPlanLoading] = useState(false);
+
+  // Panel 4: Coach Chat
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+
+  // Shared error / success feedback
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const notifySuccess = (msg: string) => {
+    setSuccessMsg(msg);
+    window.setTimeout(() => setSuccessMsg(null), 4000);
+  };
+
+  const handleGenerateReport = async () => {
+    setErrorMsg(null);
+    setReportLoading(true);
+    try {
+      const report = await aiService.generateWeeklyReport(data, data.role);
+      setReportText(report);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Rapor oluşturulurken hata oluştu.');
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  const handleGenerateWeeklyPlan = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setErrorMsg(null);
+    setPlanLoading(true);
+    try {
+      const plan = await aiService.generateWeeklyPlan(data, customPlanNote.trim() || undefined);
+      setDraftPlan(plan);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Program taslağı oluşturulamadı.');
+    } finally {
+      setPlanLoading(false);
+    }
+  };
+
+  const handleImportWeeklyPlan = () => {
+    if (!draftPlan) return;
+    const now = Date.now();
+    const newTasks: PlannerTask[] = draftPlan.tasks.map((t, idx) => ({
+      id: `pt-ai-week-${now}-${idx}`,
+      title: t.title,
+      subject: t.subject,
+      day: t.day,
+      estimatedMinutes: t.estimatedMinutes,
+      targetQuestions: t.targetQuestions,
+      completed: false,
+      isWrittenExamPrep: Boolean(t.isWrittenExamPrep),
+      createdBy: data.role,
+    }));
+
+    onUpdateData((prev) => ({
+      ...prev,
+      plannerTasks: [...prev.plannerTasks, ...newTasks],
+    }));
+    notifySuccess(`${newTasks.length} görev Haftalık Planlayıcıya aktarıldı.`);
+  };
+
+  const handleGenerateExamStrategy = async () => {
+    const targets = upcomingExams.filter((e) => selectedExamIds.includes(e.id));
+    if (!targets.length) {
+      setErrorMsg('Lütfen strateji oluşturulacak en az bir yaklaşan yazılı seçin.');
+      return;
+    }
+    setErrorMsg(null);
+    setExamPlanLoading(true);
+    try {
+      const res = await aiService.generateExamPlan(targets);
+      setExamPlanResult(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Yazılı stratejisi oluşturulamadı.');
+    } finally {
+      setExamPlanLoading(false);
+    }
+  };
+
+  const handleImportExamStrategy = () => {
+    if (!examPlanResult) return;
+    const now = Date.now();
+    const tasksToAdd: PlannerTask[] = [];
+
+    onUpdateData((prev) => {
+      const updatedExams = prev.writtenExams.map((exam) => {
+        const matched = examPlanResult.examPlans.find((p) => p.examId === exam.id);
+        if (!matched) return exam;
+
+        const steps: WrittenExamStep[] = matched.steps.map((st, idx) => {
+          tasksToAdd.push({
+            id: `pt-ai-strat-${now}-${exam.id}-${idx}`,
+            title: `${exam.subject} (${st.focusType}): ${st.title}`,
+            subject: exam.subject,
+            day: getDayOfWeekKey(st.date),
+            estimatedMinutes: st.estimatedMinutes,
+            completed: false,
+            isWrittenExamPrep: true,
+            linkedExamId: exam.id,
+            createdBy: prev.role,
+          });
+          return {
+            id: `wes-ai-strat-${now}-${idx}`,
+            date: st.date,
+            title: `[${st.focusType}] ${st.title}`,
+            completed: false,
+          };
+        });
+
+        return {
+          ...exam,
+          steps: [...exam.steps, ...steps].sort((a, b) => a.date.localeCompare(b.date)),
+        };
+      });
+
+      return {
+        ...prev,
+        writtenExams: updatedExams,
+        plannerTasks: [...prev.plannerTasks, ...tasksToAdd],
+      };
+    });
+
+    notifySuccess('Yazılı hazırlık planı hem yazılı kartlarına hem Haftalık Planlayıcıya aktarıldı.');
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed || chatLoading) return;
+
+    setErrorMsg(null);
+    const userMsg: ChatMessage = {
+      id: `cm-u-${Date.now()}`,
+      role: 'user',
+      text: trimmed,
+      timestamp: new Date().toISOString(),
+    };
+
+    const nextHistory = [...data.coachChatHistory, userMsg];
+    onUpdateData((prev) => ({
+      ...prev,
+      coachChatHistory: nextHistory,
+    }));
+    setChatInput('');
+    setChatLoading(true);
+
+    try {
+      const reply = await aiService.sendCoachChat(
+        trimmed,
+        data.coachChatHistory,
+        data,
+        data.role
+      );
+      const modelMsg: ChatMessage = {
+        id: `cm-m-${Date.now()}`,
+        role: 'model',
+        text: reply,
+        timestamp: new Date().toISOString(),
+      };
+      onUpdateData((prev) => ({
+        ...prev,
+        coachChatHistory: [...prev.coachChatHistory, modelMsg],
+      }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Koç yanıtı alınamadı.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleClearChat = () => {
+    onUpdateData((prev) => ({ ...prev, coachChatHistory: [] }));
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs text-muted">
+            Anonim Metrik Tabanlı Rehberlik · Hız, Hata Kök Nedeni ve Yazılı Stratejisi
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary mt-1">
+            Gemini YZ Koç
+          </h1>
+        </div>
+        <div className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
+          <span>Kişisel kimlik bilgisi gönderilmez, yalnızca anonim çalışma verileri kullanılır.</span>
+        </div>
+      </div>
+
+      {/* 4-Task Navigation Tabs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        {(
+          [
+            {
+              id: 'report',
+              title: 'Haftalık Strateji & Hız Raporu',
+              desc: 'Son 7–14 günün hız ve hata analizi',
+              icon: FileText,
+            },
+            {
+              id: 'weekly-plan',
+              title: 'Gelecek Hafta Program Taslağı',
+              desc: 'Sınav haftasına ve dinlenme gününe duyarlı',
+              icon: CalendarCheck2,
+            },
+            {
+              id: 'exam-strategist',
+              title: 'Yazılı Hazırlık Stratejisti',
+              desc: 'MEB açık uçlu formatına uygun gün gün plan',
+              icon: Sparkles,
+            },
+            {
+              id: 'chat',
+              title: 'Koçla Danış',
+              desc: 'İstatistik ve takvimi bilen soru-cevap',
+              icon: MessageCircle,
+            },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                setErrorMsg(null);
+              }}
+              className={`p-4 rounded-xl border text-left transition-colors ${
+                active
+                  ? 'bg-accent-soft border-accent text-primary'
+                  : 'bg-surface border-subtle text-secondary hover:bg-surface-hover'
+              }`}
+            >
+              <Icon
+                className={`w-4 h-4 mb-2 ${active ? 'text-accent' : 'text-muted'}`}
+              />
+              <div className="text-sm font-bold text-primary leading-snug">{tab.title}</div>
+              <div className="text-xs text-muted mt-1">{tab.desc}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {errorMsg && (
+        <div
+          className="px-4 py-3 rounded-xl border text-sm flex items-start gap-2.5"
+          style={{
+            backgroundColor: 'var(--warning-soft)',
+            color: 'var(--warning)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {successMsg && (
+        <div
+          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--success-soft)',
+            color: 'var(--success)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <Check className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {/* PANEL 1: Weekly Strategy & Pace Report */}
+      {activeTab === 'report' && (
+        <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-primary">
+                Haftalık Strateji ve Hız Raporu
+              </h2>
+              <p className="text-xs text-secondary mt-1">
+                Son 14 günün çalışma kayıtları, soru başına hız, hata kök nedenleri, yaklaşan yazılılar ve günlük enerji skorları üzerinden{' '}
+                {data.role === 'coach' ? 'ebeveyn/koç' : 'öğrenci'} perspektifiyle değerlendirme üretir.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={reportLoading}
+              onClick={handleGenerateReport}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-4 h-4" />
+              {reportLoading ? 'Analiz Ediliyor...' : 'Strateji Raporu Üret'}
+            </button>
+          </div>
+
+          {reportText ? (
+            <div className="pt-4 border-t border-subtle whitespace-pre-wrap text-sm text-primary leading-relaxed">
+              {reportText}
+            </div>
+          ) : (
+            <div className="py-10 text-center border-t border-subtle text-sm text-muted">
+              Mevcut verilerine göre kişiselleştirilmiş hız, hata ve enerji değerlendirmesi almak için yukarıdaki butona tıkla.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* PANEL 2: Exam-Week Aware Weekly Draft Plan */}
+      {activeTab === 'weekly-plan' && (
+        <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-primary">
+              Gelecek Hafta Program Taslağı (Sınav Haftası Duyarlı)
+            </h2>
+            <p className="text-xs text-secondary mt-1">
+              Eksik konuları, hız darboğazlarını, seçtiğin dinlenme gününü ({data.weeklyRestDayKeys.join(', ') || 'Belirtilmedi'}) ve yaklaşan {upcomingExams.length} okul yazılısını dikkate alarak dengeli bir haftalık taslak üretir.
+            </p>
+          </div>
+
+          <form onSubmit={handleGenerateWeeklyPlan} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={customPlanNote}
+              onChange={(e) => setCustomPlanNote(e.target.value)}
+              placeholder="İsteğe bağlı ek not (Örn: Çarşamba basketbol antrenmanım var, o gün hafif olsun)"
+              className="flex-1 min-w-0 px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              disabled={planLoading}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-4 h-4" />
+              {planLoading ? 'Taslak Hazırlanıyor...' : 'Taslak Oluştur'}
+            </button>
+          </form>
+
+          {draftPlan && (
+            <div className="pt-4 border-t border-subtle space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-sm text-secondary leading-relaxed">{draftPlan.rationale}</p>
+                <button
+                  type="button"
+                  onClick={handleImportWeeklyPlan}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+                >
+                  Haftalık Planlayıcıya Aktar
+                </button>
+              </div>
+
+              <div className="divide-y divide-[var(--border-subtle)] border-t border-subtle">
+                {draftPlan.tasks.map((task, idx) => (
+                  <div
+                    key={idx}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-primary">{task.title}</div>
+                      <div className="text-xs text-muted mt-0.5">
+                        {task.day} · {task.subject}
+                        {task.isWrittenExamPrep ? ' · Yazılı Hazırlık' : ''}
+                      </div>
+                    </div>
+                    <div className="text-xs font-mono tabular-nums text-secondary shrink-0">
+                      {task.estimatedMinutes} dk
+                      {task.targetQuestions ? ` · ${task.targetQuestions} soru` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* PANEL 3: Written Exam Study Strategist */}
+      {activeTab === 'exam-strategist' && (
+        <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-primary">
+              Yazılı Hazırlık Stratejisti (MEB Açık Uçlu Formatı)
+            </h2>
+            <p className="text-xs text-secondary mt-1">
+              Yaklaşan yazılıları seç; kalan günleri konu özeti, MEB örnek senaryo çözümü ve yanlış tekrarlarına bölen gün gün strateji üretelim.
+            </p>
+          </div>
+
+          {upcomingExams.length === 0 ? (
+            <p className="py-6 text-sm text-muted text-center border-t border-subtle">
+              Takvimde yaklaşan okul yazılısı bulunmuyor. Önce Okul Yazılıları modülünden yazılı ekleyin.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {upcomingExams.map((exam) => {
+                  const checked = selectedExamIds.includes(exam.id);
+                  return (
+                    <label
+                      key={exam.id}
+                      className={`p-3.5 rounded-lg border cursor-pointer flex items-start gap-3 transition-colors ${
+                        checked
+                          ? 'bg-accent-soft border-accent'
+                          : 'bg-canvas border-subtle hover:bg-surface-hover'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedExamIds((prev) =>
+                            prev.includes(exam.id)
+                              ? prev.filter((id) => id !== exam.id)
+                              : [...prev, exam.id]
+                          )
+                        }
+                        className="mt-1 rounded accent-[var(--accent)]"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-primary">
+                          {exam.subject} — {exam.examName}
+                        </div>
+                        <div className="text-xs text-muted font-mono tabular-nums mt-0.5">
+                          {formatTurkishDate(exam.date)} · Öncelik: {exam.priority}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={examPlanLoading || selectedExamIds.length === 0}
+                  onClick={handleGenerateExamStrategy}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {examPlanLoading ? 'Strateji Üretiliyor...' : 'Gün Gün Yazılı Planı Üret'}
+                </button>
+              </div>
+            </>
+          )}
+
+          {examPlanResult && (
+            <div className="pt-4 border-t border-subtle space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-sm text-secondary">{examPlanResult.strategySummary}</p>
+                <button
+                  type="button"
+                  onClick={handleImportExamStrategy}
+                  className="px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+                >
+                  Yazılılara ve Haftalık Plana Aktar
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {examPlanResult.examPlans.map((ep) => (
+                  <div
+                    key={ep.examId}
+                    className="p-4 rounded-lg bg-canvas border border-subtle space-y-2"
+                  >
+                    <div className="text-sm font-bold text-primary">{ep.examLabel}</div>
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {ep.steps.map((st, idx) => (
+                        <div key={idx} className="py-2 text-xs">
+                          <div className="font-mono tabular-nums text-muted">
+                            {formatTurkishDate(st.date)} · {st.focusType} · {st.estimatedMinutes} dk
+                          </div>
+                          <div className="text-primary font-medium mt-0.5">{st.title}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* PANEL 4: Context-Aware Coach Q&A Chat */}
+      {activeTab === 'chat' && (
+        <section className="bg-surface border border-subtle rounded-xl p-6 flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-subtle">
+            <div>
+              <h2 className="text-base font-bold text-primary">Koçla Danış</h2>
+              <p className="text-xs text-muted mt-0.5">
+                Mevcut hız, hata kök nedenleri ve yazılı takvimine göre kişiselleştirilmiş sohbet
+              </p>
+            </div>
+            {data.coachChatHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted hover:text-primary rounded-lg hover:bg-surface-hover"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Sohbeti Temizle
+              </button>
+            )}
+          </div>
+
+          <div className="min-h-[280px] max-h-[440px] overflow-y-auto space-y-3 pr-1">
+            {data.coachChatHistory.length === 0 ? (
+              <div className="py-8 text-center space-y-3">
+                <p className="text-sm text-secondary">
+                  Çalışma tempon, matematik hızın veya yaklaşan yazılıların hakkında soru sorabilirsin.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {[
+                    'Matematikte işlem hatalarını azaltmak için ne yapmalıyım?',
+                    'Yazılı haftasında paragraf ve kitap okuma rutinini nasıl korumalıyım?',
+                    'Hızımı artırırken doğruluğu kaybetmemek için önerin nedir?',
+                  ].map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => setChatInput(prompt)}
+                      className="px-3 py-1.5 text-xs rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors text-left"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              data.coachChatHistory.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                      msg.role === 'user'
+                        ? 'bg-accent text-accent-fg'
+                        : 'bg-canvas border border-subtle text-primary'
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+                </div>
+              ))
+            )}
+            {chatLoading && (
+              <div className="text-xs text-muted px-2">Koç yanıt hazırlıyor...</div>
+            )}
+          </div>
+
+          <form onSubmit={handleSendChat} className="flex gap-2 pt-2 border-t border-subtle">
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Koça bir soru sor..."
+              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              disabled={chatLoading || !chatInput.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              Gönder
+            </button>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+};

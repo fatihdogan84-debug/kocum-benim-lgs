@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookmarkPlus,
   CalendarCheck2,
   Check,
+  Copy,
   FileText,
   KeyRound,
   MessageCircle,
@@ -16,6 +18,7 @@ import {
   AiExamPlanResponse,
   AppData,
   ChatMessage,
+  CoachObservation,
   NavTab,
   PlannerTask,
   WrittenExamStep,
@@ -23,9 +26,11 @@ import {
 import {
   formatTurkishDate,
   getDayOfWeekKey,
+  getTodayISO,
 } from '../utils/calculations';
 import { isStandalonePWA } from '../utils/pinSecurity';
 import { aiService } from '../services/aiService';
+import { loadLocalAiCoachState, saveLocalAiCoachState } from '../services/storageService';
 import { SimpleMarkdown } from './SimpleMarkdown';
 
 interface AiCoachViewProps {
@@ -36,18 +41,54 @@ interface AiCoachViewProps {
 
 type CoachPanelTab = 'report' | 'weekly-plan' | 'exam-strategist' | 'chat';
 
+function cleanMarkdownSnippet(raw: string, maxLen = 520): string {
+  const cleaned = raw
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
 export const AiCoachView: React.FC<AiCoachViewProps> = ({
   data,
   onUpdateData,
   onNavigate,
 }) => {
-  const isCoach = data.role === 'coach';
   const hasApiKey = aiService.hasApiKey();
   const standalonePwa = isStandalonePWA();
   const [activeTab, setActiveTab] = useState<CoachPanelTab>('report');
 
-  // Panel 1: Weekly Report
-  const [reportText, setReportText] = useState<string | null>(null);
+  // Local browser-only AI Coach state (never synced to Firestore)
+  const [initialLocal] = useState(() => {
+    const stored = loadLocalAiCoachState();
+    const migratedChat =
+      stored.chatHistory.length > 0
+        ? stored.chatHistory
+        : data.coachChatHistory.length > 0
+        ? data.coachChatHistory
+        : [];
+    if (stored.chatHistory.length === 0 && migratedChat.length > 0) {
+      saveLocalAiCoachState({
+        ...stored,
+        chatHistory: migratedChat,
+      });
+    }
+    return {
+      lastReport: stored.lastReport,
+      lastReportGeneratedAt: stored.lastReportGeneratedAt ?? null,
+      chatHistory: migratedChat,
+    };
+  });
+
+  // Panel 1: Weekly Report (stored locally)
+  const [reportText, setReportText] = useState<string | null>(initialLocal.lastReport);
+  const [reportDate, setReportDate] = useState<string | null>(
+    initialLocal.lastReportGeneratedAt
+  );
   const [reportLoading, setReportLoading] = useState(false);
 
   // Panel 2: Weekly Draft Plan
@@ -69,9 +110,14 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
   const [examPlanResult, setExamPlanResult] = useState<AiExamPlanResponse | null>(null);
   const [examPlanLoading, setExamPlanLoading] = useState(false);
 
-  // Panel 4: Coach Chat
+  // Panel 4: Coach Chat (stored strictly in localStorage)
+  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(initialLocal.chatHistory);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+
+  // Copy & Observation feedback states
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [savedObsKey, setSavedObsKey] = useState<string | null>(null);
 
   // Shared error / success feedback
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -82,12 +128,58 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
     window.setTimeout(() => setSuccessMsg(null), 4000);
   };
 
+  const handleCopyText = async (key: string, text: string) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2500);
+    } catch {
+      setErrorMsg('Metin panoya kopyalanamadı.');
+    }
+  };
+
+  const handleAddToCoachObservations = (key: string, rawText: string, prefix: string) => {
+    const snippet = cleanMarkdownSnippet(rawText, 520);
+    if (!snippet) return;
+    const obs: CoachObservation = {
+      id: `obs-ai-${Date.now()}`,
+      date: getTodayISO(),
+      category: 'Hız & Strateji',
+      note: `${prefix}: ${snippet}`,
+    };
+    onUpdateData((prev) => ({
+      ...prev,
+      coachObservations: [obs, ...prev.coachObservations],
+    }));
+    setSavedObsKey(key);
+    notifySuccess('YZ önerisi Ana Paneldeki Koç Gözlem Notlarına eklendi.');
+    window.setTimeout(() => setSavedObsKey((cur) => (cur === key ? null : cur)), 3000);
+  };
+
   const handleGenerateReport = async () => {
     setErrorMsg(null);
     setReportLoading(true);
     try {
       const report = await aiService.generateWeeklyReport(data, data.role);
+      const today = getTodayISO();
       setReportText(report);
+      setReportDate(today);
+      saveLocalAiCoachState({
+        lastReport: report,
+        lastReportGeneratedAt: today,
+        chatHistory,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Rapor oluşturulurken hata oluştu.');
     } finally {
@@ -118,7 +210,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
       subject: t.subject,
       day: t.day,
       estimatedMinutes: t.estimatedMinutes,
-      targetQuestions: t.targetQuestions,
+      targetQuestions: t.isWrittenExamPrep ? undefined : t.targetQuestions,
       completed: false,
       isWrittenExamPrep: Boolean(t.isWrittenExamPrep),
       createdBy: data.role,
@@ -160,6 +252,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
         if (!matched) return exam;
 
         const steps: WrittenExamStep[] = matched.steps.map((st, idx) => {
+          const stepId = `wes-ai-strat-${now}-${exam.id}-${idx}`;
           tasksToAdd.push({
             id: `pt-ai-strat-${now}-${exam.id}-${idx}`,
             title: `${exam.subject} (${st.focusType}): ${st.title}`,
@@ -169,10 +262,11 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
             completed: false,
             isWrittenExamPrep: true,
             linkedExamId: exam.id,
+            linkedStepId: stepId,
             createdBy: prev.role,
           });
           return {
-            id: `wes-ai-strat-${now}-${idx}`,
+            id: stepId,
             date: st.date,
             title: `[${st.focusType}] ${st.title}`,
             completed: false,
@@ -208,18 +302,21 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
       timestamp: new Date().toISOString(),
     };
 
-    const nextHistory = [...data.coachChatHistory, userMsg];
-    onUpdateData((prev) => ({
-      ...prev,
-      coachChatHistory: nextHistory,
-    }));
+    const previousHistory = chatHistory;
+    const withUser = [...previousHistory, userMsg];
+    setChatHistory(withUser);
+    saveLocalAiCoachState({
+      lastReport: reportText,
+      lastReportGeneratedAt: reportDate,
+      chatHistory: withUser,
+    });
     setChatInput('');
     setChatLoading(true);
 
     try {
       const reply = await aiService.sendCoachChat(
         trimmed,
-        data.coachChatHistory,
+        previousHistory,
         data,
         data.role
       );
@@ -229,10 +326,13 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
         text: reply,
         timestamp: new Date().toISOString(),
       };
-      onUpdateData((prev) => ({
-        ...prev,
-        coachChatHistory: [...prev.coachChatHistory, modelMsg],
-      }));
+      const withReply = [...withUser, modelMsg];
+      setChatHistory(withReply);
+      saveLocalAiCoachState({
+        lastReport: reportText,
+        lastReportGeneratedAt: reportDate,
+        chatHistory: withReply,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Koç yanıtı alınamadı.');
     } finally {
@@ -241,7 +341,15 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
   };
 
   const handleClearChat = () => {
-    onUpdateData((prev) => ({ ...prev, coachChatHistory: [] }));
+    setChatHistory([]);
+    saveLocalAiCoachState({
+      lastReport: reportText,
+      lastReportGeneratedAt: reportDate,
+      chatHistory: [],
+    });
+    if (data.coachChatHistory.length > 0) {
+      onUpdateData((prev) => ({ ...prev, coachChatHistory: [] }));
+    }
   };
 
   return (
@@ -257,7 +365,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
         </div>
         <div className="inline-flex items-center gap-2 text-sm text-muted">
           <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
-          <span>Kişisel kimlik bilgisi gönderilmez, yalnızca anonim çalışma verileri kullanılır.</span>
+          <span>Kişisel kimlik bilgisi gönderilmez; rapor ve sohbet geçmişi yalnızca bu cihazda saklanır.</span>
         </div>
       </div>
 
@@ -284,7 +392,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('settings')}
-            className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+            className="px-4 py-2.5 min-h-[44px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
           >
             Ayarlar&apos;a Git
           </button>
@@ -331,7 +439,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                 setActiveTab(tab.id);
                 setErrorMsg(null);
               }}
-              className={`p-4 rounded-xl border text-left transition-colors ${
+              className={`p-4 min-h-[44px] rounded-xl border text-left transition-colors ${
                 active
                   ? 'bg-accent-soft border-accent text-primary'
                   : 'bg-surface border-subtle text-secondary hover:bg-surface-hover'
@@ -392,7 +500,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
               type="button"
               disabled={reportLoading}
               onClick={handleGenerateReport}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4" />
               {reportLoading ? 'Analiz Ediliyor...' : 'Strateji Raporu Üret'}
@@ -400,8 +508,49 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
           </div>
 
           {reportText ? (
-            <div className="pt-5 border-t border-subtle text-primary">
-              <SimpleMarkdown content={reportText} />
+            <div className="pt-5 border-t border-subtle space-y-4">
+              {reportDate && (
+                <div className="text-xs font-mono text-muted">
+                  Son yerel rapor: {formatTurkishDate(reportDate)} (bu cihazda saklanır)
+                </div>
+              )}
+              <div className="text-primary">
+                <SimpleMarkdown content={reportText} />
+              </div>
+              <div className="pt-3 border-t border-subtle flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopyText('weekly-report', reportText)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                >
+                  {copiedKey === 'weekly-report' ? (
+                    <Check className="w-4 h-4 text-accent" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                  {copiedKey === 'weekly-report' ? 'Kopyalandı' : 'Kopyala'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleAddToCoachObservations(
+                      'weekly-report',
+                      reportText,
+                      'YZ Strateji Raporu'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-sm font-medium rounded-lg border border-accent/40 bg-accent-soft text-accent hover:opacity-90 transition-opacity"
+                >
+                  {savedObsKey === 'weekly-report' ? (
+                    <Check className="w-4 h-4" />
+                  ) : (
+                    <BookmarkPlus className="w-4 h-4" />
+                  )}
+                  {savedObsKey === 'weekly-report'
+                    ? 'Notlara Eklendi'
+                    : 'Koç Gözlem Notlarına Ekle'}
+                </button>
+              </div>
             </div>
           ) : (
             <div className="py-10 text-center border-t border-subtle text-base text-muted">
@@ -434,7 +583,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
             <button
               type="submit"
               disabled={planLoading}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4" />
               {planLoading ? 'Taslak Hazırlanıyor...' : 'Taslak Oluştur'}
@@ -450,7 +599,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                 <button
                   type="button"
                   onClick={handleImportWeeklyPlan}
-                  className="px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+                  className="px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
                 >
                   Haftalık Planlayıcıya Aktar
                 </button>
@@ -473,7 +622,9 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                     </div>
                     <div className="text-sm font-mono tabular-nums text-secondary shrink-0">
                       {task.estimatedMinutes} dk
-                      {task.targetQuestions ? ` · ${task.targetQuestions} soru` : ''}
+                      {!task.isWrittenExamPrep && task.targetQuestions
+                        ? ` · ${task.targetQuestions} soru`
+                        : ''}
                     </div>
                   </div>
                 ))}
@@ -543,7 +694,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                   type="button"
                   disabled={examPlanLoading || selectedExamIds.length === 0}
                   onClick={handleGenerateExamStrategy}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50"
                 >
                   <Sparkles className="w-4 h-4" />
                   {examPlanLoading ? 'Strateji Üretiliyor...' : 'Gün Gün Yazılı Planı Üret'}
@@ -561,7 +712,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                 <button
                   type="button"
                   onClick={handleImportExamStrategy}
-                  className="px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+                  className="px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
                 >
                   Yazılılara ve Haftalık Plana Aktar
                 </button>
@@ -602,14 +753,14 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
             <div>
               <h2 className="text-lg font-bold text-primary">Koçla Danış</h2>
               <p className="text-sm text-muted mt-0.5">
-                Mevcut hız, hata kök nedenleri ve yazılı takvimine göre kişiselleştirilmiş sohbet
+                Mevcut hız, hata kök nedenleri ve yazılı takvimine göre sohbet · Geçmiş yalnızca bu tarayıcıda tutulur
               </p>
             </div>
-            {isCoach && data.coachChatHistory.length > 0 && (
+            {chatHistory.length > 0 && (
               <button
                 type="button"
                 onClick={handleClearChat}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-muted hover:text-primary rounded-lg hover:bg-surface-hover"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-sm text-muted hover:text-primary rounded-lg hover:bg-surface-hover shrink-0"
               >
                 <Trash2 className="w-4 h-4" />
                 Sohbeti Temizle
@@ -618,7 +769,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
           </div>
 
           <div className="min-h-[300px] max-h-[480px] overflow-y-auto space-y-3.5 pr-1">
-            {data.coachChatHistory.length === 0 ? (
+            {chatHistory.length === 0 ? (
               <div className="py-8 text-center space-y-3.5">
                 <p className="text-base text-secondary">
                   Çalışma tempon, matematik hızın veya yaklaşan yazılıların hakkında soru sorabilirsin.
@@ -633,7 +784,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                       key={prompt}
                       type="button"
                       onClick={() => setChatInput(prompt)}
-                      className="px-3.5 py-2 text-sm rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors text-left"
+                      className="px-3.5 py-2.5 min-h-[44px] text-sm rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors text-left"
                     >
                       {prompt}
                     </button>
@@ -641,13 +792,15 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                 </div>
               </div>
             ) : (
-              data.coachChatHistory.map((msg) => (
+              chatHistory.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  className={`flex flex-col ${
+                    msg.role === 'user' ? 'items-end' : 'items-start'
+                  }`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-xl px-4 py-3.5 ${
+                    className={`max-w-[92%] sm:max-w-[88%] rounded-xl px-4 py-3.5 ${
                       msg.role === 'user'
                         ? 'bg-accent text-accent-fg'
                         : 'bg-canvas border border-subtle text-primary'
@@ -658,6 +811,38 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                       tone={msg.role === 'user' ? 'inverted' : 'default'}
                     />
                   </div>
+                  {msg.role === 'model' && (
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5 pl-1">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(msg.id, msg.text)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                      >
+                        {copiedKey === msg.id ? (
+                          <Check className="w-3.5 h-3.5 text-accent" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        {copiedKey === msg.id ? 'Kopyalandı' : 'Kopyala'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddToCoachObservations(msg.id, msg.text, 'YZ Koç Önerisi')
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-accent/40 bg-accent-soft text-accent hover:opacity-90 transition-opacity"
+                      >
+                        {savedObsKey === msg.id ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                        )}
+                        {savedObsKey === msg.id
+                          ? 'Notlara Eklendi'
+                          : 'Koç Gözlem Notlarına Ekle'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -677,7 +862,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
             <button
               type="submit"
               disabled={chatLoading || !chatInput.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />
               Gönder

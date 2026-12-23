@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Layers,
   Plus,
   Sparkles,
   Trash2,
@@ -20,12 +21,15 @@ import {
   WrittenExamStep,
 } from '../types';
 import {
+  addDaysISO,
   daysBetweenISO,
   formatTRNumber,
   formatTurkishDate,
   getDayOfWeekKey,
   getExamPrepProgress,
+  getSubjectBadgeStyle,
   getTodayISO,
+  SCHOOL_EXAM_SUBJECTS,
   SUBJECTS,
 } from '../utils/calculations';
 import { aiService } from '../services/aiService';
@@ -49,16 +53,20 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
   // Filter states
   const [termFilter, setTermFilter] = useState<'Tümü' | ExamTerm>('Tümü');
   const [statusFilter, setStatusFilter] = useState<'Tümü' | 'Yaklaşan' | 'Tamamlanan'>('Tümü');
+  const [subjectFilter, setSubjectFilter] = useState<'Tümü' | Subject>('Tümü');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showBatchForm, setShowBatchForm] = useState(false);
+  const [batchTerm, setBatchTerm] = useState<ExamTerm>('2. Dönem');
 
-  // Add exam form states
+  // Add exam form states (targetGrade is permanently fixed at 100)
   const [subject, setSubject] = useState<Subject>('Matematik');
   const [examName, setExamName] = useState('1. Dönem 2. Yazılı');
   const [examDate, setExamDate] = useState(todayISO);
   const [term, setTerm] = useState<ExamTerm>('1. Dönem');
   const [topicsInput, setTopicsInput] = useState('');
   const [priority, setPriority] = useState<ExamPriority>('Yüksek');
-  const [targetGrade, setTargetGrade] = useState<number>(92);
+
+  const dynamicBatchCount = SCHOOL_EXAM_SUBJECTS.length * 2;
 
   // Inline step add state keyed by examId
   const [stepTitleByExam, setStepTitleByExam] = useState<Record<string, string>>({});
@@ -74,20 +82,21 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
   const notify = (msg: string) => {
     setBannerMessage(msg);
-    window.setTimeout(() => setBannerMessage(null), 4000);
+    window.setTimeout(() => setBannerMessage(null), 4500);
   };
 
   const filteredExams = useMemo(() => {
     return data.writtenExams
       .filter((exam) => {
         if (termFilter !== 'Tümü' && exam.term !== termFilter) return false;
+        if (subjectFilter !== 'Tümü' && exam.subject !== subjectFilter) return false;
         const isCompleted = exam.actualGrade !== null && exam.actualGrade !== undefined;
         if (statusFilter === 'Yaklaşan' && isCompleted) return false;
         if (statusFilter === 'Tamamlanan' && !isCompleted) return false;
         return true;
       })
       .sort((a, b) => a.date.localeCompare(b.date));
-  }, [data.writtenExams, termFilter, statusFilter]);
+  }, [data.writtenExams, termFilter, statusFilter, subjectFilter]);
 
   const completedSummary = useMemo(() => {
     const completed = data.writtenExams.filter(
@@ -137,7 +146,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
       term,
       topics: topics.length ? topics : ['Genel Dönem Konuları'],
       priority,
-      targetGrade: Math.min(100, Math.max(0, Number(targetGrade) || 90)),
+      targetGrade: 100,
       actualGrade: null,
       steps: [],
     };
@@ -149,7 +158,64 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
     setTopicsInput('');
     setShowAddForm(false);
-    notify(`${subject} — ${examName.trim()} takvime eklendi.`);
+    notify(`${subject} — ${examName.trim()} takvime eklendi (Hedef: 100).`);
+  };
+
+  const handleGenerateBatchTermExams = () => {
+    const existingKeys = new Set(
+      data.writtenExams.map(
+        (e) => `${e.term}|${e.subject}|${e.examName.trim().toLowerCase()}`
+      )
+    );
+    const now = Date.now();
+    const created: WrittenExam[] = [];
+    let skipped = 0;
+
+    SCHOOL_EXAM_SUBJECTS.forEach((subj, subjIdx) => {
+      [1, 2].forEach((examNo) => {
+        const label = `${batchTerm} ${examNo}. Yazılı`;
+        const key = `${batchTerm}|${subj}|${label.toLowerCase()}`;
+        if (existingKeys.has(key)) {
+          skipped++;
+          return;
+        }
+        const dayOffset = examNo === 1 ? 10 + subjIdx * 2 : 45 + subjIdx * 2;
+        const priorityVal: ExamPriority =
+          subj === 'Matematik' || subj === 'Türkçe' || subj === 'Fen Bilimleri'
+            ? 'Yüksek'
+            : 'Orta';
+        created.push({
+          id: `we-batch-${now}-${subjIdx}-${examNo}`,
+          subject: subj,
+          examName: label,
+          date: addDaysISO(todayISO, dayOffset),
+          term: batchTerm,
+          topics: [`${batchTerm} ${examNo}. Yazılı MEB Kazanımları`],
+          priority: priorityVal,
+          targetGrade: 100,
+          actualGrade: null,
+          steps: [],
+        });
+      });
+    });
+
+    if (created.length === 0) {
+      setShowBatchForm(false);
+      notify(`${batchTerm} için ${dynamicBatchCount} yazılı zaten takvimde mevcut.`);
+      return;
+    }
+
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: [...prev.writtenExams, ...created],
+    }));
+    setShowBatchForm(false);
+    setTermFilter(batchTerm);
+    notify(
+      skipped > 0
+        ? `${batchTerm} için ${created.length} yeni yazılı eklendi (${skipped} mevcut yazılı atlandı). Tarihleri okul takvimine göre güncelleyebilirsin.`
+        : `${batchTerm} için ${created.length}'lük yazılı programı (${SCHOOL_EXAM_SUBJECTS.length} ders × 2) oluşturuldu.`
+    );
   };
 
   const handleDeleteExam = (id: string) => {
@@ -231,22 +297,49 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
   const handleTransferExamStepsToPlanner = (exam: WrittenExam) => {
     if (!exam.steps.length) return;
-    const tasksToAdd: PlannerTask[] = exam.steps
-      .filter((s) => !s.completed)
-      .map((step, idx) => ({
+    const pendingSteps = exam.steps.filter((s) => !s.completed);
+    if (!pendingSteps.length) {
+      notify('Aktarılacak tamamlanmamış çalışma adımı bulunmuyor.');
+      return;
+    }
+
+    const existingStepIds = new Set(
+      data.plannerTasks.map((t) => t.linkedStepId).filter(Boolean) as string[]
+    );
+    const existingExamTitleKeys = new Set(
+      data.plannerTasks
+        .filter((t) => t.linkedExamId === exam.id)
+        .map((t) => t.title.trim().toLowerCase())
+    );
+
+    const tasksToAdd: PlannerTask[] = [];
+    let duplicateCount = 0;
+
+    pendingSteps.forEach((step, idx) => {
+      const candidateTitle = `${exam.subject} (${exam.examName}): ${step.title}`;
+      const normalizedTitle = candidateTitle.trim().toLowerCase();
+      if (existingStepIds.has(step.id) || existingExamTitleKeys.has(normalizedTitle)) {
+        duplicateCount++;
+        return;
+      }
+      existingStepIds.add(step.id);
+      existingExamTitleKeys.add(normalizedTitle);
+      tasksToAdd.push({
         id: `pt-we-${Date.now()}-${idx}`,
-        title: `${exam.subject} (${exam.examName}): ${step.title}`,
+        title: candidateTitle,
         subject: exam.subject,
         day: getDayOfWeekKey(step.date),
         estimatedMinutes: 35,
         completed: false,
         isWrittenExamPrep: true,
         linkedExamId: exam.id,
+        linkedStepId: step.id,
         createdBy: data.role,
-      }));
+      });
+    });
 
     if (!tasksToAdd.length) {
-      notify('Aktarılacak tamamlanmamış çalışma adımı bulunmuyor.');
+      notify('Bu yazılıya ait tüm bekleyen adımlar zaten Haftalık Planlayıcıda bulunuyor.');
       return;
     }
 
@@ -254,7 +347,11 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
       ...prev,
       plannerTasks: [...prev.plannerTasks, ...tasksToAdd],
     }));
-    notify(`${tasksToAdd.length} yazılı hazırlık adımı Haftalık Planlayıcıya aktarıldı.`);
+    notify(
+      duplicateCount > 0
+        ? `${tasksToAdd.length} yeni adım Haftalık Planlayıcıya aktarıldı (${duplicateCount} adım zaten planda).`
+        : `${tasksToAdd.length} yazılı hazırlık adımı Haftalık Planlayıcıya aktarıldı.`
+    );
   };
 
   const handleGenerateAiExamPlan = async (examIds: string[]) => {
@@ -286,26 +383,39 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
     const newPlannerTasks: PlannerTask[] = [];
 
     onUpdateData((prev) => {
+      const existingTitleKeys = new Set(
+        prev.plannerTasks.map(
+          (t) => `${t.linkedExamId || ''}|${t.title.trim().toLowerCase()}`
+        )
+      );
+
       const updatedExams = prev.writtenExams.map((exam) => {
         const matched = aiPlanPreview.examPlans.find((p) => p.examId === exam.id);
         if (!matched) return exam;
 
         const generatedSteps: WrittenExamStep[] = matched.steps.map((st, idx) => {
+          const stepId = `wes-ai-${now}-${exam.id}-${idx}`;
           if (alsoToPlanner) {
-            newPlannerTasks.push({
-              id: `pt-ai-we-${now}-${exam.id}-${idx}`,
-              title: `${exam.subject} (${st.focusType}): ${st.title}`,
-              subject: exam.subject,
-              day: getDayOfWeekKey(st.date),
-              estimatedMinutes: st.estimatedMinutes,
-              completed: false,
-              isWrittenExamPrep: true,
-              linkedExamId: exam.id,
-              createdBy: prev.role,
-            });
+            const plannerTitle = `${exam.subject} (${st.focusType}): ${st.title}`;
+            const dedupeKey = `${exam.id}|${plannerTitle.trim().toLowerCase()}`;
+            if (!existingTitleKeys.has(dedupeKey)) {
+              existingTitleKeys.add(dedupeKey);
+              newPlannerTasks.push({
+                id: `pt-ai-we-${now}-${exam.id}-${idx}`,
+                title: plannerTitle,
+                subject: exam.subject,
+                day: getDayOfWeekKey(st.date),
+                estimatedMinutes: st.estimatedMinutes,
+                completed: false,
+                isWrittenExamPrep: true,
+                linkedExamId: exam.id,
+                linkedStepId: stepId,
+                createdBy: prev.role,
+              });
+            }
           }
           return {
-            id: `wes-ai-${now}-${idx}`,
+            id: stepId,
             date: st.date,
             title: `[${st.focusType}] ${st.title}`,
             completed: false,
@@ -357,7 +467,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                   selectedForAi.length ? selectedForAi : upcomingExams.map((e) => e.id)
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
               {aiLoading
@@ -369,14 +479,83 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            onClick={() => {
+              setShowAddForm(false);
+              setShowBatchForm((v) => !v);
+            }}
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+          >
+            <Layers className="w-4 h-4 text-accent" />
+            {dynamicBatchCount}&apos;lük Yazılı Programı Oluştur
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowBatchForm(false);
+              setShowAddForm((v) => !v);
+            }}
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             Yeni Yazılı Ekle
           </button>
         </div>
       </div>
+
+      {/* Dynamic Batch Written Exam Generator Drawer (7 School Subjects × 2 = 14) */}
+      {showBatchForm && (
+        <section className="bg-surface border border-accent rounded-xl p-5 space-y-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-primary">
+                Toplu Dönem Yazılı Programı ({SCHOOL_EXAM_SUBJECTS.length} Ders × 2 = {dynamicBatchCount} Yazılı)
+              </h2>
+              <p className="text-sm text-secondary mt-0.5 leading-relaxed">
+                {SCHOOL_EXAM_SUBJECTS.join(', ')} dersleri için 1. ve 2. yazılı kayıtlarını tek tıkla (Hedef: 100) oluşturur. Zaten ekli olan yazılılar tekrarlanmaz.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="inline-flex items-center gap-2">
+              <span className="text-sm font-medium text-secondary">Dönem Seç:</span>
+              <div className="inline-flex p-1 rounded-lg bg-surface-muted border border-subtle">
+                {TERMS.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setBatchTerm(t)}
+                    className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors ${
+                      batchTerm === t
+                        ? 'bg-surface text-primary shadow-xs'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBatchForm(false)}
+                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={handleGenerateBatchTermExams}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              >
+                {batchTerm} İçin {dynamicBatchCount} Yazılıyı Oluştur
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {bannerMessage && (
         <div
@@ -565,14 +744,9 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
               <label className="block text-sm font-medium text-secondary mb-1.5">
                 Hedef Not
               </label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={targetGrade}
-                onChange={(e) => setTargetGrade(Number(e.target.value) || 0)}
-                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
-              />
+              <div className="w-full px-3 py-2 text-base font-mono font-bold tabular-nums rounded-lg border border-subtle bg-surface-muted text-accent text-center">
+                100 (Sabit)
+              </div>
             </div>
           </div>
 
@@ -630,6 +804,20 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
               </button>
             ))}
           </div>
+
+          <select
+            value={subjectFilter}
+            onChange={(e) => setSubjectFilter(e.target.value as 'Tümü' | Subject)}
+            aria-label="Ders filtresi"
+            className="px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-surface text-primary"
+          >
+            <option value="Tümü">Tüm Dersler</option>
+            {SUBJECTS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
         </div>
 
         {completedSummary && (
@@ -705,25 +893,39 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                       <span>·</span>
                       <span>Öncelik: {exam.priority}</span>
                     </div>
-                    <h2 className="text-xl font-bold text-primary">
-                      {exam.subject} — {exam.examName}
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {(() => {
+                        const badge = getSubjectBadgeStyle(exam.subject);
+                        return (
+                          <span
+                            className="px-2.5 py-0.5 rounded-md font-semibold text-xs border"
+                            style={{
+                              backgroundColor: badge.bg,
+                              color: badge.text,
+                              borderColor: badge.border,
+                            }}
+                          >
+                            {exam.subject}
+                          </span>
+                        );
+                      })()}
+                      <h2 className="text-xl font-bold text-primary">
+                        {exam.examName}
+                      </h2>
+                    </div>
                     <p className="text-sm text-secondary">
                       Kapsam: {exam.topics.join(' · ')}
                     </p>
                   </div>
 
-                  {/* Right Status / Grade Area */}
+                  {/* Right Status / Grade Area (Target grade permanently fixed at 100) */}
                   <div className="flex flex-wrap items-center gap-3 shrink-0">
                     {isCompleted ? (
                       <div className="text-right font-mono tabular-nums">
                         <div className="text-sm text-muted">Alınan / Hedef Not</div>
                         <div className="text-xl font-bold text-primary">
                           <span style={{ color: 'var(--success)' }}>{exam.actualGrade}</span>
-                          <span className="text-base font-normal text-muted">
-                            {' '}
-                            / {exam.targetGrade}
-                          </span>
+                          <span className="text-base font-normal text-muted"> / 100</span>
                         </div>
                       </div>
                     ) : (
@@ -740,7 +942,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                             ? 'Bugün'
                             : `${Math.abs(daysLeft)} gün geçti`}
                         </div>
-                        <div className="text-sm text-muted">Hedef: {exam.targetGrade}</div>
+                        <div className="text-sm text-muted">Hedef: 100</div>
                       </div>
                     )}
 

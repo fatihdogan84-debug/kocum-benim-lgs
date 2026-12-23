@@ -11,6 +11,7 @@ import {
   addDaysISO,
   DAYS_OF_WEEK,
   getCurrentWeekDays,
+  getSubjectBadgeStyle,
   getTodayISO,
   SUBJECTS,
   toggleRestDayInAppData,
@@ -65,7 +66,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
       subject,
       day: targetDay,
       estimatedMinutes: estimatedMinutes > 0 ? estimatedMinutes : undefined,
-      targetQuestions: targetQuestions > 0 ? targetQuestions : undefined,
+      targetQuestions: !isWrittenPrep && targetQuestions > 0 ? targetQuestions : undefined,
       completed: false,
       isWrittenExamPrep: isWrittenPrep,
       createdBy: data.role,
@@ -144,7 +145,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
       <section className="bg-surface border border-subtle rounded-xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-lg font-bold text-primary">Haftalık Hedef İlerlemesi</h2>
-          <span className="text-sm text-muted">Son 7 günlük kayıtlar baz alınır</span>
+          <span className="text-sm font-medium text-muted">
+            Son 7 gün (kayan pencere)
+          </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -295,21 +298,27 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
             <input
               type="checkbox"
               checked={isWrittenPrep}
-              onChange={(e) => setIsWrittenPrep(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setIsWrittenPrep(checked);
+                if (checked) setTargetQuestions(0);
+              }}
               className="rounded border-subtle accent-[var(--accent)]"
             />
             Yazılı Hazırlık görevi olarak işaretle
           </label>
-          <div className="flex items-center gap-2 text-sm text-secondary">
-            <span>Hedef soru (opsiyonel):</span>
-            <input
-              type="number"
-              min={0}
-              value={targetQuestions}
-              onChange={(e) => setTargetQuestions(Math.max(0, Number(e.target.value) || 0))}
-              className="w-20 px-2.5 py-1 text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
-            />
-          </div>
+          {!isWrittenPrep && (
+            <div className="flex items-center gap-2 text-sm text-secondary">
+              <span>Hedef soru (opsiyonel):</span>
+              <input
+                type="number"
+                min={0}
+                value={targetQuestions}
+                onChange={(e) => setTargetQuestions(Math.max(0, Number(e.target.value) || 0))}
+                className="w-20 px-2.5 py-1 text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
+              />
+            </div>
+          )}
         </div>
       </form>
 
@@ -317,6 +326,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Day Selector + Selected Day Board (8 cols) */}
         <section className="lg:col-span-8 bg-surface border border-subtle rounded-xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-primary">Haftalık Program Panosu</h2>
+            <span className="text-xs sm:text-sm font-medium text-muted">
+              Pazartesi–Pazar (Bu Hafta)
+            </span>
+          </div>
+
           {/* Interactive Day Tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             {DAYS_OF_WEEK.map((day) => {
@@ -412,8 +428,22 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
                       >
                         {task.title}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted mt-0.5">
-                        <span>{task.subject}</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
+                        {(() => {
+                          const badge = getSubjectBadgeStyle(task.subject);
+                          return (
+                            <span
+                              className="px-2 py-0.5 rounded-md font-semibold text-xs border"
+                              style={{
+                                backgroundColor: badge.bg,
+                                color: badge.text,
+                                borderColor: badge.border,
+                              }}
+                            >
+                              {task.subject}
+                            </span>
+                          );
+                        })()}
                         {task.estimatedMinutes && (
                           <>
                             <span>·</span>
@@ -499,10 +529,28 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
                   <div key={task.id} className="py-3 space-y-2">
                     <div className="text-base font-medium text-primary">{task.title}</div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm text-muted">
-                        {task.subject}
-                        {task.isWrittenExamPrep ? ' · Yazılı Hazırlık' : ''}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(() => {
+                          const badge = getSubjectBadgeStyle(task.subject);
+                          return (
+                            <span
+                              className="px-2 py-0.5 rounded-md font-semibold text-xs border"
+                              style={{
+                                backgroundColor: badge.bg,
+                                color: badge.text,
+                                borderColor: badge.border,
+                              }}
+                            >
+                              {task.subject}
+                            </span>
+                          );
+                        })()}
+                        {task.isWrittenExamPrep && (
+                          <span className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>
+                            · Yazılı Hazırlık
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1.5">
                         <select
                           aria-label="Güne ata"

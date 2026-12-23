@@ -28,6 +28,7 @@ export type Subject =
   | 'Sosyal Bilgiler / İnkılap'
   | 'Din Kültürü'
   | 'İngilizce'
+  | 'Almanca'
   | 'Paragraf/Mantık'
   | 'Diğer';
 
@@ -80,6 +81,7 @@ export interface StudyLog {
   errorCauses: ErrorRootCause[];
   lessonsLearned?: string[];
   lessonLearned?: string;
+  note?: string;
   createdBy: UserRole;
   createdAt: string;
   updatedAt?: string;
@@ -106,6 +108,7 @@ export interface PlannerTask {
   completed: boolean;
   isWrittenExamPrep?: boolean;
   linkedExamId?: string;
+  linkedStepId?: string;
   createdBy: UserRole;
   updatedAt?: string;
 }
@@ -147,6 +150,7 @@ export interface MockExam {
   branches: MockBranchResult[];
   errorCauseCounts: Partial<Record<ErrorRootCause, number>>;
   notes?: string;
+  applyThreeWrongPenalty?: boolean;
   updatedAt?: string;
 }
 
@@ -174,7 +178,10 @@ export interface CoachObservation {
 export interface VisionBoard {
   targetSchools: string[];
   visionNote: string;
+  targetPercentile?: string;
 }
+
+export type DashboardCardOrder = 'motivation-first' | 'vision-first';
 
 export interface WeeklyGoals {
   totalMinutes: number;
@@ -190,6 +197,7 @@ export interface AppSettings {
   paceTargets: Record<Subject, number>; // target minutes per question
   weeklyGoals: WeeklyGoals;
   visionBoard: VisionBoard;
+  dashboardCardOrder?: DashboardCardOrder;
   parentPinHash?: string;
   parentPinSalt?: string;
 }
@@ -206,7 +214,8 @@ export type ArsenalCategory =
   | 'tdk'
   | 'ingilizce'
   | 'kavramlar'
-  | 'mat-fen';
+  | 'mat-fen'
+  | 'almanca';
 
 export type ArsenalCardStatus =
   | 'Yeni'

@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   BookOpen,
   Calendar,
@@ -16,6 +17,7 @@ import {
   MessageSquarePlus,
   Plus,
   Quote,
+  RotateCcw,
   ShieldCheck,
   Shuffle,
   Sparkles,
@@ -23,7 +25,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AppData, CoachObservation, DayOfWeekKey, MotivationQuote, NavTab } from '../types';
+import {
+  AppData,
+  CoachObservation,
+  DailyFocusItem,
+  DayOfWeekKey,
+  MotivationQuote,
+  NavTab,
+} from '../types';
 import {
   addDaysISO,
   calculateWeeklyStreak,
@@ -36,6 +45,7 @@ import {
   getDayOfWeekKey,
   getExamPrepProgress,
   getTodayISO,
+  isPaceEligibleStudyLog,
   toggleRestDayInAppData,
 } from '../utils/calculations';
 import { getDailyQuoteIndex, MOTIVATION_QUOTES } from '../data/motivationQuotes';
@@ -81,11 +91,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [visionNoteInput, setVisionNoteInput] = useState(
     data.settings.visionBoard.visionNote
   );
+  const [visionPercentileInput, setVisionPercentileInput] = useState(
+    data.settings.visionBoard.targetPercentile || '%0,5'
+  );
 
   // Coach observation form state
   const [obsCategory, setObsCategory] =
     useState<CoachObservation['category']>('Hız & Strateji');
   const [obsNote, setObsNote] = useState('');
+
+  // 5-second Undo toast for quick deletions in Coach mode
+  const [undoToast, setUndoToast] = useState<{
+    message: string;
+    onUndo: () => void;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    };
+  }, []);
+
+  const triggerUndoToast = (message: string, onUndo: () => void) => {
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    setUndoToast({ message, onUndo });
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+      undoTimerRef.current = null;
+    }, 5000);
+  };
 
   // Daily Motivation Quote state (deterministic per date, with shuffle & optional AI)
   const [quoteIdx, setQuoteIdx] = useState<number>(() => getDailyQuoteIndex(todayISO));
@@ -186,7 +221,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const weekReadings = data.readingLogs.filter((r) => r.date >= startISO);
 
     const totalMinutes = weekStudies.reduce((sum, s) => sum + s.durationMinutes, 0);
-    const timedLogs = weekStudies.filter((s) => s.totalQuestions > 0 && s.durationMinutes > 0);
+    const timedLogs = weekStudies.filter((s) => isPaceEligibleStudyLog(s));
     const timedMinutes = timedLogs.reduce((sum, s) => sum + s.durationMinutes, 0);
     const timedQuestions = timedLogs.reduce((sum, s) => sum + s.totalQuestions, 0);
     const avgPace = timedQuestions > 0 ? timedMinutes / timedQuestions : null;
@@ -287,6 +322,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleRemoveFocus = (id: string) => {
+    const removedItem: DailyFocusItem | undefined = todayCheckIn.focusItems.find(
+      (f) => f.id === id
+    );
+    const removedIdx = todayCheckIn.focusItems.findIndex((f) => f.id === id);
+
     onUpdateData((prev) => {
       const current = prev.dailyCheckIns[todayISO];
       if (!current) return prev;
@@ -301,6 +341,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         },
       };
     });
+
+    if (removedItem) {
+      triggerUndoToast('Günlük odak maddesi silindi.', () => {
+        onUpdateData((prev) => {
+          const current = prev.dailyCheckIns[todayISO] ?? {
+            date: todayISO,
+            energyLevel: 3,
+            focusItems: [],
+          };
+          if (current.focusItems.some((f) => f.id === removedItem.id)) return prev;
+          const nextItems = [...current.focusItems];
+          const insertAt = Math.min(Math.max(0, removedIdx), nextItems.length);
+          nextItems.splice(insertAt, 0, removedItem);
+          return {
+            ...prev,
+            dailyCheckIns: {
+              ...prev.dailyCheckIns,
+              [todayISO]: {
+                ...current,
+                focusItems: nextItems,
+              },
+            },
+          };
+        });
+      });
+    }
   };
 
   const handleToggleDayRest = (dateISO: string, dayKey: DayOfWeekKey) => {
@@ -317,6 +383,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const rawPct = visionPercentileInput.trim();
+    const normalizedPct = rawPct
+      ? rawPct.startsWith('%')
+        ? rawPct
+        : `%${rawPct}`
+      : '%0,5';
     onUpdateData((prev) => ({
       ...prev,
       settings: {
@@ -324,6 +396,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         visionBoard: {
           targetSchools: schools.length ? schools : prev.settings.visionBoard.targetSchools,
           visionNote: visionNoteInput.trim(),
+          targetPercentile: normalizedPct,
         },
       },
     }));
@@ -349,11 +422,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleDeleteObservation = (id: string) => {
+    const removedObs = data.coachObservations.find((o) => o.id === id);
+    const removedIdx = data.coachObservations.findIndex((o) => o.id === id);
     onUpdateData((prev) => ({
       ...prev,
       coachObservations: prev.coachObservations.filter((o) => o.id !== id),
     }));
+    if (removedObs) {
+      triggerUndoToast('Koç gözlem notu silindi.', () => {
+        onUpdateData((prev) => {
+          if (prev.coachObservations.some((o) => o.id === removedObs.id)) return prev;
+          const next = [...prev.coachObservations];
+          const insertAt = Math.min(Math.max(0, removedIdx), next.length);
+          next.splice(insertAt, 0, removedObs);
+          return {
+            ...prev,
+            coachObservations: next,
+          };
+        });
+      });
+    }
   };
+
+  const targetPercentile = data.settings.visionBoard.targetPercentile || '%0,5';
+  const cardOrder = data.settings.dashboardCardOrder ?? 'motivation-first';
 
   return (
     <div className="space-y-6">
@@ -838,9 +930,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Haftalık Planlayıcı ile çift yönlü senkron çalışır
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 font-mono tabular-nums text-accent font-bold text-xl shrink-0">
-                <Flame className="w-5 h-5" />
-                {streakInfo.streakCount} gün
+              <div className="text-right shrink-0">
+                <div className="flex items-center justify-end gap-1.5 font-mono tabular-nums text-accent font-bold text-lg">
+                  <Flame className="w-5 h-5" />
+                  <span>Seri: {streakInfo.streakCount} gün</span>
+                </div>
+                <div className="text-xs font-mono tabular-nums text-muted mt-0.5">
+                  Bu hafta kayıt: {weeklyRhythmStats.studiedDaysCount} gün
+                </div>
               </div>
             </div>
 
@@ -1009,10 +1106,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 />
               </div>
               <div className="text-sm text-muted font-mono tabular-nums">
-                {weeklyRhythmStats.studiedDaysCount} gün kayıt girildi ·{' '}
+                Bu hafta kayıt: {weeklyRhythmStats.studiedDaysCount} gün ·{' '}
                 {weeklyRhythmStats.restDaysCount} dinlenme günü ·{' '}
                 {weeklyRhythmStats.plannedStudyDaysCount} planlı çalışma günü
               </div>
+              {weeklyRhythmStats.restDaysCount === 0 && (
+                <div
+                  className="mt-2 px-3 py-2 rounded-lg border text-xs flex items-start gap-2 leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--warning-soft)',
+                    color: 'var(--warning)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Bu hafta hiç dinlenme günü seçilmedi. Sürdürülebilir tempo için en az 1 mola günü planlaman önerilir.
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* 2. Streak Protection Info */}
@@ -1022,7 +1134,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>Dinlenme günü seçildiğinde seri korunur</span>
               </div>
               <span className="text-sm font-mono tabular-nums font-semibold text-primary shrink-0">
-                Aktif seri: {streakInfo.streakCount} gün
+                Seri: {streakInfo.streakCount} gün
               </span>
             </div>
 
@@ -1049,138 +1161,168 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </section>
 
-          {/* Target School Vision Card */}
-          <section className="bg-surface border border-subtle rounded-xl p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-sm text-muted">LGS 2028 Vizyon Hedefi · %0,5 Dilim</div>
-                <h3 className="text-lg font-bold text-primary mt-0.5">
-                  Hedef Okul Vizyon Kartı
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setVisionSchoolsInput(data.settings.visionBoard.targetSchools.join(', '));
-                  setVisionNoteInput(data.settings.visionBoard.visionNote);
-                  setEditingVision((v) => !v);
-                }}
-                aria-label="Vizyon kartını düzenle"
-                className="p-2 rounded-lg text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+          {/* Ordered Daily Motivation & Target School Vision Cards (Default: Motivation first, configurable in Settings) */}
+          {(() => {
+            const motivationCard = (
+              <section
+                key="motivation-card"
+                className="bg-surface border border-subtle rounded-xl p-6 space-y-3.5"
               >
-                <Edit3 className="w-4 h-4" />
-              </button>
-            </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Quote className="w-4 h-4 text-accent shrink-0" />
+                    <h3 className="text-base font-bold text-primary">Günün Motivasyonu</h3>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleShuffleQuote}
+                      title="Başka Söz Göster"
+                      className="inline-flex min-h-[36px] items-center gap-1 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Başka Söz</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiQuoteLoading}
+                      onClick={handleRequestAiQuote}
+                      title="YZ'den Yeni Söz İste"
+                      className="inline-flex min-h-[36px] items-center gap-1 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{aiQuoteLoading ? '...' : "YZ'den İste"}</span>
+                    </button>
+                  </div>
+                </div>
 
-            {editingVision ? (
-              <form onSubmit={handleSaveVision} className="mt-4 space-y-3">
-                <div>
-                  <label className="block text-sm font-medium text-secondary mb-1">
-                    Hedef Liseler (virgülle ayırın)
-                  </label>
-                  <input
-                    type="text"
-                    value={visionSchoolsInput}
-                    onChange={(e) => setVisionSchoolsInput(e.target.value)}
-                    className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                  />
+                <blockquote className="text-base sm:text-lg text-primary leading-relaxed font-medium">
+                  “{currentQuote.text}”
+                </blockquote>
+
+                <div className="flex items-center justify-between gap-2 pt-1 text-sm">
+                  <span className="font-semibold text-accent">— {currentQuote.author}</span>
+                  <span className="text-muted">
+                    {aiQuote ? 'YZ Önerisi' : 'Günün Seçkisi'}
+                  </span>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-secondary mb-1">
-                    Motivasyon ve Strateji Notu
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={visionNoteInput}
-                    onChange={(e) => setVisionNoteInput(e.target.value)}
-                    className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
+
+                {aiQuoteError && (
+                  <p className="text-sm" style={{ color: 'var(--warning)' }}>
+                    {aiQuoteError}
+                  </p>
+                )}
+              </section>
+            );
+
+            const visionCard = (
+              <section
+                key="vision-card"
+                className="bg-surface border border-subtle rounded-xl p-6"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm text-muted">
+                      LGS 2028 Vizyon Hedefi · {targetPercentile} Dilim
+                    </div>
+                    <h3 className="text-lg font-bold text-primary mt-0.5">
+                      Hedef Okul Vizyon Kartı
+                    </h3>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setEditingVision(false)}
-                    className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                    onClick={() => {
+                      setVisionSchoolsInput(data.settings.visionBoard.targetSchools.join(', '));
+                      setVisionNoteInput(data.settings.visionBoard.visionNote);
+                      setVisionPercentileInput(targetPercentile);
+                      setEditingVision((v) => !v);
+                    }}
+                    aria-label="Vizyon kartını düzenle"
+                    className="p-2 rounded-lg text-muted hover:text-primary hover:bg-surface-hover transition-colors"
                   >
-                    Vazgeç
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
-                  >
-                    Kaydet
+                    <Edit3 className="w-4 h-4" />
                   </button>
                 </div>
-              </form>
-            ) : (
-              <div className="mt-4 space-y-4">
-                <ol className="space-y-2">
-                  {data.settings.visionBoard.targetSchools.map((school, idx) => (
-                    <li
-                      key={`${school}-${idx}`}
-                      className="flex items-center gap-3 text-base text-primary"
-                    >
-                      <span className="font-mono tabular-nums text-sm font-semibold text-accent w-6">
-                        0{idx + 1}.
-                      </span>
-                      <span className="font-medium">{school}</span>
-                    </li>
-                  ))}
-                </ol>
-                <p className="pt-3 border-t border-subtle text-base text-secondary leading-relaxed">
-                  {data.settings.visionBoard.visionNote}
-                </p>
-              </div>
-            )}
-          </section>
 
-          {/* Daily Motivation Quote Card (Immediately beneath Target School Vision Card) */}
-          <section className="bg-surface border border-subtle rounded-xl p-6 space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Quote className="w-4 h-4 text-accent shrink-0" />
-                <h3 className="text-base font-bold text-primary">Günün Motivasyonu</h3>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleShuffleQuote}
-                  title="Başka Söz Göster"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-                >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Başka Söz</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={aiQuoteLoading}
-                  onClick={handleRequestAiQuote}
-                  title="YZ'den Yeni Söz İste"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{aiQuoteLoading ? '...' : "YZ'den İste"}</span>
-                </button>
-              </div>
-            </div>
+                {editingVision ? (
+                  <form onSubmit={handleSaveVision} className="mt-4 space-y-3">
+                    <div>
+                      <label className="block text-sm font-medium text-secondary mb-1">
+                        Hedef Yüzdelik Dilim (Örn: %0,5 veya %1)
+                      </label>
+                      <input
+                        type="text"
+                        value={visionPercentileInput}
+                        onChange={(e) => setVisionPercentileInput(e.target.value)}
+                        placeholder="%0,5"
+                        className="w-full px-3 py-2 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-secondary mb-1">
+                        Hedef Liseler (virgülle ayırın)
+                      </label>
+                      <input
+                        type="text"
+                        value={visionSchoolsInput}
+                        onChange={(e) => setVisionSchoolsInput(e.target.value)}
+                        className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-secondary mb-1">
+                        Motivasyon ve Strateji Notu
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={visionNoteInput}
+                        onChange={(e) => setVisionNoteInput(e.target.value)}
+                        className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingVision(false)}
+                        className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                      >
+                        Kaydet
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="mt-4 space-y-4">
+                    <ol className="space-y-2">
+                      {data.settings.visionBoard.targetSchools.map((school, idx) => (
+                        <li
+                          key={`${school}-${idx}`}
+                          className="flex items-center gap-3 text-base text-primary"
+                        >
+                          <span className="font-mono tabular-nums text-sm font-semibold text-accent w-6">
+                            0{idx + 1}.
+                          </span>
+                          <span className="font-medium">{school}</span>
+                        </li>
+                      ))}
+                    </ol>
+                    <p className="pt-3 border-t border-subtle text-base text-secondary leading-relaxed">
+                      {data.settings.visionBoard.visionNote}
+                    </p>
+                  </div>
+                )}
+              </section>
+            );
 
-            <blockquote className="text-base sm:text-lg text-primary leading-relaxed font-medium">
-              “{currentQuote.text}”
-            </blockquote>
-
-            <div className="flex items-center justify-between gap-2 pt-1 text-sm">
-              <span className="font-semibold text-accent">— {currentQuote.author}</span>
-              <span className="text-muted">
-                {aiQuote ? 'YZ Önerisi' : 'Günün Seçkisi'}
-              </span>
-            </div>
-
-            {aiQuoteError && (
-              <p className="text-sm" style={{ color: 'var(--warning)' }}>
-                {aiQuoteError}
-              </p>
-            )}
-          </section>
+            return cardOrder === 'vision-first'
+              ? [visionCard, motivationCard]
+              : [motivationCard, visionCard];
+          })()}
 
           {/* Quick Navigation Shortcuts tailored by role */}
           <section className="bg-surface border border-subtle rounded-xl p-5">
@@ -1256,6 +1398,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         </div>
       </div>
+
+      {/* 5-Second Undo Floating Toast for Coach Quick Deletions */}
+      {undoToast && (
+        <div
+          role="status"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 right-4 sm:right-6 z-40 max-w-sm bg-surface border border-accent rounded-xl shadow-lg px-4 py-3 flex items-center justify-between gap-3"
+        >
+          <span className="text-sm font-medium text-primary">{undoToast.message}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+                undoToast.onUndo();
+                setUndoToast(null);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Geri Al
+            </button>
+            <button
+              type="button"
+              onClick={() => setUndoToast(null)}
+              aria-label="Kapat"
+              className="p-1.5 rounded-md text-muted hover:text-primary"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

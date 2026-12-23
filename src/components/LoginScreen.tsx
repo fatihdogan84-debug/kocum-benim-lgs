@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
   Cloud,
   GraduationCap,
   Laptop,
@@ -18,7 +19,9 @@ interface LoginScreenProps {
   userEmail?: string | null;
   errorMessage?: string | null;
   busy?: boolean;
+  isMobileOrPwa?: boolean;
   onGoogleLogin: () => void;
+  onGoogleRedirectLogin: () => void;
   onUseLocalPreview: () => void;
   onSignOut: () => void;
   onSelectCleanStart: () => void;
@@ -30,14 +33,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   userEmail,
   errorMessage,
   busy = false,
+  isMobileOrPwa = false,
   onGoogleLogin,
+  onGoogleRedirectLogin,
   onUseLocalPreview,
   onSignOut,
   onSelectCleanStart,
   onSelectDemoStart,
 }) => {
   return (
-    <div className="min-h-screen bg-canvas text-primary flex items-center justify-center p-4 sm:p-6">
+    <div className="min-h-screen bg-canvas text-primary flex items-center justify-center p-4 sm:p-6 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <div className="w-full max-w-md bg-surface border border-subtle rounded-2xl p-6 sm:p-8 space-y-6">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center space-y-2.5">
@@ -91,27 +96,48 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onGoogleLogin}
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.71 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.68 3.2 12.17 3.2 7.21 3.2 3.2 7.21 3.2 12.17s4.01 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.07-1.04-.15-1.27z"
-                />
-              </svg>
-              <span>{busy ? 'Giriş Yapılıyor...' : 'Google ile Giriş Yap'}</span>
-            </button>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onGoogleLogin}
+                className="w-full min-h-[44px] flex items-center justify-center gap-2.5 px-4 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-50 transition-colors"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.71 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.68 3.2 12.17 3.2 7.21 3.2 3.2 7.21 3.2 12.17s4.01 8.97 8.97 8.97c5.18 0 8.61-3.64 8.61-8.77 0-.59-.07-1.04-.15-1.27z"
+                  />
+                </svg>
+                <span>{busy ? 'Giriş Yapılıyor...' : 'Google ile Giriş Yap'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onGoogleRedirectLogin}
+                className={`w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl border transition-colors disabled:opacity-50 ${
+                  isMobileOrPwa || errorMessage
+                    ? 'border-accent bg-accent-soft text-accent hover:opacity-90'
+                    : 'border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover'
+                }`}
+              >
+                <ArrowUpRight className="w-4 h-4 shrink-0" />
+                <span>Yönlendirme ile Giriş Yap (Mobil / PWA)</span>
+              </button>
+              {isMobileOrPwa && (
+                <p className="text-xs text-muted text-center leading-relaxed">
+                  Telefon veya ana ekran (PWA) kullanımında açılır pencere engellenirse üstteki yönlendirme butonunu kullanabilirsin.
+                </p>
+              )}
+            </div>
 
             <div className="pt-3 border-t border-subtle text-center space-y-2">
               <button
                 type="button"
                 disabled={busy}
                 onClick={onUseLocalPreview}
-                className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-secondary hover:text-primary transition-colors py-1.5 px-3 rounded-lg hover:bg-surface-hover"
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 text-sm font-medium text-secondary hover:text-primary transition-colors py-2 px-3 rounded-lg hover:bg-surface-hover"
               >
                 <Laptop className="w-4 h-4" />
                 <span>Çevrimdışı Önizleme (Yerel Mod)</span>

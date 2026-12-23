@@ -43,7 +43,9 @@ export function createDemoData(): AppData {
         ],
         visionNote:
           'Her gün biraz daha net düşünmek, hataların kök sebebini çözmek ve sürdürülebilir tempoyla %0,5 vizyonuna yürümek.',
+        targetPercentile: '%0,5',
       },
+      dashboardCardOrder: 'motivation-first',
     },
     studyLogs: [
       {
@@ -73,16 +75,12 @@ export function createDemoData(): AppData {
         subject: 'Fen Bilimleri',
         topic: 'Hücre Bölünmeleri (Mitoz & Mayoz) MEB Senaryo',
         durationMinutes: 40,
-        totalQuestions: 16,
-        correct: 14,
-        wrong: 2,
+        totalQuestions: 0,
+        correct: 0,
+        wrong: 0,
         blank: 0,
-        errorCauses: ['Bilgi Eksiği', 'Okuma / Paragraf Hatası'],
-        lessonsLearned: [
-          'Soru kökünü sonuna kadar oku',
-          'Grafik, tablo ve metni eşleştir',
-          'Mayoz I ve Mayoz II farklarını tablo halinde özetledim',
-        ],
+        errorCauses: [],
+        note: 'Mayoz I ve Mayoz II farklarını tablo halinde özetledim, açık uçlu örnek senaryo çalıştım.',
         createdBy: 'student',
         createdAt: new Date().toISOString(),
       },
@@ -132,15 +130,12 @@ export function createDemoData(): AppData {
         subject: 'Türkçe',
         topic: 'Fiillerde Anlam ve Kip Kayması',
         durationMinutes: 35,
-        totalQuestions: 28,
-        correct: 25,
-        wrong: 3,
+        totalQuestions: 0,
+        correct: 0,
+        wrong: 0,
         blank: 0,
-        errorCauses: ['İşlem / Dikkat Hatası'],
-        lessonsLearned: [
-          'Soru kökünü sonuna kadar oku',
-          'Şıkları eleme yöntemiyle kontrol et',
-        ],
+        errorCauses: [],
+        note: 'Defter özeti ve fiil kipleri tablosu tekrarı yapıldı.',
         createdBy: 'student',
         createdAt: new Date().toISOString(),
       },
@@ -305,7 +300,7 @@ export function createDemoData(): AppData {
           'Sayı Örüntüleri',
         ],
         priority: 'Yüksek',
-        targetGrade: 95,
+        targetGrade: 100,
         actualGrade: null,
         steps: [
           {
@@ -347,7 +342,7 @@ export function createDemoData(): AppData {
           'Saf Maddeler',
         ],
         priority: 'Orta',
-        targetGrade: 92,
+        targetGrade: 100,
         actualGrade: null,
         steps: [
           {
@@ -382,7 +377,7 @@ export function createDemoData(): AppData {
           'Yazım Kuralları',
         ],
         priority: 'Normal',
-        targetGrade: 90,
+        targetGrade: 100,
         actualGrade: 94,
         steps: [
           {

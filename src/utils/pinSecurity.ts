@@ -108,3 +108,17 @@ export function isStandalonePWA(): boolean {
     return false;
   }
 }
+
+/**
+ * Detects mobile/tablet browsers where OAuth popups are often blocked or unreliable.
+ */
+export function isMobileDevice(): boolean {
+  try {
+    if (typeof navigator === 'undefined') return false;
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent
+    );
+  } catch {
+    return false;
+  }
+}

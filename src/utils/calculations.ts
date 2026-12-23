@@ -10,6 +10,8 @@ import {
   WrittenExam,
 } from '../types';
 
+import { StudyLog } from '../types';
+
 export const SUBJECTS: Subject[] = [
   'Matematik',
   'Türkçe',
@@ -17,9 +19,87 @@ export const SUBJECTS: Subject[] = [
   'Sosyal Bilgiler / İnkılap',
   'Din Kültürü',
   'İngilizce',
+  'Almanca',
   'Paragraf/Mantık',
   'Diğer',
 ];
+
+export const SCHOOL_EXAM_SUBJECTS: Subject[] = [
+  'Matematik',
+  'Türkçe',
+  'Fen Bilimleri',
+  'Sosyal Bilgiler / İnkılap',
+  'Din Kültürü',
+  'İngilizce',
+  'Almanca',
+];
+
+export const SUBJECT_BADGE_STYLES: Record<Subject, { bg: string; text: string; border: string }> = {
+  Matematik: {
+    bg: 'rgba(37, 99, 235, 0.12)',
+    text: '#2563eb',
+    border: 'rgba(37, 99, 235, 0.25)',
+  },
+  Türkçe: {
+    bg: 'rgba(220, 38, 38, 0.12)',
+    text: '#dc2626',
+    border: 'rgba(220, 38, 38, 0.24)',
+  },
+  'Fen Bilimleri': {
+    bg: 'rgba(5, 150, 105, 0.12)',
+    text: '#059669',
+    border: 'rgba(5, 150, 105, 0.25)',
+  },
+  'Sosyal Bilgiler / İnkılap': {
+    bg: 'rgba(217, 119, 6, 0.13)',
+    text: '#d97706',
+    border: 'rgba(217, 119, 6, 0.25)',
+  },
+  'Din Kültürü': {
+    bg: 'rgba(13, 148, 136, 0.12)',
+    text: '#0d9488',
+    border: 'rgba(13, 148, 136, 0.25)',
+  },
+  İngilizce: {
+    bg: 'rgba(124, 58, 237, 0.12)',
+    text: '#7c3aed',
+    border: 'rgba(124, 58, 237, 0.25)',
+  },
+  Almanca: {
+    bg: 'rgba(234, 88, 12, 0.13)',
+    text: '#ea580c',
+    border: 'rgba(234, 88, 12, 0.26)',
+  },
+  'Paragraf/Mantık': {
+    bg: 'rgba(219, 39, 119, 0.12)',
+    text: '#db2777',
+    border: 'rgba(219, 39, 119, 0.24)',
+  },
+  Diğer: {
+    bg: 'rgba(100, 116, 139, 0.13)',
+    text: '#64748b',
+    border: 'rgba(100, 116, 139, 0.25)',
+  },
+};
+
+export function getSubjectBadgeStyle(subject: Subject) {
+  return SUBJECT_BADGE_STYLES[subject] || SUBJECT_BADGE_STYLES.Diğer;
+}
+
+/**
+ * Only 'Test / Soru Çözümü' logs with positive questions and duration are eligible
+ * for question pace (dk/soru) averages and slow/fast pace warnings.
+ * 'Yazılı Hazırlık / Açık Uçlu' and 'Konu Tekrarı' count toward study minutes, NOT pace.
+ */
+export function isPaceEligibleStudyLog(
+  log: Pick<StudyLog, 'studyType' | 'totalQuestions' | 'durationMinutes'>
+): boolean {
+  return (
+    log.studyType === 'Test / Soru Çözümü' &&
+    Number(log.totalQuestions) > 0 &&
+    Number(log.durationMinutes) > 0
+  );
+}
 
 export const MOCK_BRANCHES: MockBranch[] = [
   'Türkçe',
@@ -84,6 +164,7 @@ export const DEFAULT_PACE_TARGETS: Record<Subject, number> = {
   'Sosyal Bilgiler / İnkılap': 1.0,
   'Din Kültürü': 1.0,
   İngilizce: 1.0,
+  Almanca: 1.0,
   'Paragraf/Mantık': 1.3,
   Diğer: 1.0,
 };
@@ -431,12 +512,16 @@ export function evaluatePace(
   };
 }
 
-export function calculateBranchNet(branch: MockBranchResult): number {
-  const net = branch.correct - branch.wrong / 3;
+export function calculateBranchNet(
+  branch: MockBranchResult,
+  applyThreeWrongPenalty = true
+): number {
+  const net = applyThreeWrongPenalty ? branch.correct - branch.wrong / 3 : branch.correct;
   return Math.round(net * 100) / 100;
 }
 
 export function calculateMockSummary(exam: MockExam) {
+  const applyPenalty = exam.applyThreeWrongPenalty ?? true;
   let totalCorrect = 0;
   let totalWrong = 0;
   let totalBlank = 0;
@@ -445,9 +530,10 @@ export function calculateMockSummary(exam: MockExam) {
     totalCorrect += b.correct;
     totalWrong += b.wrong;
     totalBlank += b.blank;
-    totalNet += b.correct - b.wrong / 3;
+    totalNet += applyPenalty ? b.correct - b.wrong / 3 : b.correct;
   }
   const totalQuestions = totalCorrect + totalWrong + totalBlank;
+  const answeredQuestions = totalCorrect + totalWrong;
   const avgPaceMinPerQ =
     totalQuestions > 0 && exam.totalDurationMinutes > 0
       ? Math.round((exam.totalDurationMinutes / totalQuestions) * 100) / 100
@@ -457,8 +543,10 @@ export function calculateMockSummary(exam: MockExam) {
     totalWrong,
     totalBlank,
     totalQuestions,
+    answeredQuestions,
     totalNet: Math.round(totalNet * 100) / 100,
     avgPaceMinPerQ,
+    applyThreeWrongPenalty: applyPenalty,
   };
 }
 
@@ -617,7 +705,14 @@ export function buildAnonymizedCoachContext(data: AppData) {
 
   const subjectMap: Record<
     string,
-    { minutes: number; questions: number; correct: number; wrong: number; topics: Set<string> }
+    {
+      minutes: number;
+      paceMinutes: number;
+      questions: number;
+      correct: number;
+      wrong: number;
+      topics: Set<string>;
+    }
   > = {};
 
   const errorCauseCounts: Record<string, number> = {};
@@ -625,12 +720,22 @@ export function buildAnonymizedCoachContext(data: AppData) {
 
   for (const log of recentStudies) {
     if (!subjectMap[log.subject]) {
-      subjectMap[log.subject] = { minutes: 0, questions: 0, correct: 0, wrong: 0, topics: new Set() };
+      subjectMap[log.subject] = {
+        minutes: 0,
+        paceMinutes: 0,
+        questions: 0,
+        correct: 0,
+        wrong: 0,
+        topics: new Set(),
+      };
     }
     subjectMap[log.subject].minutes += log.durationMinutes;
-    subjectMap[log.subject].questions += log.totalQuestions;
-    subjectMap[log.subject].correct += log.correct;
-    subjectMap[log.subject].wrong += log.wrong;
+    if (isPaceEligibleStudyLog(log)) {
+      subjectMap[log.subject].paceMinutes += log.durationMinutes;
+      subjectMap[log.subject].questions += log.totalQuestions;
+      subjectMap[log.subject].correct += log.correct;
+      subjectMap[log.subject].wrong += log.wrong;
+    }
     if (log.topic) subjectMap[log.subject].topics.add(log.topic);
 
     for (const c of log.errorCauses) {
@@ -655,7 +760,9 @@ export function buildAnonymizedCoachContext(data: AppData) {
     questions: stats.questions,
     accuracyPct: stats.questions > 0 ? Math.round((stats.correct / stats.questions) * 100) : null,
     avgMinPerQ:
-      stats.questions > 0 ? Math.round((stats.minutes / stats.questions) * 100) / 100 : null,
+      stats.questions > 0 && stats.paceMinutes > 0
+        ? Math.round((stats.paceMinutes / stats.questions) * 100) / 100
+        : null,
     targetMinPerQ: data.settings.paceTargets[subject as Subject] ?? 1.2,
     recentTopics: Array.from(stats.topics).slice(0, 5),
   }));
@@ -680,14 +787,16 @@ export function buildAnonymizedCoachContext(data: AppData) {
     .slice(0, 3)
     .map((m) => {
       const summary = calculateMockSummary(m);
+      const applyPenalty = m.applyThreeWrongPenalty ?? true;
       return {
         name: m.name,
         date: m.date,
         totalNet: summary.totalNet,
+        applyThreeWrongPenalty: applyPenalty,
         avgPaceMinPerQ: summary.avgPaceMinPerQ,
         branches: m.branches.map((b) => ({
           branch: b.branch,
-          net: calculateBranchNet(b),
+          net: calculateBranchNet(b, applyPenalty),
           wrong: b.wrong,
           blank: b.blank,
           durationMinutes: b.durationMinutes,

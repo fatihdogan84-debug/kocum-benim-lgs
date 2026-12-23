@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User as FirebaseUser,
 } from 'firebase/auth';
@@ -40,6 +42,8 @@ import {
 } from './utils/calculations';
 import {
   isCoachSessionUnlocked,
+  isMobileDevice,
+  isStandalonePWA,
   setCoachSessionUnlocked,
 } from './utils/pinSecurity';
 import { LoginScreen } from './components/LoginScreen';
@@ -105,6 +109,25 @@ export default function App() {
       setViewRole('student');
     }
   }, [data.settings.parentPinHash, viewRole]);
+
+  const isMobileOrPwa = useMemo(() => isStandalonePWA() || isMobileDevice(), []);
+
+  // Process returning Google signInWithRedirect result on mobile/PWA mount
+  useEffect(() => {
+    getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (!code || code === 'auth/no-auth-event') return;
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Bu alan adı Firebase yetkili alan adları listesinde değil. Canlı sitede (GitHub Pages) giriş yapabilir veya Yerel Modu kullanabilirsiniz.'
+        );
+      } else {
+        setAuthError(
+          'Yönlendirme ile giriş tamamlanamadı. Lütfen tekrar deneyin veya Yerel Modu kullanın.'
+        );
+      }
+    });
+  }, []);
 
   // Listen to Firebase Auth state & bind Firestore real-time listener for shared doc
   useEffect(() => {
@@ -209,13 +232,23 @@ export default function App() {
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Google giriş penceresi kapatıldı. Tekrar deneyebilirsin.');
+        setAuthError(
+          'Google giriş penceresi kapatıldı. Tekrar deneyebilir veya mobil/PWA cihazdaysan "Yönlendirme ile Giriş Yap" seçeneğini kullanabilirsin.'
+        );
       } else if (
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
+        if (isStandalonePWA() || isMobileDevice()) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch {
+            // Fall through to Turkish guidance
+          }
+        }
         setAuthError(
-          'Tarayıcı açılır pencereyi engelledi veya bu önizleme ortamı Google pop-up girişine izin vermiyor. Canlı sitede (GitHub Pages) doğrudan çalışır; burada test etmek için alttaki Çevrimdışı Önizleme (Yerel Mod) seçeneğini kullanabilirsin.'
+          'Tarayıcı açılır pencereyi engelledi. Alttaki "Yönlendirme ile Giriş Yap (Mobil / PWA)" butonunu deneyebilir veya test için Çevrimdışı Önizleme (Yerel Mod) kullanabilirsin.'
         );
       } else if (code === 'auth/unauthorized-domain') {
         setAuthError(
@@ -227,6 +260,28 @@ export default function App() {
         );
       }
     } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectLogin = async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Bu alan adı Firebase Authentication yetkili alan adları listesinde değil. Canlı GitHub Pages alan adında çalışır; burada test için Yerel Modu kullanabilirsin.'
+        );
+      } else {
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Yönlendirme ile Google girişi başlatılamadı. Lütfen tekrar deneyin.'
+        );
+      }
       setAuthBusy(false);
     }
   };
@@ -409,7 +464,9 @@ export default function App() {
         userEmail={firebaseUser?.email}
         errorMessage={authError}
         busy={authBusy}
+        isMobileOrPwa={isMobileOrPwa}
         onGoogleLogin={handleGoogleLogin}
+        onGoogleRedirectLogin={handleGoogleRedirectLogin}
         onUseLocalPreview={handleUseLocalPreview}
         onSignOut={handleSignOut}
         onSelectCleanStart={() => handleSelectOnboardingData('clean')}
@@ -459,7 +516,9 @@ export default function App() {
                 {activeSeason.season.name}
               </div>
               <div className="flex items-center justify-between text-xs text-muted mt-1 font-mono tabular-nums">
-                <span>LGS 2028 · %0,5 Vizyon</span>
+                <span>
+                  LGS 2028 · {data.settings.visionBoard.targetPercentile || '%0,5'} Vizyon
+                </span>
                 <span>%{activeSeason.progressPct}</span>
               </div>
               <div className="mt-2 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
@@ -510,8 +569,8 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-[272px]">
-        {/* Top Bar (Clean 3-zone structure, compact height) */}
-        <header className="sticky top-0 z-20 h-15 bg-surface/95 backdrop-blur border-b border-subtle px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Top Bar (Clean 3-zone structure, compact height + iOS safe-area top support) */}
+        <header className="sticky top-0 z-20 min-h-15 pt-[env(safe-area-inset-top)] bg-surface/95 backdrop-blur border-b border-subtle px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left Zone: Brand on mobile, current section on desktop */}
           <div className="flex items-center gap-2 min-w-0">
             <GraduationCap className="w-5 h-5 text-accent lg:hidden shrink-0" />
@@ -530,7 +589,7 @@ export default function App() {
           </div>
 
           {/* Right Zone: Single-click Role Switch (PIN protected for Coach) + Mobile Settings */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 py-1.5">
             <div
               className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle"
               role="group"
@@ -539,7 +598,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleRoleSwitch('student')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   viewRole === 'student'
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
@@ -551,7 +610,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleRoleSwitch('coach')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   viewRole === 'coach'
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
@@ -571,7 +630,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('settings')}
               aria-label="Ayarlar ve Tema"
-              className={`lg:hidden p-2 rounded-lg border transition-colors ${
+              className={`lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg border transition-colors ${
                 activeTab === 'settings'
                   ? 'border-accent bg-accent-soft text-accent'
                   : 'border-subtle text-secondary hover:bg-surface-hover'
@@ -618,7 +677,7 @@ export default function App() {
         </div>
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-10">
           {activeTab === 'dashboard' && (
             <DashboardView
               data={effectiveData}
@@ -666,10 +725,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (7 core modules; Settings is in top bar) */}
+      {/* Mobile Bottom Navigation Bar (7 core modules + iOS safe-area-inset-bottom + 44px touch targets) */}
       <nav
         aria-label="Mobil alt menü"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-15 bg-surface border-t border-subtle grid grid-cols-7"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-subtle grid grid-cols-7 pb-[env(safe-area-inset-bottom)]"
       >
         {NAV_ITEMS.filter((item) => item.id !== 'settings').map((item) => {
           const Icon = item.icon;
@@ -679,7 +738,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight transition-colors ${
+              className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight transition-colors ${
                 active ? 'text-accent' : 'text-muted hover:text-primary'
               }`}
             >

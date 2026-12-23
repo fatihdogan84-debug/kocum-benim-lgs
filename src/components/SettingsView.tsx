@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowUpDown,
   Calendar,
   Check,
   ChevronDown,
@@ -22,7 +23,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { AppData, Season, Subject, ThemeId } from '../types';
+import { AppData, DashboardCardOrder, Season, Subject, ThemeId } from '../types';
 import {
   DEFAULT_PACE_TARGETS,
   DEFAULT_SEASONS,
@@ -237,6 +238,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       settings: {
         ...prev.settings,
         theme,
+      },
+    }));
+  };
+
+  const handleDashboardCardOrderChange = (dashboardCardOrder: DashboardCardOrder) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        dashboardCardOrder,
       },
     }));
   };
@@ -582,6 +593,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             );
           })}
+        </div>
+
+        {/* Dashboard Card Order Setting (4-theme compatible, backwards compatible) */}
+        <div className="pt-4 border-t border-subtle space-y-3">
+          <div className="flex items-center gap-2">
+            <ArrowUpDown className="w-4 h-4 text-accent shrink-0" />
+            <div>
+              <h3 className="text-base font-bold text-primary">
+                Ana Panel Kart Sırası
+              </h3>
+              <p className="text-sm text-muted">
+                Sağ sütunda &ldquo;Günün Motivasyonu&rdquo; ve &ldquo;Hedef Okul Vizyon Kartı&rdquo; bloklarının sırasını belirle.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {[
+              {
+                id: 'motivation-first' as DashboardCardOrder,
+                title: 'Günün Motivasyonu Üstte (Varsayılan)',
+                desc: 'Önce Günün Motivasyonu, ardından Hedef Okul Vizyon Kartı görünür.',
+              },
+              {
+                id: 'vision-first' as DashboardCardOrder,
+                title: 'Hedef Okul Vizyon Kartı Üstte',
+                desc: 'Önce Hedef Okul Vizyon Kartı, ardından Günün Motivasyonu görünür.',
+              },
+            ].map((opt) => {
+              const active =
+                (data.settings.dashboardCardOrder ?? 'motivation-first') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleDashboardCardOrderChange(opt.id)}
+                  className={`p-3.5 rounded-xl border text-left transition-colors ${
+                    active
+                      ? 'border-accent bg-accent-soft'
+                      : 'border-subtle bg-canvas hover:bg-surface-hover'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm sm:text-base font-semibold text-primary">
+                      {opt.title}
+                    </span>
+                    {active && <Check className="w-4 h-4 text-accent shrink-0" />}
+                  </div>
+                  <p className="text-xs sm:text-sm text-muted mt-1 leading-snug">
+                    {opt.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

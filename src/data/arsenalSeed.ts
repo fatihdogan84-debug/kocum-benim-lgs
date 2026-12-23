@@ -30,6 +30,11 @@ export const ARSENAL_CATEGORY_META: Record<
     shortLabel: 'Mat & Fen',
     description: '7. ve 8. sınıf ortak temelini hızlandıran kritik kurallar ve soru kökü tuzakları',
   },
+  almanca: {
+    label: 'Almanca Kelime & Kalıplar (Opsiyonel)',
+    shortLabel: 'Almanca',
+    description: '7. sınıf okul yazılıları için temel Almanca fiiller, kalıplar ve soru sözcükleri',
+  },
 };
 
 export const ARSENAL_CATEGORIES: ArsenalCategory[] = [
@@ -38,6 +43,7 @@ export const ARSENAL_CATEGORIES: ArsenalCategory[] = [
   'ingilizce',
   'kavramlar',
   'mat-fen',
+  'almanca',
 ];
 
 type SeedCardInput = Omit<
@@ -556,6 +562,73 @@ const BASE_SEED_CARDS: SeedCardInput[] = [
     meaning: 'Kinetik enerji kütle ve sürate bağlıdır. Çekim potansiyel enerji ise ağırlık (kütle) ve yerden yüksekliğe bağlıdır.',
     example: 'Yukarıdan serbest bırakılan bir top yere inerken potansiyel enerjisi azalır, kinetik enerjisi artar (sürtünmesiz ortamda toplam enerji korunur).',
     tip: 'Sürat sabit kalıyorsa kinetik enerji değişmez; yükseklik sabit kalıyorsa potansiyel enerji değişmez.',
+  },
+  // =========================================================================
+  // 6. ALMANCA KELİME & KALIPLAR (8 kart - Opsiyonel 7. Sınıf Yazılı Desteği)
+  // =========================================================================
+  {
+    id: 'ars-alm-01',
+    category: 'almanca',
+    title: 'der / die / das (Artikel Kuralı)',
+    meaning: 'Almancada her ismin bir artikeli vardır: der (eril), die (dişil), das (nötr). Çoğul (Plural) isimlerin artikeli daima "die" olur.',
+    example: 'der Tisch (masa), die Schule (okul), das Buch (kitap) → die Bücher (kitaplar).',
+    tip: 'Yeni bir Almanca kelimeyi mutlaka artikeliyle birlikte öğren; tek başına ezberlemek yazılıda puan kaybettirir.',
+  },
+  {
+    id: 'ars-alm-02',
+    category: 'almanca',
+    title: 'sein (olmak) & haben (sahip olmak)',
+    meaning: 'ich bin / du bist / er-sie-es ist (sein) · ich habe / du hast / er-sie-es hat (haben).',
+    example: 'Ich bin dreizehn Jahre alt und ich habe einen Bruder. (13 yaşındayım ve bir erkek kardeşim var.)',
+    tip: 'Yaş söylerken İngilizcedeki gibi "sein" kullanılır: "Ich bin 13" (haben değil!).',
+  },
+  {
+    id: 'ars-alm-03',
+    category: 'almanca',
+    title: 'W-Fragen (Temel Soru Sözcükleri)',
+    meaning: 'Wer? (Kim), Was? (Ne), Wo? (Nerede), Woher? (Nereden), Wohin? (Nereye), Wann? (Ne zaman), Wie? (Nasıl), Warum? (Neden).',
+    example: 'Woher kommst du? – Ich komme aus der Türkei. / Wann beginnt die Schule?',
+    tip: 'Wo (nerede – sabit), Woher (nereden – geliş), Wohin (nereye – gidiş) üçlüsünü karıştırma!',
+  },
+  {
+    id: 'ars-alm-04',
+    category: 'almanca',
+    title: 'möchten vs. mögen (İstemek & Sevmek)',
+    meaning: 'möchten: kibar bir şekilde "istemek" (ich möchte). mögen: bir şeyi/birini "sevmek, hoşlanmak" (ich mag).',
+    example: 'Ich mag Mathematik, aber ich möchte heute Deutsch lernen.',
+    tip: '"ich möchte" ve "er/sie/es möchte" çekimlerinde sonuna -t veya -e eklenmez, ikisi aynıdır.',
+  },
+  {
+    id: 'ars-alm-05',
+    category: 'almanca',
+    title: 'nicht vs. kein / keine (Olumsuzluk)',
+    meaning: 'Belirsiz artikelli (ein/eine) veya artikelsiz isimleri olumsuz yapmak için "kein/keine"; fiil, sıfat veya belirli isimleri olumsuz yapmak için "nicht" kullanılır.',
+    example: 'Ich habe kein Buch. (Kitabım yok.) / Ich komme heute nicht. (Bugün gelmiyorum.)',
+    tip: 'Yazılıda boşluktan hemen sonra artikelsiz bir isim geliyorsa yüksek ihtimalle "kein/keine" gerekir.',
+  },
+  {
+    id: 'ars-alm-06',
+    category: 'almanca',
+    title: 'Tagesablauf & Trennbare Verben (Ayrılabilen Fiiller)',
+    meaning: 'aufstehen (kalkmak), anfangen (başlamak), fernsehen (TV izlemek) gibi fiillerde ön ek cümlenin EN SONUNA gider.',
+    example: 'Ich stehe um sieben Uhr auf. / Der Unterricht fängt um acht Uhr an.',
+    tip: 'Ön eki unutmak yazılıda en sık yapılan hatadır; cümleyi bitirirken fiilin ön ekini kontrol et.',
+  },
+  {
+    id: 'ars-alm-07',
+    category: 'almanca',
+    title: 'Uhrzeiten (Saatleri Söyleme: vor / nach / halb)',
+    meaning: 'nach = geçiyor, vor = var, Viertel = çeyrek, halb = buçuk (bir SONRAKİ saatin yarısı söylenir!).',
+    example: '07:30 → Es ist halb acht! (Sekize yarım saat var mantığıyla "halb acht" denir.)',
+    tip: 'En büyük tuzak: "halb sieben" 07:30 değil, 06:30 demektir! Her zaman bir önceki saati düşün.',
+  },
+  {
+    id: 'ars-alm-08',
+    category: 'almanca',
+    title: 'Schulfächer & Wochentage (Dersler ve Günler)',
+    meaning: 'Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag, Sonntag. Günlerin önünde daima "am" edatı kullanılır.',
+    example: 'Am Montag habe ich Mathe, Deutsch und Englisch. (Pazartesi günü Matematik, Almanca ve İngilizcem var.)',
+    tip: 'Günlerle "am" (am Freitag), saatlerle "um" (um 9 Uhr) kullanılır.',
   },
 ];
 

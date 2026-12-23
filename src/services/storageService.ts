@@ -5,14 +5,57 @@ import {
   FirestoreError,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { AppData, DailyCheckIn } from '../types';
+import { AppData, ChatMessage, DailyCheckIn } from '../types';
 import { createCleanData, createDemoData } from '../data/demoData';
+import { createSeedArsenalCards } from '../data/arsenalSeed';
 
 const STORAGE_KEY = 'kocum_benim_app_data_v1';
 const GEMINI_KEY_STORAGE = 'kocum_benim_gemini_api_key';
+const AI_COACH_LOCAL_STORAGE_KEY = 'kocum_benim_ai_coach_local_v1';
 const SHARED_COLLECTION = 'kocumBenim';
 const SHARED_DOC_ID = 'ortakAlan';
 const MAX_DELETED_IDS = 300;
+
+export interface LocalAiCoachState {
+  chatHistory: ChatMessage[];
+  lastReport: string | null;
+  lastReportGeneratedAt?: string | null;
+}
+
+/**
+ * AI Coach chat history and generated reports are stored strictly in browser localStorage
+ * to keep the shared Firestore document compact and well under the 1 MiB document limit.
+ */
+export function loadLocalAiCoachState(): LocalAiCoachState {
+  try {
+    const raw = window.localStorage.getItem(AI_COACH_LOCAL_STORAGE_KEY);
+    if (!raw) {
+      return { chatHistory: [], lastReport: null, lastReportGeneratedAt: null };
+    }
+    const parsed = JSON.parse(raw) as Partial<LocalAiCoachState>;
+    return {
+      chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory.slice(-40) : [],
+      lastReport: typeof parsed.lastReport === 'string' ? parsed.lastReport : null,
+      lastReportGeneratedAt:
+        typeof parsed.lastReportGeneratedAt === 'string' ? parsed.lastReportGeneratedAt : null,
+    };
+  } catch {
+    return { chatHistory: [], lastReport: null, lastReportGeneratedAt: null };
+  }
+}
+
+export function saveLocalAiCoachState(state: LocalAiCoachState): void {
+  try {
+    const safeState: LocalAiCoachState = {
+      chatHistory: Array.isArray(state.chatHistory) ? state.chatHistory.slice(-40) : [],
+      lastReport: typeof state.lastReport === 'string' ? state.lastReport : null,
+      lastReportGeneratedAt: state.lastReportGeneratedAt ?? null,
+    };
+    window.localStorage.setItem(AI_COACH_LOCAL_STORAGE_KEY, JSON.stringify(safeState));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
 
 /**
  * Gemini API key is strictly kept in browser localStorage per device
@@ -175,6 +218,22 @@ export function normalizeAppData(parsed: AppData): AppData {
 
   const hasArsenal =
     Array.isArray(parsed.arsenalCards) && parsed.arsenalCards.length > 0;
+  const deletedIdSet = new Set(
+    Array.isArray(parsed._deletedIds) ? parsed._deletedIds.map((x) => String(x)) : []
+  );
+  let mergedArsenal = hasArsenal ? parsed.arsenalCards : defaults.arsenalCards;
+  if (hasArsenal) {
+    const hasAnyAlmanca = mergedArsenal.some((c) => c.category === 'almanca');
+    if (!hasAnyAlmanca) {
+      const existingIds = new Set(mergedArsenal.map((c) => c.id));
+      const almancaSeeds = createSeedArsenalCards(false).filter(
+        (c) => c.category === 'almanca' && !existingIds.has(c.id) && !deletedIdSet.has(c.id)
+      );
+      if (almancaSeeds.length > 0) {
+        mergedArsenal = [...mergedArsenal, ...almancaSeeds];
+      }
+    }
+  }
 
   const rawSettings = (parsed.settings || {}) as AppData['settings'] & {
     geminiApiKey?: unknown;
@@ -216,7 +275,7 @@ export function normalizeAppData(parsed: AppData): AppData {
     coachChatHistory: Array.isArray(parsed.coachChatHistory)
       ? parsed.coachChatHistory
       : [],
-    arsenalCards: hasArsenal ? parsed.arsenalCards : defaults.arsenalCards,
+    arsenalCards: mergedArsenal,
     _rev:
       typeof parsed._rev === 'number' && Number.isFinite(parsed._rev) && parsed._rev >= 0
         ? Math.floor(parsed._rev)
@@ -234,6 +293,11 @@ export function normalizeAppData(parsed: AppData): AppData {
     settings: {
       ...defaults.settings,
       ...safeSettings,
+      dashboardCardOrder:
+        safeSettings.dashboardCardOrder === 'vision-first' ||
+        safeSettings.dashboardCardOrder === 'motivation-first'
+          ? safeSettings.dashboardCardOrder
+          : 'motivation-first',
       lgsDate:
         typeof safeSettings.lgsDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(safeSettings.lgsDate)
           ? safeSettings.lgsDate
@@ -250,6 +314,11 @@ export function normalizeAppData(parsed: AppData): AppData {
       visionBoard: {
         ...defaults.settings.visionBoard,
         ...(safeSettings.visionBoard || {}),
+        targetPercentile:
+          typeof safeSettings.visionBoard?.targetPercentile === 'string' &&
+          safeSettings.visionBoard.targetPercentile.trim()
+            ? safeSettings.visionBoard.targetPercentile.trim()
+            : defaults.settings.visionBoard.targetPercentile || '%0,5',
       },
     },
   };
@@ -618,6 +687,8 @@ export const cloudStorageService = {
         ...payloadToWrite,
         // Never persist 'coach' into shared Firestore so another device never auto-unlocks
         role: 'student',
+        // Keep AI coach chat history strictly in browser localStorage to protect Firestore 1 MiB limit
+        coachChatHistory: [],
         _rev: nextRev,
         _updatedAt: nowISO,
       });

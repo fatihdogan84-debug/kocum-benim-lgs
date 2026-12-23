@@ -107,8 +107,9 @@ export const aiService = {
         store: false,
         system_instruction: `${COACH_BASE_RULES}
 Görevin: Kullanıcının serbest metin olarak yazdığı çalışma ve kitap okuma cümlesini yapılandırılmış JSON verisine dönüştürmek.
-- Ders seçenekleri sadece şunlardan biri olabilir: "Matematik", "Türkçe", "Fen Bilimleri", "Sosyal Bilgiler / İnkılap", "Din Kültürü", "İngilizce", "Paragraf/Mantık", "Diğer".
+- Ders seçenekleri sadece şunlardan biri olabilir: "Matematik", "Türkçe", "Fen Bilimleri", "Sosyal Bilgiler / İnkılap", "Din Kültürü", "İngilizce", "Almanca", "Paragraf/Mantık", "Diğer".
 - Çalışma Türü sadece şunlardan biri olabilir: "Test / Soru Çözümü", "Yazılı Hazırlık / Açık Uçlu", "Konu Tekrarı".
+- Eğer çalışma türü "Yazılı Hazırlık / Açık Uçlu" veya "Konu Tekrarı" ise soru sayısı, doğru, yanlış ve boş değerlerini 0, errorCauses alanını boş dizi [] döndür.
 - Hata kök nedenleri sadece şunlardan seçilebilir: "Bilgi Eksiği", "Okuma / Paragraf Hatası", "İşlem / Dikkat Hatası", "Yeni Nesil Yorum", "Süre Yetmedi".
 - Eğer kullanıcı sadece toplam soru ve yanlış verdiyse, doğru sayısını (toplam - yanlış - boş) olarak hesapla. Boş belirtilmediyse 0 al.
 - Kitap okuma geçtiyse readingEntries dizisine ekle; kitap adı verilmediyse "Genel Okuma" yaz, süre verilmediyse sayfa başına ~1 dakika tahmin et.`,
@@ -141,6 +142,7 @@ Görevin: Kullanıcının serbest metin olarak yazdığı çalışma ve kitap ok
                         'Sosyal Bilgiler / İnkılap',
                         'Din Kültürü',
                         'İngilizce',
+                        'Almanca',
                         'Paragraf/Mantık',
                         'Diğer',
                       ],
@@ -255,7 +257,7 @@ Görevin: Eksik konulara, soru hızı darboğazlarına, seçilen dinlenme günü
 - Kullanıcının seçtiği dinlenme gününe (selectedWeeklyRestDays) ağır görev koyma; en fazla hafif okuma ya da hiç görev koyma.
 - Toplamda 10 ila 14 adet gerçekçi, 7. sınıf temposuna uygun görev üret.
 - day alanı mutlaka şu değerlerden biri olsun: "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar".
-- subject alanı mutlaka şu değerlerden biri olsun: "Matematik", "Türkçe", "Fen Bilimleri", "Sosyal Bilgiler / İnkılap", "Din Kültürü", "İngilizce", "Paragraf/Mantık", "Diğer".`,
+- subject alanı mutlaka şu değerlerden biri olsun: "Matematik", "Türkçe", "Fen Bilimleri", "Sosyal Bilgiler / İnkılap", "Din Kültürü", "İngilizce", "Almanca", "Paragraf/Mantık", "Diğer".`,
         input: `Anonim metrikler ve yazılı takvimi:\n${JSON.stringify(context, null, 2)}\n${
           customNote ? `Ek kullanıcı tercihi: ${customNote}` : ''
         }`,
@@ -304,6 +306,7 @@ Görevin: Eksik konulara, soru hızı darboğazlarına, seçilen dinlenme günü
                         'Sosyal Bilgiler / İnkılap',
                         'Din Kültürü',
                         'İngilizce',
+                        'Almanca',
                         'Paragraf/Mantık',
                         'Diğer',
                       ],
@@ -517,21 +520,22 @@ KESİN KURAL: Kaynağı belirsiz bir söze asla uydurma yazar adı yazma. Yalnı
     try {
       const ai = getBrowserAiClient();
       const isEnglish = category === 'ingilizce';
+      const isGerman = category === 'almanca';
 
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
         store: false,
         system_instruction: `${COACH_BASE_RULES}
-Görevin: MEB LGS 7. ve 8. sınıf düzeyinde, tamamen hatasız ve gerçek sınav değerine sahip 5 adet yeni "${categoryLabel}" mikro öğrenme kartı üretmek.
+Görevin: MEB ${isGerman ? '7. sınıf Almanca yazılı' : 'LGS 7. ve 8. sınıf'} düzeyinde, tamamen hatasız ve gerçek sınav değerine sahip 5 adet yeni "${categoryLabel}" mikro öğrenme kartı üretmek.
 KURALLAR:
 - Aşağıda listelenen mevcut kart başlıklarıyla KESİNLİKLE çakışma, birebir veya çok benzer olanları tekrar üretme.
 - Her kart kısa, net, akılda kalıcı ve 100% TDK/MEB müfredatına doğru olmalı.
 - Alan açıklamaları:
-  * title: Kart başlığı (deyim/atasözü, TDK kural başlığı, İngilizce kalıp, kavram ikilisi veya Mat/Fen tuzak başlığı).
+  * title: Kart başlığı (deyim/atasözü, TDK kural başlığı, İngilizce/Almanca kalıp, kavram ikilisi veya Mat/Fen tuzak başlığı).
   * meaning: Net anlamı, Doğru/Yanlış kıyaslaması, temel fark veya kural açıklaması.
   * example: Örnek cümle, diyalog veya kısa soru tuzağı uygulaması.
   * tip: Sık karıştırılan nokta veya hızlı hatırlama ipucu.
-  ${isEnglish ? '* synonyms: LGS İngilizce eş anlamlıları (örn: "rely on = trust").' : '* synonyms: Boş bırakabilirsin.'}`,
+  ${isEnglish ? '* synonyms: LGS İngilizce eş anlamlıları (örn: "rely on = trust").' : isGerman ? '* synonyms: Varsa ilgili artikel/çoğul veya benzer kalıp (yoksa boş bırak).' : '* synonyms: Boş bırakabilirsin.'}`,
         input: `Kategori: ${categoryLabel} (${category})
 Mevcut başlıklar (bunları tekrar etme):
 ${(existingTitles || []).join(', ')}`,

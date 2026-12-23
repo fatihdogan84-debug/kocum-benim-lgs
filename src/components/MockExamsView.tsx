@@ -1,10 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
-  ComposedChart,
   Legend,
   Line,
   LineChart,
@@ -13,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Plus, Trash2 } from 'lucide-react';
+import { Edit3, Plus, Trash2, X } from 'lucide-react';
 import {
   AppData,
   ErrorRootCause,
@@ -31,6 +30,7 @@ import {
   formatTurkishShortDate,
   getStudyLogLessons,
   getTodayISO,
+  isPaceEligibleStudyLog,
   MOCK_BRANCHES,
 } from '../utils/calculations';
 
@@ -61,22 +61,89 @@ function createInitialBranchRows(): MockBranchResult[] {
 export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData }) => {
   const isCoach = data.role === 'coach';
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingMockId, setEditingMockId] = useState<string | null>(null);
   const [chartBranchFilter, setChartBranchFilter] = useState<'Toplam' | MockBranch>('Toplam');
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   // Form states
   const [name, setName] = useState('');
   const [date, setDate] = useState(getTodayISO());
   const [totalDuration, setTotalDuration] = useState<number>(135);
+  const [applyThreeWrongPenalty, setApplyThreeWrongPenalty] = useState<boolean>(true);
   const [branches, setBranches] = useState<MockBranchResult[]>(createInitialBranchRows);
   const [errorCauseCounts, setErrorCauseCounts] = useState<
     Partial<Record<ErrorRootCause, number>>
   >({});
   const [notes, setNotes] = useState('');
 
+  const resetForm = () => {
+    setEditingMockId(null);
+    setName('');
+    setDate(getTodayISO());
+    setTotalDuration(135);
+    setApplyThreeWrongPenalty(true);
+    setBranches(createInitialBranchRows());
+    setErrorCauseCounts({});
+    setNotes('');
+  };
+
+  const handleOpenNewForm = () => {
+    if (showAddForm && !editingMockId) {
+      setShowAddForm(false);
+      return;
+    }
+    resetForm();
+    setShowAddForm(true);
+  };
+
+  const handleStartEditMock = (exam: MockExam) => {
+    setEditingMockId(exam.id);
+    setName(exam.name);
+    setDate(exam.date);
+    setTotalDuration(exam.totalDurationMinutes);
+    setApplyThreeWrongPenalty(exam.applyThreeWrongPenalty ?? true);
+
+    const branchMap = new Map(exam.branches.map((b) => [b.branch, b]));
+    setBranches(
+      MOCK_BRANCHES.map((branch) => {
+        const existing = branchMap.get(branch);
+        return existing
+          ? {
+              branch,
+              correct: existing.correct,
+              wrong: existing.wrong,
+              blank: existing.blank,
+              durationMinutes: existing.durationMinutes,
+            }
+          : { branch, correct: 0, wrong: 0, blank: 0, durationMinutes: undefined };
+      })
+    );
+    setErrorCauseCounts({ ...(exam.errorCauseCounts || {}) });
+    setNotes(exam.notes || '');
+    setShowAddForm(true);
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
   const sortedMocks = useMemo(
     () => [...data.mockExams].sort((a, b) => a.date.localeCompare(b.date)),
     [data.mockExams]
   );
+
+  // Live preview of form totals
+  const formSummary = useMemo(() => {
+    const previewExam: MockExam = {
+      id: 'preview',
+      name: name || 'Önizleme',
+      date,
+      totalDurationMinutes: Math.max(1, Number(totalDuration) || 1),
+      branches,
+      errorCauseCounts,
+      applyThreeWrongPenalty,
+    };
+    return calculateMockSummary(previewExam);
+  }, [name, date, totalDuration, branches, errorCauseCounts, applyThreeWrongPenalty]);
 
   // 1. Net Progression Line Chart Data
   const netProgressionData = useMemo(() => {
@@ -88,13 +155,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         Toplam: summary.totalNet,
       };
       for (const b of exam.branches) {
-        row[b.branch] = calculateBranchNet(b);
+        row[b.branch] = calculateBranchNet(b, summary.applyThreeWrongPenalty);
       }
       return row;
     });
   }, [sortedMocks]);
 
-  // 2. Pace vs Accuracy by Subject (combining Study Logs & timed Mock Branches)
+  // 2. Pace (dk/soru) & Accuracy (%) by Subject (pace-eligible Study Logs & timed Mock Branches)
   const paceAccuracyData = useMemo(() => {
     const acc: Record<
       string,
@@ -113,7 +180,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     };
 
     for (const log of data.studyLogs) {
-      if (log.totalQuestions <= 0 || log.durationMinutes <= 0) continue;
+      if (!isPaceEligibleStudyLog(log)) continue;
       ensure(log.subject);
       acc[log.subject].minutes += log.durationMinutes;
       acc[log.subject].questions += log.totalQuestions;
@@ -139,6 +206,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         avgPace: Math.round((v.minutes / v.questions) * 100) / 100,
         targetPace: v.targetPace,
         accuracyPct: Math.round((v.correct / v.questions) * 100),
+        questions: v.questions,
       }));
   }, [data.studyLogs, data.mockExams, data.settings.paceTargets]);
 
@@ -153,6 +221,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     };
 
     for (const log of data.studyLogs) {
+      if (!isPaceEligibleStudyLog(log)) continue;
       for (const c of log.errorCauses) {
         counts[c] = (counts[c] || 0) + Math.max(1, log.wrong);
       }
@@ -166,7 +235,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     }
 
     return Object.entries(counts)
-      .map(([name, count]) => ({ name, count }))
+      .map(([causeName, count]) => ({ name: causeName, count }))
       .sort((a, b) => b.count - a.count);
   }, [data.studyLogs, data.mockExams]);
 
@@ -219,25 +288,30 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     e.preventDefault();
     if (!name.trim()) return;
 
-    const newMock: MockExam = {
-      id: `me-${Date.now()}`,
+    const payload: MockExam = {
+      id: editingMockId ?? `me-${Date.now()}`,
       name: name.trim(),
       date,
       totalDurationMinutes: Math.max(1, Number(totalDuration) || 120),
       branches,
       errorCauseCounts,
       notes: notes.trim() || undefined,
+      applyThreeWrongPenalty,
     };
 
-    onUpdateData((prev) => ({
-      ...prev,
-      mockExams: [...prev.mockExams, newMock],
-    }));
+    if (editingMockId) {
+      onUpdateData((prev) => ({
+        ...prev,
+        mockExams: prev.mockExams.map((m) => (m.id === editingMockId ? payload : m)),
+      }));
+    } else {
+      onUpdateData((prev) => ({
+        ...prev,
+        mockExams: [...prev.mockExams, payload],
+      }));
+    }
 
-    setName('');
-    setBranches(createInitialBranchRows());
-    setErrorCauseCounts({});
-    setNotes('');
+    resetForm();
     setShowAddForm(false);
   };
 
@@ -246,6 +320,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       ...prev,
       mockExams: prev.mockExams.filter((m) => m.id !== id),
     }));
+    if (editingMockId === id) {
+      resetForm();
+      setShowAddForm(false);
+    }
   };
 
   const barColors = ['#2563eb', '#0ea5e9', '#6366f1', '#14b8a6', '#d97706'];
@@ -255,7 +333,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-sm text-muted">
-            3 Yanlış 1 Doğruyu Götürür · Net, Hız ve Kök Neden Odaklı (LGS Puan Tahmini Yapılmaz)
+            Resmi 6 Branş LGS Yapısı · Net, Hız (dk/soru) ve Kök Neden Odaklı (LGS Puan Tahmini Yapılmaz)
           </p>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Deneme Sınavı ve Analiz
@@ -263,21 +341,37 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         </div>
         <button
           type="button"
-          onClick={() => setShowAddForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          onClick={handleOpenNewForm}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           Yeni Deneme Ekle
         </button>
       </div>
 
-      {/* Add Mock Exam Form */}
+      {/* Add / Edit Mock Exam Form */}
       {showAddForm && (
         <form
+          ref={formRef}
           onSubmit={handleSaveMock}
-          className="bg-surface border border-subtle rounded-xl p-6 space-y-5"
+          className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5"
         >
-          <div className="text-lg font-bold text-primary">Yeni Deneme Sınavı Kaydı</div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-lg font-bold text-primary">
+              {editingMockId ? 'Deneme Sınavını Düzenle' : 'Yeni Deneme Sınavı Kaydı'}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setShowAddForm(false);
+              }}
+              aria-label="Formu kapat"
+              className="p-2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
@@ -314,6 +408,28 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 onChange={(e) => setTotalDuration(Math.max(1, Number(e.target.value) || 0))}
                 className="w-full px-3.5 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
               />
+            </div>
+          </div>
+
+          {/* 3 Yanlış = 1 Doğru Toggle */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-canvas border border-subtle">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={applyThreeWrongPenalty}
+                onChange={(e) => setApplyThreeWrongPenalty(e.target.checked)}
+                className="w-4 h-4 rounded accent-[var(--accent)]"
+              />
+              <span className="text-sm sm:text-base font-medium text-primary">
+                3 Yanlış = 1 Doğru uygula (LGS kuralı)
+              </span>
+            </label>
+            <div className="text-sm font-mono tabular-nums text-secondary">
+              Canlı Özet: <strong className="text-accent">{formatTRNumber(formSummary.totalNet, 2)} Net</strong>{' '}
+              · {formSummary.totalQuestions} soru (D+Y+B)
+              {formSummary.totalQuestions > 0 && (
+                <> · {formatTRNumber(formSummary.avgPaceMinPerQ, 2)} dk/soru</>
+              )}
             </div>
           </div>
 
@@ -377,7 +493,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       />
                     </td>
                     <td className="py-2 pl-2 text-right font-mono tabular-nums font-semibold text-accent">
-                      {formatTRNumber(calculateBranchNet(b), 2)}
+                      {formatTRNumber(calculateBranchNet(b, applyThreeWrongPenalty), 2)}
                     </td>
                   </tr>
                 ))}
@@ -429,16 +545,19 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowAddForm(false)}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              onClick={() => {
+                resetForm();
+                setShowAddForm(false);
+              }}
+              className="px-4 py-2 min-h-[44px] text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
             >
               Vazgeç
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              className="px-4 py-2 min-h-[44px] text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
             >
-              Denemeyi Kaydet
+              {editingMockId ? 'Değişiklikleri Kaydet' : 'Denemeyi Kaydet'}
             </button>
           </div>
         </form>
@@ -479,7 +598,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           ) : (
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={netProgressionData} margin={{ top: 10, right: 16, left: -8, bottom: 0 }}>
+                <LineChart
+                  data={netProgressionData}
+                  margin={{ top: 10, right: 16, left: -8, bottom: 0 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                   <XAxis dataKey="label" stroke="var(--chart-axis)" fontSize={13} />
                   <YAxis stroke="var(--chart-axis)" fontSize={13} />
@@ -515,7 +637,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           <div>
             <h2 className="text-lg font-bold text-primary">Hata Kök Nedeni Dağılımı</h2>
             <p className="text-sm text-muted mt-0.5">
-              Çalışma ve denemelerden biriken toplam hata kaynakları
+              Soru çözümlü çalışma ve denemelerden biriken toplam hata kaynakları
             </p>
           </div>
 
@@ -578,87 +700,132 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           </div>
         </section>
 
-        {/* Chart 2: Pace vs Accuracy Analysis */}
-        <section className="lg:col-span-12 bg-surface border border-subtle rounded-xl p-6 space-y-4">
+        {/* Chart 2A & 2B: Separate Pace (dk/soru) and Accuracy (%) Charts for crisp scale readability */}
+        <section className="lg:col-span-12 bg-surface border border-subtle rounded-xl p-6 space-y-5">
           <div>
             <h2 className="text-lg font-bold text-primary">
-              Hız (dk/soru) vs. Doğruluk (%) Analizi
+              Ders Bazlı Hız (dk/soru) ve Doğruluk (%) Analizi
             </h2>
             <p className="text-sm text-muted mt-0.5">
-              Ders bazlı ortalama soru çözme hızı, hedef hız bandı ve doğruluk yüzdesi kıyaslaması
+              Ölçek karmaşasını önlemek için soru hızı (dk/soru) ve doğruluk yüzdesi (%) ayrı grafiklerde sunulur. Yazılı Hazırlık ve Konu Tekrarı kayıtları soru hızına dahil edilmez.
             </p>
           </div>
 
           {paceAccuracyData.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-base text-muted">
-              Hız analizi için süreli çalışma veya deneme kaydı ekleyin.
+            <div className="h-56 flex items-center justify-center text-base text-muted">
+              Hız ve doğruluk analizi için soru çözümlü çalışma veya süreli deneme kaydı ekleyin.
             </div>
           ) : (
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart
-                  data={paceAccuracyData}
-                  margin={{ top: 10, right: 20, left: -4, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                  <XAxis dataKey="subject" stroke="var(--chart-axis)" fontSize={13} />
-                  <YAxis
-                    yAxisId="left"
-                    stroke="var(--chart-axis)"
-                    fontSize={13}
-                    unit=" dk"
-                  />
-                  <YAxis
-                    yAxisId="right"
-                    orientation="right"
-                    domain={[0, 100]}
-                    stroke="var(--chart-axis)"
-                    fontSize={13}
-                    unit="%"
-                  />
-                  <Tooltip
-                    formatter={(val, name) => {
-                      if (typeof val !== 'number') return [String(val ?? ''), String(name ?? '')];
-                      const label = String(name ?? '');
-                      if (label.includes('%')) return [`%${formatTRNumber(val, 0)}`, label];
-                      return [`${formatTRNumber(val, 2)} dk/soru`, label];
-                    }}
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      borderRadius: '0.5rem',
-                      fontSize: '13px',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '13px' }} />
-                  <Bar
-                    yAxisId="left"
-                    dataKey="avgPace"
-                    name="Ortalama Hız (dk/soru)"
-                    fill="var(--accent)"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={36}
-                  />
-                  <Bar
-                    yAxisId="left"
-                    dataKey="targetPace"
-                    name="Hedef Hız (dk/soru)"
-                    fill="#94a3b8"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={28}
-                  />
-                  <Line
-                    yAxisId="right"
-                    type="monotone"
-                    dataKey="accuracyPct"
-                    name="Doğruluk (%)"
-                    stroke="#15803d"
-                    strokeWidth={2.5}
-                    dot={{ r: 4 }}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Subchart A: Pace (dk/soru) vs Target */}
+              <div className="p-4 rounded-xl bg-canvas border border-subtle space-y-3">
+                <div>
+                  <h3 className="text-base font-bold text-primary">
+                    Ortalama Soru Hızı vs. Hedef (dk/soru)
+                  </h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Düşük çubuk daha hızlı çözüm demektir · Birim: dk/soru
+                  </p>
+                </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={paceAccuracyData}
+                      margin={{ top: 8, right: 12, left: -6, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                      <XAxis dataKey="subject" stroke="var(--chart-axis)" fontSize={12} />
+                      <YAxis
+                        stroke="var(--chart-axis)"
+                        fontSize={12}
+                        tickFormatter={(v) => formatTRNumber(Number(v), 1)}
+                      />
+                      <Tooltip
+                        formatter={(val, seriesName) => {
+                          if (typeof val !== 'number') {
+                            return [String(val ?? ''), String(seriesName ?? '')];
+                          }
+                          return [`${formatTRNumber(val, 2)} dk/soru`, String(seriesName ?? '')];
+                        }}
+                        contentStyle={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          borderRadius: '0.5rem',
+                          fontSize: '13px',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: '12px' }} />
+                      <Bar
+                        dataKey="avgPace"
+                        name="Ortalama Hız (dk/soru)"
+                        fill="var(--accent)"
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={32}
+                      />
+                      <Bar
+                        dataKey="targetPace"
+                        name="Hedef Hız (dk/soru)"
+                        fill="#94a3b8"
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={24}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Subchart B: Accuracy (%) */}
+              <div className="p-4 rounded-xl bg-canvas border border-subtle space-y-3">
+                <div>
+                  <h3 className="text-base font-bold text-primary">
+                    Ders Bazlı Doğruluk Oranı (%)
+                  </h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Doğru sayısı / toplam soru oranı · Ölçek: %0 – %100
+                  </p>
+                </div>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={paceAccuracyData}
+                      margin={{ top: 8, right: 12, left: -6, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                      <XAxis dataKey="subject" stroke="var(--chart-axis)" fontSize={12} />
+                      <YAxis
+                        domain={[0, 100]}
+                        stroke="var(--chart-axis)"
+                        fontSize={12}
+                        unit="%"
+                      />
+                      <Tooltip
+                        formatter={(val, seriesName) => {
+                          if (typeof val !== 'number') {
+                            return [String(val ?? ''), String(seriesName ?? '')];
+                          }
+                          return [`%${formatTRNumber(val, 0)}`, String(seriesName ?? '')];
+                        }}
+                        contentStyle={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          borderRadius: '0.5rem',
+                          fontSize: '13px',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: '12px' }} />
+                      <Bar
+                        dataKey="accuracyPct"
+                        name="Doğruluk (%)"
+                        fill="#15803d"
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={36}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
             </div>
           )}
         </section>
@@ -720,7 +887,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         </section>
       </div>
 
-      {/* Mock Exam History Table */}
+      {/* Mock Exam History List */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold text-primary">Kayıtlı Deneme Sınavları</h2>
@@ -740,14 +907,31 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               return (
                 <div key={exam.id} className="py-4 space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="text-base font-bold text-primary">{exam.name}</div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-bold text-primary">{exam.name}</span>
+                        {!summary.applyThreeWrongPenalty && (
+                          <span
+                            className="px-2 py-0.5 rounded text-xs font-medium"
+                            style={{
+                              backgroundColor: 'var(--info-soft)',
+                              color: 'var(--info)',
+                            }}
+                          >
+                            3Y=1D kapalı (Cezasız)
+                          </span>
+                        )}
+                      </div>
                       <div className="text-sm text-muted font-mono tabular-nums mt-0.5">
                         {formatTurkishDate(exam.date)} · {exam.totalDurationMinutes} dk · Ort. Hız:{' '}
-                        {formatTRNumber(summary.avgPaceMinPerQ, 2)} dk/soru
+                        {formatTRNumber(summary.avgPaceMinPerQ, 2)} dk/soru (
+                        {exam.totalDurationMinutes} dk / {summary.totalQuestions} soru · D+Y+B)
+                        {summary.answeredQuestions !== summary.totalQuestions
+                          ? ` · İşaretlenen: ${summary.answeredQuestions} soru`
+                          : ''}
                       </div>
                     </div>
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-2.5 sm:gap-3">
                       <div className="text-right font-mono tabular-nums">
                         <div className="text-xl font-bold text-accent">
                           {formatTRNumber(summary.totalNet, 2)} Net
@@ -756,12 +940,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                           {summary.totalCorrect}D / {summary.totalWrong}Y / {summary.totalBlank}B
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditMock(exam)}
+                        aria-label="Denemeyi düzenle"
+                        className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[40px] rounded-lg border border-subtle text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                        <span className="hidden sm:inline">Düzenle</span>
+                      </button>
                       {isCoach && (
                         <button
                           type="button"
                           onClick={() => handleDeleteMock(exam.id)}
                           aria-label="Denemeyi sil"
-                          className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                          className="p-2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -771,21 +964,33 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
 
                   {/* Branch breakdown compact row */}
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                    {exam.branches.map((b) => (
-                      <div
-                        key={b.branch}
-                        className="px-3 py-2.5 rounded-lg bg-canvas border border-subtle"
-                      >
-                        <div className="text-sm text-muted truncate">{b.branch}</div>
-                        <div className="text-base font-bold font-mono tabular-nums text-primary mt-0.5">
-                          {formatTRNumber(calculateBranchNet(b), 2)} net
+                    {exam.branches.map((b) => {
+                      const bTotal = b.correct + b.wrong + b.blank;
+                      const bPace =
+                        b.durationMinutes && bTotal > 0
+                          ? b.durationMinutes / bTotal
+                          : null;
+                      return (
+                        <div
+                          key={b.branch}
+                          className="px-3 py-2.5 rounded-lg bg-canvas border border-subtle"
+                        >
+                          <div className="text-sm text-muted truncate">{b.branch}</div>
+                          <div className="text-base font-bold font-mono tabular-nums text-primary mt-0.5">
+                            {formatTRNumber(
+                              calculateBranchNet(b, summary.applyThreeWrongPenalty),
+                              2
+                            )}{' '}
+                            net
+                          </div>
+                          <div className="text-xs font-mono tabular-nums text-muted">
+                            {b.correct}D {b.wrong}Y {b.blank}B
+                            {b.durationMinutes ? ` · ${b.durationMinutes}dk` : ''}
+                            {bPace ? ` (${formatTRNumber(bPace, 2)} dk/soru)` : ''}
+                          </div>
                         </div>
-                        <div className="text-xs font-mono tabular-nums text-muted">
-                          {b.correct}D {b.wrong}Y {b.blank}B
-                          {b.durationMinutes ? ` · ${b.durationMinutes}dk` : ''}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {exam.notes && (

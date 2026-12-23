@@ -25,10 +25,7 @@ jobs:
         with:
           node-version: 22
       - name: Paketleri yükle
-        run: |
-       npm install --legacy-peer-deps
-       REACT_MAJOR=$(node -p "require('./node_modules/react/package.json').version.split('.')[0]")
-       npm install --no-save --legacy-peer-deps "react-is@^${REACT_MAJOR}"
+        run: npm install --legacy-peer-deps && npm install --no-save --legacy-peer-deps "react-is@^$(node -p 'require("./node_modules/react/package.json").version.split(".")[0]')"
       - name: Derle
         run: npm run build
       - name: Pages paketini yükle

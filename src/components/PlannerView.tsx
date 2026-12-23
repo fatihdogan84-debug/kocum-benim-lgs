@@ -22,6 +22,7 @@ interface PlannerViewProps {
 }
 
 export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) => {
+  const isCoach = data.role === 'coach';
   const [selectedDay, setSelectedDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState<Subject>('Matematik');
@@ -456,14 +457,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteTask(task.id)}
-                      aria-label="Görevi sil"
-                      className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {isCoach && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTask(task.id)}
+                        aria-label="Görevi sil"
+                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -516,14 +519,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
                             </option>
                           ))}
                         </select>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTask(task.id)}
-                          aria-label="Havuzdan sil"
-                          className="p-1 text-muted hover:text-primary"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isCoach && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTask(task.id)}
+                            aria-label="Havuzdan sil"
+                            className="p-1 text-muted hover:text-primary"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

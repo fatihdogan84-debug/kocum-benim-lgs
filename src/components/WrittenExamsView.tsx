@@ -21,6 +21,7 @@ import {
 } from '../types';
 import {
   daysBetweenISO,
+  formatTRNumber,
   formatTurkishDate,
   getDayOfWeekKey,
   getExamPrepProgress,
@@ -42,6 +43,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
   data,
   onUpdateData,
 }) => {
+  const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
 
   // Filter states
@@ -635,13 +637,13 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
             <span>
               Tamamlanan Yazılı Ortalaması:{' '}
               <strong className="font-mono tabular-nums text-primary">
-                {completedSummary.overallAvg}
+                {formatTRNumber(completedSummary.overallAvg, 1)}
               </strong>{' '}
               ({completedSummary.count} sınav)
             </span>
             {completedSummary.subjectAverages.map((sa) => (
               <span key={sa.subject} className="text-muted font-mono tabular-nums">
-                · {sa.subject}: {sa.avg}
+                · {sa.subject}: {formatTRNumber(sa.avg, 1)}
               </span>
             ))}
           </div>
@@ -742,14 +744,16 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteExam(exam.id)}
-                      aria-label="Yazılıyı sil"
-                      className="p-2 rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {isCoach && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteExam(exam.id)}
+                        aria-label="Yazılıyı sil"
+                        className="p-2 rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -811,14 +815,16 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                               </span>
                             </div>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStep(exam.id, step.id)}
-                            aria-label="Adımı sil"
-                            className="p-1 text-muted hover:text-primary shrink-0"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {isCoach && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStep(exam.id, step.id)}
+                              aria-label="Adımı sil"
+                              className="p-1 text-muted hover:text-primary shrink-0"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>

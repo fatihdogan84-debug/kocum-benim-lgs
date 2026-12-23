@@ -4,6 +4,7 @@ import {
   CalendarCheck2,
   Check,
   FileText,
+  KeyRound,
   MessageCircle,
   Send,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
   AiExamPlanResponse,
   AppData,
   ChatMessage,
+  NavTab,
   PlannerTask,
   WrittenExamStep,
 } from '../types';
@@ -22,17 +24,26 @@ import {
   formatTurkishDate,
   getDayOfWeekKey,
 } from '../utils/calculations';
+import { isStandalonePWA } from '../utils/pinSecurity';
 import { aiService } from '../services/aiService';
 import { SimpleMarkdown } from './SimpleMarkdown';
 
 interface AiCoachViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  onNavigate: (tab: NavTab) => void;
 }
 
 type CoachPanelTab = 'report' | 'weekly-plan' | 'exam-strategist' | 'chat';
 
-export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) => {
+export const AiCoachView: React.FC<AiCoachViewProps> = ({
+  data,
+  onUpdateData,
+  onNavigate,
+}) => {
+  const isCoach = data.role === 'coach';
+  const hasApiKey = aiService.hasApiKey();
+  const standalonePwa = isStandalonePWA();
   const [activeTab, setActiveTab] = useState<CoachPanelTab>('report');
 
   // Panel 1: Weekly Report
@@ -249,6 +260,36 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
           <span>Kişisel kimlik bilgisi gönderilmez, yalnızca anonim çalışma verileri kullanılır.</span>
         </div>
       </div>
+
+      {/* Calm Missing API Key Guidance */}
+      {!hasApiKey && (
+        <div className="bg-surface border border-subtle rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <KeyRound className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+            <div className="space-y-1 text-sm text-secondary leading-relaxed">
+              <div className="text-base font-semibold text-primary">
+                Gemini YZ Koç için API anahtarı henüz tanımlanmadı
+              </div>
+              <p>
+                Yapay zeka destekli analiz, program taslağı ve koç sohbetini kullanmak için Ayarlar ekranının en altındaki{' '}
+                <strong className="text-primary">Gelişmiş / Yerel Yapay Zeka Bağlantısı</strong> bölümünden Gemini API anahtarını ekleyebilirsin.
+              </p>
+              {standalonePwa && (
+                <p className="text-xs text-muted">
+                  Not: Ana ekrandan açılan uygulama (PWA) modu normal tarayıcıdan ayrı yerel depolama kullanır; tarayıcıda girdiğin anahtarı burada bir kez daha tanımlaman gerekir.
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('settings')}
+            className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+          >
+            Ayarlar&apos;a Git
+          </button>
+        </div>
+      )}
 
       {/* 4-Task Navigation Tabs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -564,7 +605,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({ data, onUpdateData }) 
                 Mevcut hız, hata kök nedenleri ve yazılı takvimine göre kişiselleştirilmiş sohbet
               </p>
             </div>
-            {data.coachChatHistory.length > 0 && (
+            {isCoach && data.coachChatHistory.length > 0 && (
               <button
                 type="button"
                 onClick={handleClearChat}

@@ -126,71 +126,237 @@ export const DEFAULT_SEASONS: Season[] = [
   },
 ];
 
+const ISTANBUL_TZ = 'Europe/Istanbul';
+
+const istanbulIsoFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ISTANBUL_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const turkishShortDateFormatter = new Intl.DateTimeFormat('tr-TR', {
+  timeZone: ISTANBUL_TZ,
+  day: '2-digit',
+  month: 'short',
+});
+
+const turkishMediumDateFormatter = new Intl.DateTimeFormat('tr-TR', {
+  timeZone: ISTANBUL_TZ,
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
+const turkishLongDateFormatter = new Intl.DateTimeFormat('tr-TR', {
+  timeZone: ISTANBUL_TZ,
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+const istanbulWeekdayFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: ISTANBUL_TZ,
+  weekday: 'short',
+});
+
+function parseIsoParts(iso: string): [number, number, number] | null {
+  if (!iso || typeof iso !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return [y, m, d];
+}
+
+export function parseIstanbulNoon(iso: string): Date | null {
+  const parts = parseIsoParts(iso);
+  if (!parts) return null;
+  const [y, m, d] = parts;
+  const padded = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const dt = new Date(`${padded}T12:00:00+03:00`);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
 export function formatDateISO(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return istanbulIsoFormatter.format(date);
 }
 
 export function getTodayISO(): string {
-  return formatDateISO(new Date());
+  return istanbulIsoFormatter.format(new Date());
 }
 
 export function addDaysISO(baseISO: string, offsetDays: number): string {
-  const [y, m, d] = baseISO.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  dt.setDate(dt.getDate() + offsetDays);
-  return formatDateISO(dt);
+  const parts = parseIsoParts(baseISO);
+  if (!parts) return getTodayISO();
+  const [y, m, d] = parts;
+  const utcMs = Date.UTC(y, m - 1, d + offsetDays);
+  const dt = new Date(utcMs);
+  const year = dt.getUTCFullYear();
+  const month = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(dt.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export function daysBetweenISO(fromISO: string, toISO: string): number {
-  const [fy, fm, fd] = fromISO.split('-').map(Number);
-  const [ty, tm, td] = toISO.split('-').map(Number);
-  const from = Date.UTC(fy, fm - 1, fd);
-  const to = Date.UTC(ty, tm - 1, td);
+  const fromParts = parseIsoParts(fromISO);
+  const toParts = parseIsoParts(toISO);
+  if (!fromParts || !toParts) return 0;
+  const from = Date.UTC(fromParts[0], fromParts[1] - 1, fromParts[2]);
+  const to = Date.UTC(toParts[0], toParts[1] - 1, toParts[2]);
   return Math.round((to - from) / (1000 * 60 * 60 * 24));
 }
 
 export function formatTurkishDate(iso: string): string {
-  if (!iso) return '';
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString('tr-TR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  const dt = parseIstanbulNoon(iso);
+  if (!dt) return iso || '';
+  return turkishMediumDateFormatter.format(dt);
 }
 
 export function formatTurkishShortDate(iso: string): string {
-  if (!iso) return '';
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString('tr-TR', {
-    day: '2-digit',
-    month: 'short',
-  });
+  const dt = parseIstanbulNoon(iso);
+  if (!dt) return iso || '';
+  return turkishShortDateFormatter.format(dt);
+}
+
+export function formatTurkishLongDate(iso: string): string {
+  const dt = parseIstanbulNoon(iso);
+  if (!dt) return iso || '';
+  return turkishLongDateFormatter.format(dt);
 }
 
 export function getDayOfWeekKey(iso: string): DayOfWeekKey {
-  const [y, m, d] = iso.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  const jsDay = dt.getDay(); // 0=Sun, 1=Mon...
-  const map: DayOfWeekKey[] = [
-    'Pazar',
-    'Pazartesi',
-    'Salı',
-    'Çarşamba',
-    'Perşembe',
-    'Cuma',
-    'Cumartesi',
-  ];
-  return map[jsDay];
+  const dt = parseIstanbulNoon(iso);
+  if (!dt) return 'Pazartesi';
+  const shortDay = istanbulWeekdayFormatter.format(dt);
+  const map: Record<string, DayOfWeekKey> = {
+    Sun: 'Pazar',
+    Mon: 'Pazartesi',
+    Tue: 'Salı',
+    Wed: 'Çarşamba',
+    Thu: 'Perşembe',
+    Fri: 'Cuma',
+    Sat: 'Cumartesi',
+  };
+  return map[shortDay] ?? 'Pazartesi';
 }
 
 export function getDaysToLgs(lgsDateISO = '2028-06-11'): number {
   return Math.max(0, daysBetweenISO(getTodayISO(), lgsDateISO));
+}
+
+/**
+ * Formats numbers using Turkish locale (comma as decimal separator, e.g., 1,68 / 76,33).
+ */
+export function formatTRNumber(value: number, decimals = 2): string {
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const safeDecimals = Math.max(0, Math.min(6, Math.floor(decimals)));
+  return new Intl.NumberFormat('tr-TR', {
+    minimumFractionDigits: safeDecimals,
+    maximumFractionDigits: safeDecimals,
+  }).format(safeValue);
+}
+
+/**
+ * Parses numeric input accepting both Turkish comma (",") and dot (".") decimal separators.
+ * Returns NaN for empty or invalid strings so callers can handle validation cleanly.
+ */
+export function parseTRNumber(raw: string | number): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : Number.NaN;
+  }
+  const cleaned = String(raw || '').trim().replace(/\s+/g, '');
+  if (!cleaned) return Number.NaN;
+
+  // Handle inputs containing both "." and "," (e.g. "1.234,56" vs "1,234.56")
+  let normalized = cleaned;
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = cleaned.replace(/,/g, '');
+    }
+  } else if (lastComma !== -1) {
+    normalized = cleaned.replace(',', '.');
+  }
+
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+export interface SeasonValidationWarning {
+  seasonId: string;
+  messages: string[];
+}
+
+export function validateSeasons(seasons: Season[]): SeasonValidationWarning[] {
+  const warningMap = new Map<string, string[]>();
+  const addWarning = (id: string, msg: string) => {
+    const existing = warningMap.get(id) || [];
+    if (!existing.includes(msg)) {
+      existing.push(msg);
+      warningMap.set(id, existing);
+    }
+  };
+
+  for (const s of seasons) {
+    if (s.startDate && s.endDate && s.startDate > s.endDate) {
+      addWarning(s.id, 'Başlangıç tarihi bitiş tarihinden sonra olamaz.');
+    }
+  }
+
+  for (let i = 0; i < seasons.length; i++) {
+    for (let j = i + 1; j < seasons.length; j++) {
+      const a = seasons[i];
+      const b = seasons[j];
+      if (!a.startDate || !a.endDate || !b.startDate || !b.endDate) continue;
+      if (a.startDate > a.endDate || b.startDate > b.endDate) continue;
+      const overlaps = a.startDate <= b.endDate && b.startDate <= a.endDate;
+      if (overlaps) {
+        addWarning(a.id, `"${b.name}" ile tarih aralığı çakışıyor.`);
+        addWarning(b.id, `"${a.name}" ile tarih aralığı çakışıyor.`);
+      }
+    }
+  }
+
+  return Array.from(warningMap.entries()).map(([seasonId, messages]) => ({
+    seasonId,
+    messages,
+  }));
+}
+
+export function getBackupReminderStatus(
+  data: Pick<AppData, 'studyLogs' | 'readingLogs' | 'writtenExams' | 'mockExams' | 'lastBackupAt'>,
+  todayISO = getTodayISO()
+): { shouldRemind: boolean; daysSinceBackup: number | null } {
+  const hasRealRecords =
+    data.studyLogs.length > 0 ||
+    data.readingLogs.length > 0 ||
+    data.writtenExams.length > 0 ||
+    data.mockExams.length > 0;
+
+  if (!hasRealRecords) {
+    return { shouldRemind: false, daysSinceBackup: null };
+  }
+
+  if (!data.lastBackupAt) {
+    return { shouldRemind: true, daysSinceBackup: null };
+  }
+
+  const backupDateISO = data.lastBackupAt.includes('T')
+    ? formatDateISO(new Date(data.lastBackupAt))
+    : data.lastBackupAt.slice(0, 10);
+
+  const daysSince = Math.max(0, daysBetweenISO(backupDateISO, todayISO));
+  return {
+    shouldRemind: daysSince >= 7,
+    daysSinceBackup: daysSince,
+  };
 }
 
 export function getActiveSeasonInfo(seasons: Season[], todayISO = getTodayISO()) {
@@ -331,18 +497,17 @@ export interface CurrentWeekDayInfo {
  * Returns the 7 days (Monday through Sunday) of the current calendar week containing todayISO.
  */
 export function getCurrentWeekDays(todayISO = getTodayISO()): CurrentWeekDayInfo[] {
-  const [y, m, d] = todayISO.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  const jsDay = dt.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
-  const offsetFromMonday = jsDay === 0 ? -6 : 1 - jsDay;
+  const dayKey = getDayOfWeekKey(todayISO);
+  const dayIndex = DAYS_OF_WEEK.indexOf(dayKey); // 0=Pazartesi ... 6=Pazar
+  const offsetFromMonday = dayIndex >= 0 ? -dayIndex : 0;
   const mondayISO = addDaysISO(todayISO, offsetFromMonday);
 
-  return DAYS_OF_WEEK.map((dayKey, idx) => {
+  return DAYS_OF_WEEK.map((key, idx) => {
     const dateISO = addDaysISO(mondayISO, idx);
     return {
       dateISO,
-      dayKey,
-      shortLabel: DAY_SHORT_LABELS[dayKey],
+      dayKey: key,
+      shortLabel: DAY_SHORT_LABELS[key],
       isToday: dateISO === todayISO,
     };
   });

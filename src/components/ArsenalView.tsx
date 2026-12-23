@@ -75,6 +75,7 @@ function statusStyle(status: ArsenalCardStatus): React.CSSProperties {
 }
 
 export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) => {
+  const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
   const todayDayKey = getDayOfWeekKey(todayISO);
   const bonusCategory = BONUS_CATEGORY_BY_DAY[todayDayKey];
@@ -979,7 +980,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                                   {card.tip}
                                 </div>
                               )}
-                              {card.isCustom && (
+                              {isCoach && card.isCustom && (
                                 <div className="pt-2 flex justify-end">
                                   <button
                                     type="button"

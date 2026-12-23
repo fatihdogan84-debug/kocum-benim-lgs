@@ -26,6 +26,7 @@ import {
   calculateBranchNet,
   calculateMockSummary,
   ERROR_ROOT_CAUSES,
+  formatTRNumber,
   formatTurkishDate,
   formatTurkishShortDate,
   getStudyLogLessons,
@@ -58,6 +59,7 @@ function createInitialBranchRows(): MockBranchResult[] {
 }
 
 export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData }) => {
+  const isCoach = data.role === 'coach';
   const [showAddForm, setShowAddForm] = useState(false);
   const [chartBranchFilter, setChartBranchFilter] = useState<'Toplam' | MockBranch>('Toplam');
 
@@ -375,7 +377,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       />
                     </td>
                     <td className="py-2 pl-2 text-right font-mono tabular-nums font-semibold text-accent">
-                      {calculateBranchNet(b).toFixed(2)}
+                      {formatTRNumber(calculateBranchNet(b), 2)}
                     </td>
                   </tr>
                 ))}
@@ -482,6 +484,9 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                   <XAxis dataKey="label" stroke="var(--chart-axis)" fontSize={13} />
                   <YAxis stroke="var(--chart-axis)" fontSize={13} />
                   <Tooltip
+                    formatter={(val) =>
+                      typeof val === 'number' ? formatTRNumber(val, 2) : String(val ?? '')
+                    }
                     contentStyle={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
@@ -612,6 +617,12 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                     unit="%"
                   />
                   <Tooltip
+                    formatter={(val, name) => {
+                      if (typeof val !== 'number') return [String(val ?? ''), String(name ?? '')];
+                      const label = String(name ?? '');
+                      if (label.includes('%')) return [`%${formatTRNumber(val, 0)}`, label];
+                      return [`${formatTRNumber(val, 2)} dk/soru`, label];
+                    }}
                     contentStyle={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
@@ -733,26 +744,28 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       <div className="text-base font-bold text-primary">{exam.name}</div>
                       <div className="text-sm text-muted font-mono tabular-nums mt-0.5">
                         {formatTurkishDate(exam.date)} · {exam.totalDurationMinutes} dk · Ort. Hız:{' '}
-                        {summary.avgPaceMinPerQ.toFixed(2)} dk/soru
+                        {formatTRNumber(summary.avgPaceMinPerQ, 2)} dk/soru
                       </div>
                     </div>
                     <div className="flex items-center gap-4">
                       <div className="text-right font-mono tabular-nums">
                         <div className="text-xl font-bold text-accent">
-                          {summary.totalNet.toFixed(2)} Net
+                          {formatTRNumber(summary.totalNet, 2)} Net
                         </div>
                         <div className="text-sm text-muted">
                           {summary.totalCorrect}D / {summary.totalWrong}Y / {summary.totalBlank}B
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMock(exam.id)}
-                        aria-label="Denemeyi sil"
-                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {isCoach && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMock(exam.id)}
+                          aria-label="Denemeyi sil"
+                          className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -765,7 +778,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       >
                         <div className="text-sm text-muted truncate">{b.branch}</div>
                         <div className="text-base font-bold font-mono tabular-nums text-primary mt-0.5">
-                          {calculateBranchNet(b).toFixed(2)} net
+                          {formatTRNumber(calculateBranchNet(b), 2)} net
                         </div>
                         <div className="text-xs font-mono tabular-nums text-muted">
                           {b.correct}D {b.wrong}Y {b.blank}B

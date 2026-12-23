@@ -1,7 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  Calendar,
   Check,
+  ChevronDown,
   Cloud,
   Database,
   Download,
@@ -9,10 +12,12 @@ import {
   EyeOff,
   KeyRound,
   Laptop,
+  Lock,
   LogOut,
   Palette,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Trash2,
   Upload,
@@ -21,14 +26,27 @@ import { AppData, Season, Subject, ThemeId } from '../types';
 import {
   DEFAULT_PACE_TARGETS,
   DEFAULT_SEASONS,
+  formatTRNumber,
+  formatTurkishLongDate,
+  getBackupReminderStatus,
+  getDaysToLgs,
+  parseTRNumber,
   SUBJECTS,
+  validateSeasons,
 } from '../utils/calculations';
 import {
   clearStoredGeminiApiKey,
   getStoredGeminiApiKey,
+  ImportPreviewResult,
   setStoredGeminiApiKey,
-  storageService,
+  validateAndPreviewImportJSON,
 } from '../services/storageService';
+import {
+  createPinCredentials,
+  isStandalonePWA,
+  isValidPinFormat,
+  verifyPin,
+} from '../utils/pinSecurity';
 import { createCleanData, createDemoData } from '../data/demoData';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -45,6 +63,8 @@ interface SettingsViewProps {
   userEmail?: string | null;
   onSignOut: () => void;
   onSwitchToCloudLogin: () => void;
+  onRequestCoachUnlock: () => void;
+  onLockCoachSession: () => void;
 }
 
 const THEMES: Array<{
@@ -79,6 +99,14 @@ const THEMES: Array<{
   },
 ];
 
+function buildPaceDrafts(paceTargets: Record<Subject, number>): Record<Subject, string> {
+  const drafts = {} as Record<Subject, string>;
+  for (const subj of SUBJECTS) {
+    drafts[subj] = formatTRNumber(paceTargets[subj] ?? DEFAULT_PACE_TARGETS[subj] ?? 1.0, 1);
+  }
+  return drafts;
+}
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   data,
   onUpdateData,
@@ -88,17 +116,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   userEmail,
   onSignOut,
   onSwitchToCloudLogin,
+  onRequestCoachUnlock,
+  onLockCoachSession,
 }) => {
+  const isCoach = data.role === 'coach';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
 
+  // Sync Season 5 end date option when LGS date changes
+  const [syncSeason5WithLgs, setSyncSeason5WithLgs] = useState(true);
+
+  // Turkish decimal-friendly drafts for pace targets
+  const [paceDrafts, setPaceDrafts] = useState<Record<Subject, string>>(() =>
+    buildPaceDrafts(data.settings.paceTargets)
+  );
+
+  useEffect(() => {
+    setPaceDrafts(buildPaceDrafts(data.settings.paceTargets));
+  }, [data.settings.paceTargets]);
+
+  // JSON Import Preview confirmation
+  const [importPreview, setImportPreview] = useState<ImportPreviewResult | null>(null);
+
   // Double-step confirmation for Smart Reset & single confirmation for Demo load
   const [confirmDemo, setConfirmDemo] = useState(false);
   const [cleanStep, setCleanStep] = useState<0 | 1 | 2>(0);
 
-  // Local-only Gemini API key management
+  // Parent PIN change form (Coach mode only)
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmNewPin, setConfirmNewPin] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+
+  // Local-only Gemini API key management (collapsed at bottom)
   const [apiKeyInput, setApiKeyInput] = useState<string>(() => getStoredGeminiApiKey());
   const [savedApiKeyExists, setSavedApiKeyExists] = useState<boolean>(() =>
     Boolean(getStoredGeminiApiKey())
@@ -111,10 +163,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
-    const standaloneMatch =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsStandalone(standaloneMatch);
+    setIsStandalone(isStandalonePWA());
     setIsIOS(/iPad|iPhone|iPod/.test(navigator.userAgent));
 
     const handleBeforeInstall = (e: Event) => {
@@ -125,9 +174,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
 
+  const seasonWarnings = useMemo(
+    () => validateSeasons(data.settings.seasons),
+    [data.settings.seasons]
+  );
+
+  const seasonWarningMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const w of seasonWarnings) {
+      map.set(w.seasonId, w.messages);
+    }
+    return map;
+  }, [seasonWarnings]);
+
+  const backupStatus = useMemo(
+    () => getBackupReminderStatus(data),
+    [data.studyLogs.length, data.readingLogs.length, data.writtenExams.length, data.mockExams.length, data.lastBackupAt]
+  );
+
   const showMessage = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
-    window.setTimeout(() => setFeedback(null), 5000);
+    window.setTimeout(() => setFeedback(null), 5500);
   };
 
   const handleSaveApiKey = (e: React.FormEvent) => {
@@ -174,11 +241,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }));
   };
 
+  const handleLgsDateChange = (nextDate: string) => {
+    if (!isCoach || !nextDate) return;
+    onUpdateData((prev) => {
+      const updatedSeasons = syncSeason5WithLgs
+        ? prev.settings.seasons.map((s, idx) =>
+            s.id === 'season-5' || idx === prev.settings.seasons.length - 1
+              ? { ...s, endDate: nextDate }
+              : s
+          )
+        : prev.settings.seasons;
+
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          lgsDate: nextDate,
+          seasons: updatedSeasons,
+        },
+      };
+    });
+  };
+
+  const handleResetLgsDate = () => {
+    if (!isCoach) return;
+    handleLgsDateChange('2028-06-11');
+    showMessage('success', 'Hedef LGS tarihi 11 Haziran 2028 olarak güncellendi.');
+  };
+
   const handleSeasonChange = (
     id: string,
     field: keyof Pick<Season, 'name' | 'subtitle' | 'startDate' | 'endDate'>,
     value: string
   ) => {
+    if (!isCoach) return;
     onUpdateData((prev) => ({
       ...prev,
       settings: {
@@ -191,6 +287,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleResetSeasons = () => {
+    if (!isCoach) return;
     onUpdateData((prev) => ({
       ...prev,
       settings: {
@@ -201,22 +298,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     showMessage('success', '5 sezonluk varsayılan yol haritası geri yüklendi.');
   };
 
-  const handlePaceTargetChange = (subject: Subject, val: string) => {
-    const parsed = parseFloat(val);
-    if (Number.isNaN(parsed) || parsed <= 0) return;
+  const handlePaceDraftChange = (subject: Subject, rawVal: string) => {
+    if (!isCoach) return;
+    setPaceDrafts((prev) => ({ ...prev, [subject]: rawVal }));
+    const parsed = parseTRNumber(rawVal);
+    if (!Number.isFinite(parsed) || parsed < 0.3 || parsed > 6.0) return;
+    const rounded = Math.round(parsed * 10) / 10;
     onUpdateData((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
         paceTargets: {
           ...prev.settings.paceTargets,
-          [subject]: Math.round(parsed * 10) / 10,
+          [subject]: rounded,
         },
       },
     }));
   };
 
+  const handlePaceBlur = (subject: Subject) => {
+    const parsed = parseTRNumber(paceDrafts[subject]);
+    const fallback = data.settings.paceTargets[subject] ?? DEFAULT_PACE_TARGETS[subject] ?? 1.0;
+    const safeVal =
+      Number.isFinite(parsed) && parsed >= 0.3 && parsed <= 6.0
+        ? Math.round(parsed * 10) / 10
+        : fallback;
+
+    setPaceDrafts((prev) => ({
+      ...prev,
+      [subject]: formatTRNumber(safeVal, 1),
+    }));
+
+    if (safeVal !== data.settings.paceTargets[subject]) {
+      onUpdateData((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          paceTargets: {
+            ...prev.settings.paceTargets,
+            [subject]: safeVal,
+          },
+        },
+      }));
+    }
+  };
+
   const handleResetPaceTargets = () => {
+    if (!isCoach) return;
     onUpdateData((prev) => ({
       ...prev,
       settings: {
@@ -224,6 +352,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         paceTargets: { ...DEFAULT_PACE_TARGETS },
       },
     }));
+    setPaceDrafts(buildPaceDrafts(DEFAULT_PACE_TARGETS));
     showMessage('success', 'Ders bazlı hedef hız bantları varsayılana döndürüldü.');
   };
 
@@ -231,7 +360,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     field: 'totalMinutes' | 'totalQuestions' | 'readingPages',
     val: string
   ) => {
-    const num = Math.max(1, Number(val) || 0);
+    if (!isCoach) return;
+    const num = Math.max(1, Math.floor(parseTRNumber(val)) || 0);
+    if (num <= 0) return;
     onUpdateData((prev) => ({
       ...prev,
       settings: {
@@ -244,17 +375,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }));
   };
 
-  const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleChangePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isCoach) return;
+
+    if (!isValidPinFormat(newPin)) {
+      showMessage('error', 'Yeni PIN 4 ile 6 hane arasında yalnızca rakamlardan oluşmalıdır.');
+      return;
+    }
+    if (newPin !== confirmNewPin) {
+      showMessage('error', 'Yeni PIN ve tekrarı eşleşmiyor.');
+      return;
+    }
+
+    setPinBusy(true);
+    try {
+      if (data.settings.parentPinHash && data.settings.parentPinSalt) {
+        const ok = await verifyPin(
+          currentPin,
+          data.settings.parentPinHash,
+          data.settings.parentPinSalt
+        );
+        if (!ok) {
+          showMessage('error', 'Mevcut PIN hatalı. Lütfen kontrol edin.');
+          setPinBusy(false);
+          return;
+        }
+      }
+      const creds = await createPinCredentials(newPin);
+      onUpdateData((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          parentPinHash: creds.parentPinHash,
+          parentPinSalt: creds.parentPinSalt,
+        },
+      }));
+      setCurrentPin('');
+      setNewPin('');
+      setConfirmNewPin('');
+      showMessage('success', 'Ebeveyn / Koç PIN kodu güvenli şekilde güncellendi.');
+    } catch {
+      showMessage('error', 'PIN güncellenirken bir hata oluştu.');
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const handleImportFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isCoach) return;
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const text = String(reader.result || '');
-        const imported = storageService.importJSON(text);
-        onReplaceAllData(imported);
-        showMessage('success', 'JSON yedek dosyası başarıyla yüklendi.');
+        const preview = validateAndPreviewImportJSON(text);
+        setImportPreview(preview);
       } catch (err) {
+        setImportPreview(null);
         showMessage(
           'error',
           err instanceof Error ? err.message : 'Dosya okunurken hata oluştu.'
@@ -266,30 +445,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     reader.readAsText(file);
   };
 
+  const confirmImportJSON = () => {
+    if (!isCoach || !importPreview) return;
+    // Preserve active parent PIN credentials if backup file did not include them
+    const nextData: AppData = {
+      ...importPreview.data,
+      settings: {
+        ...importPreview.data.settings,
+        parentPinHash:
+          importPreview.data.settings.parentPinHash || data.settings.parentPinHash,
+        parentPinSalt:
+          importPreview.data.settings.parentPinSalt || data.settings.parentPinSalt,
+      },
+    };
+    onReplaceAllData(nextData);
+    setImportPreview(null);
+    showMessage('success', 'JSON yedek dosyası doğrulandı ve başarıyla yüklendi.');
+  };
+
   const executeDemoLoad = () => {
+    if (!isCoach) return;
     const demo = createDemoData();
-    // Keep user's chosen theme when loading demo
     demo.settings.theme = data.settings.theme;
+    demo.settings.parentPinHash = data.settings.parentPinHash;
+    demo.settings.parentPinSalt = data.settings.parentPinSalt;
     onReplaceAllData(demo);
     setConfirmDemo(false);
     showMessage('success', '1 haftalık 7. sınıf örnek demo verisi yüklendi.');
   };
 
   const executeSmartReset = () => {
+    if (!isCoach) return;
     const clean = createCleanData(data.settings, data.arsenalCards);
     onReplaceAllData(clean);
     setCleanStep(0);
     showMessage(
       'success',
-      'Tüm deneme/örnek kayıtlar temizlendi. Ayarların, yerel API anahtarın ve LGS Cephaneliği kartları ("Yeni" durumunda) korundu.'
+      'Tüm deneme/örnek kayıtlar temizlendi. Ayarların, PIN kilidin, yerel API anahtarın ve LGS Cephaneliği kartları ("Yeni" durumunda) korundu.'
     );
   };
+
+  const sanitizePinInput = (val: string) => val.replace(/\D/g, '').slice(0, 6);
 
   return (
     <div className="space-y-6">
       <div>
         <p className="text-sm text-muted">
-          Kişiselleştirme, Gemini YZ Bağlantısı, Bulut Senkronizasyonu ve Veri Yönetimi
+          Kişiselleştirme, LGS Hedef Tarihi, Bulut Senkronizasyonu ve Veri Yönetimi
         </p>
         <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
           Ayarlar ve Tema Seçimi
@@ -322,73 +524,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {/* 0. Gemini AI API Key (Browser-Only Local Storage) */}
-      <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-accent" />
-            <h2 className="text-lg font-bold text-primary">
-              Gemini YZ API Anahtarı (Bu Cihaza Özel)
-            </h2>
+      {/* Student Mode Protection Notice */}
+      {!isCoach && (
+        <div className="bg-surface border border-subtle rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Lock className="w-5 h-5 text-accent shrink-0 mt-0.5" />
+            <div className="text-sm text-secondary leading-relaxed">
+              <span className="font-semibold text-primary">Öğrenci Görünümü Aktif:</span> Tema seçebilir ve JSON yedeği alabilirsin. Hedef LGS tarihi, hız bantları, sezon tarihleri, yedek geri yükleme ve veri sıfırlama ayarları yalnızca{' '}
+              <strong className="text-primary">Ebeveyn / Koç</strong> görünümünde düzenlenebilir.
+            </div>
           </div>
-          <span
-            className="text-sm font-medium"
-            style={{
-              color: savedApiKeyExists ? 'var(--success)' : 'var(--text-muted)',
-            }}
+          <button
+            type="button"
+            onClick={onRequestCoachUnlock}
+            className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
           >
-            {savedApiKeyExists ? 'Bu tarayıcıda kayıtlı' : 'Henüz anahtar eklenmedi'}
-          </span>
+            Ebeveyn / Koç Kilidini Aç
+          </button>
         </div>
+      )}
 
-        <p className="text-sm text-secondary leading-relaxed">
-          Gemini YZ Koç, Hızlı Metin Ayrıştırma, Yazılı Stratejisti ve LGS Cephaneliği kart üretimi doğrudan tarayıcından çalışır. Anahtarın{' '}
-          <strong className="text-primary font-semibold">
-            yalnızca bu cihazın tarayıcısında (localStorage)
-          </strong>{' '}
-          saklanır; buluta (Firestore) veya JSON yedeklerine asla gönderilmez.
-        </p>
-
-        <form onSubmit={handleSaveApiKey} className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1 min-w-0">
-            <input
-              type={showApiKey ? 'text' : 'password'}
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="AIza... ile başlayan Gemini API anahtarını yapıştır"
-              autoComplete="off"
-              className="w-full pl-3.5 pr-10 py-2.5 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
-            />
-            <button
-              type="button"
-              onClick={() => setShowApiKey((v) => !v)}
-              aria-label={showApiKey ? 'Anahtarı gizle' : 'Anahtarı göster'}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary"
-            >
-              {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="submit"
-              className="px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
-            >
-              Anahtarı Kaydet
-            </button>
-            {savedApiKeyExists && (
-              <button
-                type="button"
-                onClick={handleClearApiKey}
-                className="px-3.5 py-2.5 text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
-              >
-                Sil
-              </button>
-            )}
-          </div>
-        </form>
-      </section>
-
-      {/* 1. Theme Selector (4 Themes) */}
+      {/* 1. Theme Selector (4 Themes — always accessible) */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex items-center gap-2">
           <Palette className="w-5 h-5 text-accent" />
@@ -429,7 +585,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* 2. Weekly Goals & Pace Target Bands */}
+      {/* 2. Target LGS Date (Editable in Coach mode) */}
+      <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-5 h-5 text-accent" />
+            <div>
+              <h2 className="text-lg font-bold text-primary">Hedef LGS Tarihi</h2>
+              <p className="text-sm text-muted mt-0.5">
+                Üst bardaki geri sayım ({formatTurkishLongDate(data.settings.lgsDate)} ·{' '}
+                {getDaysToLgs(data.settings.lgsDate)} gün) bu tarihe göre otomatik güncellenir.
+              </p>
+            </div>
+          </div>
+          {isCoach && data.settings.lgsDate !== '2028-06-11' && (
+            <button
+              type="button"
+              onClick={handleResetLgsDate}
+              className="text-sm text-accent hover:underline whitespace-nowrap shrink-0"
+            >
+              Varsayılana Dön (11 Haziran 2028)
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <input
+            type="date"
+            value={data.settings.lgsDate}
+            disabled={!isCoach}
+            onChange={(e) => handleLgsDateChange(e.target.value)}
+            aria-label="Hedef LGS tarihi"
+            className="px-3.5 py-2.5 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60 disabled:cursor-not-allowed"
+          />
+          {isCoach && (
+            <label className="inline-flex items-center gap-2 text-sm text-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={syncSeason5WithLgs}
+                onChange={(e) => setSyncSeason5WithLgs(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)] rounded"
+              />
+              <span>Tarih değiştiğinde Sezon 5 bitiş tarihini de otomatik güncelle</span>
+            </label>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Weekly Goals & Pace Target Bands */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-5 bg-surface border border-subtle rounded-xl p-6 space-y-4">
           <h2 className="text-lg font-bold text-primary">Haftalık Genel Hedefler</h2>
@@ -439,11 +642,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Haftalık Çalışma Süresi Hedefi (dk)
               </label>
               <input
-                type="number"
-                min={30}
+                type="text"
+                inputMode="numeric"
+                disabled={!isCoach}
                 value={data.settings.weeklyGoals.totalMinutes}
                 onChange={(e) => handleWeeklyGoalChange('totalMinutes', e.target.value)}
-                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60"
               />
             </div>
             <div>
@@ -451,11 +655,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Haftalık Soru Hedefi
               </label>
               <input
-                type="number"
-                min={10}
+                type="text"
+                inputMode="numeric"
+                disabled={!isCoach}
                 value={data.settings.weeklyGoals.totalQuestions}
                 onChange={(e) => handleWeeklyGoalChange('totalQuestions', e.target.value)}
-                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60"
               />
             </div>
             <div>
@@ -463,11 +668,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Haftalık Kitap Okuma Hedefi (sayfa)
               </label>
               <input
-                type="number"
-                min={10}
+                type="text"
+                inputMode="numeric"
+                disabled={!isCoach}
                 value={data.settings.weeklyGoals.readingPages}
                 onChange={(e) => handleWeeklyGoalChange('readingPages', e.target.value)}
-                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60"
               />
             </div>
           </div>
@@ -480,16 +686,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Ders Bazlı Hedef Hız Bantları (dk / soru)
               </h2>
               <p className="text-sm text-muted mt-0.5">
-                Çalışma kayıtlarındaki hız rozetleri bu hedef değerlere göre hesaplanır.
+                Virgül veya nokta ile ondalık girebilirsiniz (ör. 1,5 veya 2,0).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleResetPaceTargets}
-              className="text-sm text-accent hover:underline whitespace-nowrap shrink-0"
-            >
-              Varsayılana Dön
-            </button>
+            {isCoach && (
+              <button
+                type="button"
+                onClick={handleResetPaceTargets}
+                className="text-sm text-accent hover:underline whitespace-nowrap shrink-0"
+              >
+                Varsayılana Dön
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -503,13 +711,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <input
-                    type="number"
-                    step="0.1"
-                    min="0.3"
-                    max="5.0"
-                    value={data.settings.paceTargets[subj] ?? 1.0}
-                    onChange={(e) => handlePaceTargetChange(subj, e.target.value)}
-                    className="w-16 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-surface text-primary"
+                    type="text"
+                    inputMode="decimal"
+                    disabled={!isCoach}
+                    value={paceDrafts[subj] ?? formatTRNumber(data.settings.paceTargets[subj] ?? 1.0, 1)}
+                    onChange={(e) => handlePaceDraftChange(subj, e.target.value)}
+                    onBlur={() => handlePaceBlur(subj)}
+                    aria-label={`${subj} hedef hız`}
+                    className="w-16 px-2 py-1 text-right text-base font-mono tabular-nums rounded-md border border-subtle bg-surface text-primary disabled:opacity-60"
                   />
                   <span className="text-sm text-muted">dk</span>
                 </div>
@@ -519,7 +728,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       </div>
 
-      {/* 3. Editable 5-Season Roadmap */}
+      {/* 4. Editable 5-Season Roadmap with Live Date Validation */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -528,56 +737,182 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Etap isimlerini, alt başlıklarını ve tarih aralıklarını ihtiyacınıza göre düzenleyin.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleResetSeasons}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Varsayılan Tarihlere Dön
-          </button>
+          {isCoach && (
+            <button
+              type="button"
+              onClick={handleResetSeasons}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Varsayılan Tarihlere Dön
+            </button>
+          )}
         </div>
 
+        {seasonWarnings.length > 0 && (
+          <div
+            className="px-4 py-3 rounded-xl border text-sm font-medium flex items-start gap-2"
+            style={{
+              backgroundColor: 'var(--warning-soft)',
+              color: 'var(--warning)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              Sezon tarihlerinde {seasonWarnings.length} tutarsızlık veya çakışma tespit edildi. Lütfen aşağıdaki işaretli satırları kontrol edin.
+            </span>
+          </div>
+        )}
+
         <div className="divide-y divide-[var(--border-subtle)]">
-          {data.settings.seasons.map((season) => (
-            <div
-              key={season.id}
-              className="py-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
-            >
-              <input
-                type="text"
-                value={season.name}
-                onChange={(e) => handleSeasonChange(season.id, 'name', e.target.value)}
-                aria-label="Sezon adı"
-                className="md:col-span-4 px-3 py-2 text-base font-medium rounded-lg border border-subtle bg-canvas text-primary"
-              />
-              <input
-                type="text"
-                value={season.subtitle}
-                onChange={(e) => handleSeasonChange(season.id, 'subtitle', e.target.value)}
-                aria-label="Sezon alt başlığı"
-                className="md:col-span-4 px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-secondary"
-              />
-              <input
-                type="date"
-                value={season.startDate}
-                onChange={(e) => handleSeasonChange(season.id, 'startDate', e.target.value)}
-                aria-label="Başlangıç tarihi"
-                className="md:col-span-2 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
-              />
-              <input
-                type="date"
-                value={season.endDate}
-                onChange={(e) => handleSeasonChange(season.id, 'endDate', e.target.value)}
-                aria-label="Bitiş tarihi"
-                className="md:col-span-2 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
-              />
-            </div>
-          ))}
+          {data.settings.seasons.map((season) => {
+            const warnings = seasonWarningMap.get(season.id) || [];
+            return (
+              <div key={season.id} className="py-3.5 space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                  <input
+                    type="text"
+                    disabled={!isCoach}
+                    value={season.name}
+                    onChange={(e) => handleSeasonChange(season.id, 'name', e.target.value)}
+                    aria-label="Sezon adı"
+                    className="md:col-span-4 px-3 py-2 text-base font-medium rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60"
+                  />
+                  <input
+                    type="text"
+                    disabled={!isCoach}
+                    value={season.subtitle}
+                    onChange={(e) => handleSeasonChange(season.id, 'subtitle', e.target.value)}
+                    aria-label="Sezon alt başlığı"
+                    className="md:col-span-4 px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-secondary disabled:opacity-60"
+                  />
+                  <input
+                    type="date"
+                    disabled={!isCoach}
+                    value={season.startDate}
+                    onChange={(e) => handleSeasonChange(season.id, 'startDate', e.target.value)}
+                    aria-label="Başlangıç tarihi"
+                    className={`md:col-span-2 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border bg-canvas text-primary disabled:opacity-60 ${
+                      warnings.length > 0 ? 'border-amber-500' : 'border-subtle'
+                    }`}
+                  />
+                  <input
+                    type="date"
+                    disabled={!isCoach}
+                    value={season.endDate}
+                    onChange={(e) => handleSeasonChange(season.id, 'endDate', e.target.value)}
+                    aria-label="Bitiş tarihi"
+                    className={`md:col-span-2 px-2.5 py-2 text-sm font-mono tabular-nums rounded-lg border bg-canvas text-primary disabled:opacity-60 ${
+                      warnings.length > 0 ? 'border-amber-500' : 'border-subtle'
+                    }`}
+                  />
+                </div>
+                {warnings.length > 0 && (
+                  <div className="flex flex-col gap-1 text-xs font-medium" style={{ color: 'var(--warning)' }}>
+                    {warnings.map((msg, idx) => (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{msg}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
-      {/* 4. Cloud Account, PWA & Data Management */}
+      {/* 5. Parent / Coach PIN Security (Coach mode only) */}
+      {isCoach && (
+        <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-accent" />
+              <div>
+                <h2 className="text-lg font-bold text-primary">Ebeveyn / Koç PIN Güvenliği</h2>
+                <p className="text-sm text-muted mt-0.5">
+                  PIN yalnızca tuzlanmış SHA-256 özeti olarak saklanır; sekme kapandığında kilit otomatik devreye girer.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onLockCoachSession}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover"
+            >
+              <Lock className="w-4 h-4" />
+              <span>Şimdi Kilitle (Öğrenci Modu)</span>
+            </button>
+          </div>
+
+          <form onSubmit={handleChangePin} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            {data.settings.parentPinHash && (
+              <div>
+                <label className="block text-sm font-medium text-secondary mb-1">
+                  Mevcut PIN
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="off"
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(sanitizePinInput(e.target.value))}
+                  placeholder="••••"
+                  className="w-full px-3 py-2 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary"
+                />
+              </div>
+            )}
+            <div>
+              <label className="block text-sm font-medium text-secondary mb-1">
+                Yeni PIN (4–6 rakam)
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                autoComplete="off"
+                value={newPin}
+                onChange={(e) => setNewPin(sanitizePinInput(e.target.value))}
+                placeholder="••••"
+                className="w-full px-3 py-2 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-secondary mb-1">
+                Yeni PIN Tekrar
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                autoComplete="off"
+                value={confirmNewPin}
+                onChange={(e) => setConfirmNewPin(sanitizePinInput(e.target.value))}
+                placeholder="••••"
+                className="w-full px-3 py-2 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={pinBusy}
+              className="px-4 py-2 text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-60 transition-colors"
+            >
+              {pinBusy ? 'Kaydediliyor...' : 'PIN Değiştir'}
+            </button>
+          </form>
+
+          <p className="text-xs text-muted leading-relaxed">
+            Not: Bu PIN yalnızca arayüz koruması içindir. PIN unutulursa Firebase Console üzerinden{' '}
+            <span className="font-mono text-secondary">kocumBenim/ortakAlan</span> dokümanındaki{' '}
+            <span className="font-mono text-secondary">settings.parentPinHash</span> alanı silinerek sıfırlanabilir.
+          </p>
+        </section>
+      )}
+
+      {/* 6. Cloud Account, Backup Reminder & Data Management */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -625,9 +960,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <p className="text-sm text-secondary leading-relaxed">
           {syncMode === 'cloud'
-            ? 'Verilerin Firebase Firestore ortak çalışma alanında (kocumBenim/ortakAlan) öğrenci ve ebeveyn/koç cihazları arasında gerçek zamanlı senkronize edilir. İstediğin zaman JSON yedeği alabilir veya kayıtları temizleyip sıfırdan başlayabilirsin.'
-            : 'Şu an çevrimdışı yerel moddasın; verilerin bu tarayıcıda (localStorage) saklanır. JSON yedeği alabilir veya Google hesabınla bulut senkronizasyonuna geçebilirsin.'}
+            ? 'Verilerin Firebase Firestore ortak çalışma alanında (kocumBenim/ortakAlan) eşzamanlı yazma korumasıyla gerçek zamanlı senkronize edilir. Düzenli aralıklarla JSON yedeği alman önerilir.'
+            : 'Şu an çevrimdışı yerel moddasın; verilerin yalnızca bu tarayıcıda (localStorage) saklanır. JSON yedeği alabilir veya Google hesabınla bulut senkronizasyonuna geçebilirsin.'}
         </p>
+
+        {/* Subtle Backup Reminder */}
+        {backupStatus.shouldRemind && (
+          <div
+            className="px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-sm"
+            style={{
+              backgroundColor: 'var(--warning-soft)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--warning)',
+            }}
+          >
+            <span className="font-medium">
+              {backupStatus.daysSinceBackup === null
+                ? 'Henüz JSON yedeği alınmadı — kayıtlarını güvenceye almak için yedek alabilirsin.'
+                : `Son yedek: ${backupStatus.daysSinceBackup} gün önce — yeni kayıtların için güncel yedek alabilirsin.`}
+            </span>
+            <button
+              type="button"
+              onClick={onExportJSON}
+              className="px-3 py-1 rounded-md text-xs sm:text-sm font-semibold border border-current hover:opacity-85 whitespace-nowrap"
+            >
+              Yedek Al
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           <button
@@ -639,135 +999,185 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Verileri JSON Olarak Dışa Aktar
           </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover transition-colors"
-          >
-            <Upload className="w-4 h-4" />
-            JSON Yükle
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handleImportJSON}
-            className="hidden"
-          />
-
-          <button
-            type="button"
-            onClick={() => {
-              setCleanStep(0);
-              setConfirmDemo(true);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Örnek Demo Verisi Yükle
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setConfirmDemo(false);
-              setCleanStep(1);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors"
-          >
-            <Trash2 className="w-4 h-4" />
-            Gerçek Kullanıma Başla (Verileri Temizle)
-          </button>
-        </div>
-
-        {/* Inline confirmation for Demo Load */}
-        {confirmDemo && (
-          <div className="p-4 rounded-xl bg-canvas border border-accent flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-sm sm:text-base text-primary">
-              Mevcut kayıtların yerine 1 haftalık 7. sınıf örnek demo verisi yüklenecek. Devam etmek istiyor musun?
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
+          {isCoach && (
+            <>
               <button
                 type="button"
-                onClick={() => setConfirmDemo(false)}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-canvas text-primary hover:bg-surface-hover transition-colors"
+              >
+                <Upload className="w-4 h-4" />
+                JSON Yükle
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFileSelected}
+                className="hidden"
+              />
+            </>
+          )}
+        </div>
+
+        {/* Validated JSON Import Confirmation Summary */}
+        {isCoach && importPreview && (
+          <div className="p-4 rounded-xl bg-canvas border border-accent space-y-3">
+            <div className="text-sm sm:text-base text-primary font-semibold">
+              JSON Yedeği Doğrulandı — Yükleme Onayı
+            </div>
+            <p className="text-sm text-secondary leading-relaxed">
+              Yedek dosyasında{' '}
+              <strong className="text-primary">{importPreview.summary.studyCount} çalışma</strong>,{' '}
+              <strong className="text-primary">{importPreview.summary.mockCount} deneme</strong>,{' '}
+              <strong className="text-primary">{importPreview.summary.writtenCount} yazılı</strong> ve{' '}
+              <strong className="text-primary">{importPreview.summary.readingCount} okuma kaydı</strong>{' '}
+              bulundu. Mevcut verilerin üzerine yazılsın mı?
+            </p>
+            <p className="text-xs text-muted">
+              Güvenlik gereği dosyadaki olası API anahtarı alanları otomatik temizlendi.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setImportPreview(null)}
                 className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
               >
                 Vazgeç
               </button>
               <button
                 type="button"
-                onClick={executeDemoLoad}
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                onClick={confirmImportJSON}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
               >
-                Örnek Veriyi Yükle
+                Evet, Üzerine Yaz
               </button>
             </div>
           </div>
         )}
 
-        {/* 2-Step Double Confirmation for Smart Reset */}
-        {cleanStep === 1 && (
-          <div className="p-4 rounded-xl bg-canvas border border-accent space-y-3">
+        {/* Red-bordered Danger Zone (ONLY visible when PIN-unlocked in Coach mode) */}
+        {isCoach && (
+          <div className="mt-4 p-5 rounded-xl border-2 border-red-500/45 bg-red-500/5 space-y-4">
             <div className="flex items-start gap-2.5">
-              <ShieldAlert className="w-5 h-5 text-accent shrink-0 mt-0.5" />
-              <div className="space-y-1.5 text-sm text-secondary leading-relaxed">
-                <div className="text-base font-bold text-primary">
-                  1. Adım / 2 — Akıllı Sıfırlama Özeti
-                </div>
-                <p>
-                  <strong className="text-primary">Temizlenecekler:</strong> Tüm çalışma ve okuma kayıtları, deneme sonuçları, okul yazılıları, haftalık plan görevleri, dinlenme günleri, koç notları, YZ sohbet geçmişi ve günlük enerji/seri geçmişi.
-                </p>
-                <p>
-                  <strong className="text-primary">Korunacaklar:</strong> Seçili tema, 5 sezonluk yol haritası, hedef hız bantları, haftalık hedefler, hedef okul vizyon kartı, yerel Gemini API anahtarın ve tüm LGS Cephaneliği kartları (kartların yalnızca öğrenme durumları &ldquo;Yeni&rdquo; olarak sıfırlanır).
+              <ShieldAlert className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-base font-bold text-red-700 dark:text-red-400">
+                  Tehlikeli İşlemler (Yalnızca Ebeveyn / Koç)
+                </h3>
+                <p className="text-sm text-secondary mt-0.5">
+                  Aşağıdaki işlemler mevcut çalışma ve sınav kayıtlarının tamamını değiştirir veya kalıcı olarak temizler. İşlem öncesi JSON yedeği almanız önerilir.
                 </p>
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCleanStep(0)}
-                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
-              >
-                Vazgeç
-              </button>
-              <button
-                type="button"
-                onClick={() => setCleanStep(2)}
-                className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
-              >
-                Devam Et (Son Onay)
-              </button>
-            </div>
-          </div>
-        )}
 
-        {cleanStep === 2 && (
-          <div
-            className="p-4 rounded-xl border space-y-3"
-            style={{
-              backgroundColor: 'var(--warning-soft)',
-              borderColor: 'var(--warning)',
-            }}
-          >
-            <div className="text-sm sm:text-base text-primary font-semibold">
-              2. Adım / 2 — Son Onay: Mevcut tüm kayıtlar kalıcı olarak silinecek ve sayfa yenilendiğinde örnek veriler bir daha otomatik yüklenmeyecek. Onaylıyor musun?
-            </div>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => setCleanStep(0)}
-                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover"
+                onClick={() => {
+                  setCleanStep(0);
+                  setConfirmDemo(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-red-500/40 bg-surface text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors"
               >
-                İptal
+                <RotateCcw className="w-4 h-4" />
+                Örnek Demo Verisi Yükle
               </button>
+
               <button
                 type="button"
-                onClick={executeSmartReset}
-                className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                onClick={() => {
+                  setConfirmDemo(false);
+                  setCleanStep(1);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg border border-red-500/40 bg-surface text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors"
               >
-                Evet, Kalıcı Olarak Temizle
+                <Trash2 className="w-4 h-4" />
+                Gerçek Kullanıma Başla (Verileri Temizle)
               </button>
             </div>
+
+            {/* Inline confirmation for Demo Load */}
+            {confirmDemo && (
+              <div className="p-4 rounded-xl bg-surface border border-red-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-sm sm:text-base text-primary">
+                  Mevcut kayıtların yerine 1 haftalık 7. sınıf örnek demo verisi yüklenecek. Devam etmek istiyor musun?
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDemo(false)}
+                    className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="button"
+                    onClick={executeDemoLoad}
+                    className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    Örnek Veriyi Yükle
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 2-Step Double Confirmation for Smart Reset */}
+            {cleanStep === 1 && (
+              <div className="p-4 rounded-xl bg-surface border border-red-500/40 space-y-3">
+                <div className="space-y-1.5 text-sm text-secondary leading-relaxed">
+                  <div className="text-base font-bold text-primary">
+                    1. Adım / 2 — Akıllı Sıfırlama Özeti
+                  </div>
+                  <p>
+                    <strong className="text-primary">Temizlenecekler:</strong> Tüm çalışma ve okuma kayıtları, deneme sonuçları, okul yazılıları, haftalık plan görevleri, dinlenme günleri, koç notları, YZ sohbet geçmişi ve günlük enerji/seri geçmişi.
+                  </p>
+                  <p>
+                    <strong className="text-primary">Korunacaklar:</strong> Seçili tema, PIN kilidin, 5 sezonluk yol haritası, hedef hız bantları, haftalık hedefler, hedef okul vizyon kartı, yerel Gemini API anahtarın ve tüm LGS Cephaneliği kartları (&ldquo;Yeni&rdquo; durumunda).
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCleanStep(0)}
+                    className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCleanStep(2)}
+                    className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    Devam Et (Son Onay)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {cleanStep === 2 && (
+              <div className="p-4 rounded-xl border border-red-500 bg-red-500/10 space-y-3">
+                <div className="text-sm sm:text-base text-primary font-semibold">
+                  2. Adım / 2 — Son Onay: Mevcut tüm kayıtlar kalıcı olarak silinecek ve sayfa yenilendiğinde örnek veriler bir daha otomatik yüklenmeyecek. Onaylıyor musun?
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCleanStep(0)}
+                    className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover"
+                  >
+                    İptal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={executeSmartReset}
+                    className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    Evet, Kalıcı Olarak Temizle
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -804,6 +1214,93 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* 7. Collapsed-by-default Advanced Local AI Connection (Moved to very bottom) */}
+      <details className="group bg-surface border border-subtle rounded-xl">
+        <summary className="cursor-pointer list-none px-6 py-4 flex items-center justify-between gap-3 select-none">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <KeyRound className="w-5 h-5 text-accent shrink-0" />
+            <span className="text-base sm:text-lg font-bold text-primary">
+              Gelişmiş / Yerel Yapay Zeka Bağlantısı
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span
+              className="px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+              style={
+                savedApiKeyExists
+                  ? {
+                      backgroundColor: 'var(--success-soft)',
+                      color: 'var(--success)',
+                      borderColor: 'var(--border-subtle)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-canvas)',
+                      color: 'var(--text-muted)',
+                      borderColor: 'var(--border-subtle)',
+                    }
+              }
+            >
+              {savedApiKeyExists ? 'Tanımlı' : 'Tanımlı değil'}
+            </span>
+            <ChevronDown className="w-4 h-4 text-muted transition-transform group-open:rotate-180" />
+          </div>
+        </summary>
+
+        <div className="px-6 pb-6 pt-2 border-t border-subtle space-y-4">
+          <p className="text-sm text-secondary leading-relaxed">
+            Gemini YZ Koç, Hızlı Metin Ayrıştırma, Yazılı Stratejisti ve LGS Cephaneliği kart üretimi doğrudan tarayıcından çalışır. Anahtarın{' '}
+            <strong className="text-primary font-semibold">
+              yalnızca bu cihazın tarayıcısında (localStorage)
+            </strong>{' '}
+            saklanır; buluta (Firestore) veya JSON yedeklerine asla gönderilmez.
+          </p>
+
+          {isStandalone && !savedApiKeyExists && (
+            <p className="text-xs text-muted leading-relaxed">
+              Ana ekrandan uygulama (PWA) olarak açtığınızda tarayıcıdan ayrı bir yerel depolama alanı kullanılır; API anahtarını bu uygulama penceresinde bir kez daha girmeniz gerekir.
+            </p>
+          )}
+
+          <form onSubmit={handleSaveApiKey} className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1 min-w-0">
+              <input
+                type={showApiKey ? 'text' : 'password'}
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder="AIza... ile başlayan Gemini API anahtarını yapıştır"
+                autoComplete="off"
+                className="w-full pl-3.5 pr-10 py-2.5 text-base font-mono rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                onClick={() => setShowApiKey((v) => !v)}
+                aria-label={showApiKey ? 'Anahtarı gizle' : 'Anahtarı göster'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary"
+              >
+                {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="submit"
+                className="px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+              >
+                Anahtarı Kaydet
+              </button>
+              {savedApiKeyExists && (
+                <button
+                  type="button"
+                  onClick={handleClearApiKey}
+                  className="px-3.5 py-2.5 text-base font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                >
+                  Sil
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      </details>
     </div>
   );
 };

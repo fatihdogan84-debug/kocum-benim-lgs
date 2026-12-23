@@ -28,9 +28,11 @@ import {
   addDaysISO,
   calculateWeeklyStreak,
   daysBetweenISO,
+  formatTRNumber,
   formatTurkishDate,
   formatTurkishShortDate,
   getActiveSeasonInfo,
+  getBackupReminderStatus,
   getDayOfWeekKey,
   getExamPrepProgress,
   getTodayISO,
@@ -128,6 +130,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const seasonInfo = useMemo(
     () => getActiveSeasonInfo(data.settings.seasons, todayISO),
     [data.settings.seasons, todayISO]
+  );
+
+  const backupStatus = useMemo(
+    () => getBackupReminderStatus(data, todayISO),
+    [
+      data.studyLogs.length,
+      data.readingLogs.length,
+      data.writtenExams.length,
+      data.mockExams.length,
+      data.lastBackupAt,
+      todayISO,
+    ]
   );
 
   const todayCheckIn = data.dailyCheckIns[todayISO] ?? {
@@ -389,6 +403,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Subtle Backup Reminder (when records exist and backup is missing or >= 7 days old) */}
+      {backupStatus.shouldRemind && (
+        <div className="px-4 py-2.5 rounded-xl bg-surface border border-subtle flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-secondary">
+            {backupStatus.daysSinceBackup === null
+              ? 'Son yedek: Henüz alınmadı — kayıtlarını korumak için tek tıkla JSON yedeği alabilirsin.'
+              : `Son yedek: ${backupStatus.daysSinceBackup} gün önce — yeni kayıtların için güncel yedek alabilirsin.`}
+          </span>
+          <button
+            type="button"
+            onClick={onQuickExport}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-accent bg-accent-soft text-accent text-xs sm:text-sm font-semibold hover:opacity-90 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Yedek Al
+          </button>
+        </div>
+      )}
+
       {/* 4-Column Weekly KPI Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-surface border border-subtle rounded-xl p-5">
@@ -408,7 +441,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="text-sm text-muted">Ortalama Soru Hızı</div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-3xl font-bold font-mono tabular-nums text-primary">
-              {weeklyMetrics.avgPace !== null ? weeklyMetrics.avgPace.toFixed(2) : '—'}
+              {weeklyMetrics.avgPace !== null ? formatTRNumber(weeklyMetrics.avgPace, 2) : '—'}
             </span>
             <span className="text-base text-secondary">dk / soru</span>
           </div>
@@ -568,14 +601,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {item.text}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveFocus(item.id)}
-                      aria-label="Odak maddesini sil"
-                      className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    {isCoach && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveFocus(item.id)}
+                        aria-label="Odak maddesini sil"
+                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 ))
               )}

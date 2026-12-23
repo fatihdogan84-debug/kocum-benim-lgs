@@ -82,6 +82,7 @@ export interface StudyLog {
   lessonLearned?: string;
   createdBy: UserRole;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ReadingLog {
@@ -92,6 +93,7 @@ export interface ReadingLog {
   durationMinutes: number;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PlannerTask {
@@ -105,6 +107,7 @@ export interface PlannerTask {
   isWrittenExamPrep?: boolean;
   linkedExamId?: string;
   createdBy: UserRole;
+  updatedAt?: string;
 }
 
 export interface WrittenExamStep {
@@ -125,6 +128,7 @@ export interface WrittenExam {
   targetGrade: number;
   actualGrade?: number | null;
   steps: WrittenExamStep[];
+  updatedAt?: string;
 }
 
 export interface MockBranchResult {
@@ -143,6 +147,7 @@ export interface MockExam {
   branches: MockBranchResult[];
   errorCauseCounts: Partial<Record<ErrorRootCause, number>>;
   notes?: string;
+  updatedAt?: string;
 }
 
 export interface DailyFocusItem {
@@ -155,6 +160,7 @@ export interface DailyCheckIn {
   date: string; // YYYY-MM-DD
   energyLevel: number; // 1-5
   focusItems: DailyFocusItem[];
+  updatedAt?: string;
 }
 
 export interface CoachObservation {
@@ -162,6 +168,7 @@ export interface CoachObservation {
   date: string; // YYYY-MM-DD
   category: 'Hız & Strateji' | 'Yazılı Hazırlık' | 'Motivasyon & Denge' | 'Hata Analizi';
   note: string;
+  updatedAt?: string;
 }
 
 export interface VisionBoard {
@@ -183,6 +190,8 @@ export interface AppSettings {
   paceTargets: Record<Subject, number>; // target minutes per question
   weeklyGoals: WeeklyGoals;
   visionBoard: VisionBoard;
+  parentPinHash?: string;
+  parentPinSalt?: string;
 }
 
 export interface ChatMessage {
@@ -218,6 +227,7 @@ export interface ArsenalCard {
   lastAuditedAt?: string; // YYYY-MM-DD
   correctAuditCount: number;
   isCustom?: boolean;
+  updatedAt?: string;
 }
 
 export interface MotivationQuote {
@@ -241,6 +251,10 @@ export interface AppData {
   coachObservations: CoachObservation[];
   coachChatHistory: ChatMessage[];
   arsenalCards: ArsenalCard[];
+  _rev?: number;
+  _updatedAt?: string;
+  _deletedIds?: string[];
+  lastBackupAt?: string;
 }
 
 export interface ParsedQuickEntry {

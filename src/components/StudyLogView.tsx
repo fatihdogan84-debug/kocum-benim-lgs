@@ -25,6 +25,7 @@ import {
 import {
   ERROR_ROOT_CAUSES,
   evaluatePace,
+  formatTRNumber,
   formatTurkishDate,
   getStudyLogLessons,
   getTodayISO,
@@ -47,6 +48,7 @@ const STUDY_TYPES: StudyType[] = [
 type EntryTab = 'form' | 'ai-text' | 'reading';
 
 export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }) => {
+  const isCoach = data.role === 'coach';
   const [activeTab, setActiveTab] = useState<EntryTab>('form');
 
   // Stopwatch state
@@ -557,10 +559,10 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 <div className="text-base text-secondary">
                   Soru Başına Hız:{' '}
                   <span className="font-mono font-bold tabular-nums text-primary">
-                    {livePace.minPerQ.toFixed(2)} dk/soru
+                    {formatTRNumber(livePace.minPerQ, 2)} dk/soru
                   </span>{' '}
                   <span className="text-sm text-muted font-mono tabular-nums">
-                    ({livePace.secPerQ} sn/soru · {subject} hedefi ~{livePace.targetMinPerQ.toFixed(1)} dk)
+                    ({livePace.secPerQ} sn/soru · {subject} hedefi ~{formatTRNumber(livePace.targetMinPerQ, 1)} dk)
                   </span>
                 </div>
                 <span
@@ -1008,14 +1010,16 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                         <p className="text-sm text-secondary mt-1">{r.notes}</p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteReadingLog(r.id)}
-                      aria-label="Okuma kaydını sil"
-                      className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {isCoach && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteReadingLog(r.id)}
+                        aria-label="Okuma kaydını sil"
+                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1116,17 +1120,19 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                           className="px-2.5 py-0.5 rounded-md text-sm font-medium font-mono tabular-nums"
                           style={paceColorStyle(pace.status)}
                         >
-                          {pace.minPerQ.toFixed(2)} dk/s · {pace.label}
+                          {formatTRNumber(pace.minPerQ, 2)} dk/s · {pace.label}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStudyLog(log.id)}
-                        aria-label="Kaydı sil"
-                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {isCoach && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStudyLog(log.id)}
+                          aria-label="Kaydı sil"
+                          className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

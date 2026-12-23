@@ -16,6 +16,9 @@ export function createDemoData(): AppData {
   return {
     version: 1,
     role: 'student',
+    _rev: 0,
+    _updatedAt: new Date().toISOString(),
+    _deletedIds: [],
     settings: {
       theme: 'minimal-light',
       lgsDate: '2028-06-11',
@@ -438,7 +441,7 @@ export function createDemoData(): AppData {
           'Yeni Nesil Yorum': 2,
           'Okuma / Paragraf Hatası': 2,
         },
-        notes: 'Matematik hızı 2.3 dk/sorudan 2.1 dk/soruya iyileşti. İşlem hatalarına dikkat.',
+        notes: 'Matematik hızı 2,3 dk/sorudan 2,1 dk/soruya iyileşti. İşlem hatalarına dikkat.',
       },
     ],
     dailyCheckIns: {
@@ -467,7 +470,7 @@ export function createDemoData(): AppData {
         id: 'co-1',
         date: addDaysISO(today, -2),
         category: 'Hız & Strateji',
-        note: 'Matematikte soru başına süre 2.3 dk’dan 2.1 dk bandına indi. İşlem kontrolünü soru sonunda 5 saniye durarak yapmak yanlışları belirgin azaltıyor.',
+        note: 'Matematikte soru başına süre 2,3 dk’dan 2,1 dk bandına indi. İşlem kontrolünü soru sonunda 5 saniye durarak yapmak yanlışları belirgin azaltıyor.',
       },
       {
         id: 'co-2',
@@ -512,6 +515,9 @@ export function createCleanData(
   return {
     version: 1,
     role: 'student',
+    _rev: 0,
+    _updatedAt: new Date().toISOString(),
+    _deletedIds: [],
     settings: existingSettings ?? demo.settings,
     studyLogs: [],
     readingLogs: [],

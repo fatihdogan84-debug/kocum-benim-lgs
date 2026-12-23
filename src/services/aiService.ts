@@ -31,26 +31,57 @@ function getBrowserAiClient(): GoogleGenAI {
 
 function normalizeGeminiError(error: unknown): Error {
   const rawMessage = error instanceof Error ? error.message : String(error || '');
+  const lower = rawMessage.toLowerCase();
+
   if (rawMessage.includes(MISSING_KEY_ERROR)) {
     return new Error(MISSING_KEY_ERROR);
   }
   if (
-    rawMessage.includes('403') ||
-    rawMessage.includes('400') ||
-    rawMessage.includes('PERMISSION_DENIED') ||
-    rawMessage.includes('API_KEY_INVALID') ||
-    rawMessage.includes('API key not valid')
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed') ||
+    lower.includes('network request failed') ||
+    lower.includes('err_internet_disconnected')
   ) {
     return new Error(
-      "Gemini API anahtarı geçersiz veya yetkisiz görünüyor. Lütfen Ayarlar'dan anahtarınızı kontrol edin."
+      'İnternet bağlantısı kurulamadı. Bağlantınızı kontrol edip tekrar deneyin.'
     );
   }
-  if (rawMessage.includes('429') || rawMessage.includes('RESOURCE_EXHAUSTED')) {
+  if (
+    rawMessage.includes('401') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('invalid authentication')
+  ) {
     return new Error(
-      'Gemini API kullanım kotasına ulaşıldı. Kısa bir süre sonra tekrar deneyin.'
+      "Gemini API anahtarı doğrulanamadı. Lütfen Ayarlar > Gelişmiş / Yerel Yapay Zeka Bağlantısı bölümünden anahtarınızı kontrol edin."
     );
   }
-  return new Error(rawMessage || 'Gemini YZ yanıtı alınırken bir hata oluştu.');
+  if (
+    rawMessage.includes('403') ||
+    rawMessage.includes('400') ||
+    lower.includes('permission_denied') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('forbidden')
+  ) {
+    return new Error(
+      "Gemini API anahtarı geçersiz veya yetkisiz görünüyor. Lütfen Ayarlar bölümünden anahtarınızı kontrol edin."
+    );
+  }
+  if (
+    rawMessage.includes('429') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit')
+  ) {
+    return new Error(
+      'Gemini API kullanım kotasına ulaşıldı. Birkaç dakika bekleyip tekrar deneyebilirsiniz.'
+    );
+  }
+  return new Error(
+    'Yapay zeka yanıtı şu an alınamadı. Lütfen birkaç saniye sonra tekrar deneyin.'
+  );
 }
 
 function safeParseJson<T>(raw: string | undefined, fallback: T): T {

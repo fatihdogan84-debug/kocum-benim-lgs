@@ -6,6 +6,7 @@ import {
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
+  AlertTriangle,
   BarChart3,
   BookOpenCheck,
   CalendarDays,
@@ -14,6 +15,7 @@ import {
   Laptop,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   NotebookPen,
   Settings,
@@ -24,13 +26,24 @@ import {
 import { auth, googleProvider } from './firebase';
 import { AppData, NavTab, UserRole } from './types';
 import {
+  applyLocalMutationMeta,
   cloudStorageService,
   sanitizeForFirestore,
   storageService,
 } from './services/storageService';
 import { createCleanData, createDemoData } from './data/demoData';
-import { getActiveSeasonInfo, getDaysToLgs, getTodayISO } from './utils/calculations';
+import {
+  formatTurkishLongDate,
+  getActiveSeasonInfo,
+  getDaysToLgs,
+  getTodayISO,
+} from './utils/calculations';
+import {
+  isCoachSessionUnlocked,
+  setCoachSessionUnlocked,
+} from './utils/pinSecurity';
 import { LoginScreen } from './components/LoginScreen';
+import { ParentPinModal } from './components/ParentPinModal';
 import { DashboardView } from './components/DashboardView';
 import { StudyLogView } from './components/StudyLogView';
 import { PlannerView } from './components/PlannerView';
@@ -60,20 +73,38 @@ const NAV_ITEMS: Array<{
 
 export default function App() {
   const [data, setData] = useState<AppData>(() => storageService.load());
+  const [viewRole, setViewRole] = useState<UserRole>(() => {
+    const initial = storageService.load();
+    return isCoachSessionUnlocked() && Boolean(initial.settings.parentPinHash)
+      ? 'coach'
+      : 'student';
+  });
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [appMode, setAppMode] = useState<AppMode>('loading');
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
-  // Prevents Firestore onSnapshot echoes from writing back the exact same payload
+  // Prevents Firestore onSnapshot echoes and premature pre-snapshot cloud writes
   const lastSyncedJsonRef = useRef<string>('');
+  const initialSnapshotReceivedRef = useRef<boolean>(false);
+  const pendingForceReplaceRef = useRef<boolean>(false);
   const localPreviewRequestedRef = useRef<boolean>(false);
 
   // Keep document theme synced immediately (even on Login / Onboarding screens)
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', data.settings.theme);
   }, [data.settings.theme]);
+
+  // If parentPinHash was removed (e.g., reset in Firebase Console), relock coach view safely
+  useEffect(() => {
+    if (!data.settings.parentPinHash && viewRole === 'coach') {
+      setCoachSessionUnlocked(false);
+      setViewRole('student');
+    }
+  }, [data.settings.parentPinHash, viewRole]);
 
   // Listen to Firebase Auth state & bind Firestore real-time listener for shared doc
   useEffect(() => {
@@ -85,6 +116,7 @@ export default function App() {
         unsubscribeFirestore = null;
       }
 
+      initialSnapshotReceivedRef.current = false;
       setFirebaseUser(user);
       setAuthError(null);
 
@@ -103,17 +135,21 @@ export default function App() {
 
       unsubscribeFirestore = cloudStorageService.subscribe({
         onData: (remoteData) => {
+          initialSnapshotReceivedRef.current = true;
           lastSyncedJsonRef.current = JSON.stringify(sanitizeForFirestore(remoteData));
           setData(remoteData);
           setAppMode('cloud');
         },
         onEmpty: () => {
+          initialSnapshotReceivedRef.current = true;
           setAppMode('onboarding');
         },
         onPermissionDenied: () => {
+          initialSnapshotReceivedRef.current = false;
           setAppMode('unauthorized');
         },
         onError: (msg) => {
+          initialSnapshotReceivedRef.current = false;
           setAuthError(msg);
           setAppMode('login');
         },
@@ -133,18 +169,35 @@ export default function App() {
       return;
     }
 
-    if (appMode === 'cloud') {
+    // Never allow automatic cloud writes before the initial onSnapshot completes
+    if (appMode === 'cloud' && initialSnapshotReceivedRef.current) {
       const currentJson = JSON.stringify(sanitizeForFirestore(data));
       if (currentJson === lastSyncedJsonRef.current) {
         return;
       }
       lastSyncedJsonRef.current = currentJson;
-      cloudStorageService.save(data).catch((err) => {
-        const code = (err as { code?: string })?.code;
-        if (code === 'permission-denied') {
-          setAppMode('unauthorized');
-        }
-      });
+      const forceReplace = pendingForceReplaceRef.current;
+      pendingForceReplaceRef.current = false;
+
+      cloudStorageService
+        .save(data, { forceReplace })
+        .then((committed) => {
+          const committedJson = JSON.stringify(sanitizeForFirestore(committed));
+          lastSyncedJsonRef.current = committedJson;
+          setData((prev) => {
+            // Only update state if transaction merged newer remote changes or bumped _rev
+            if (JSON.stringify(sanitizeForFirestore(prev)) === committedJson) {
+              return prev;
+            }
+            return committed;
+          });
+        })
+        .catch((err) => {
+          const code = (err as { code?: string })?.code;
+          if (code === 'permission-denied') {
+            setAppMode('unauthorized');
+          }
+        });
     }
   }, [data, appMode]);
 
@@ -194,6 +247,9 @@ export default function App() {
 
   const handleSignOut = async () => {
     localPreviewRequestedRef.current = false;
+    initialSnapshotReceivedRef.current = false;
+    setCoachSessionUnlocked(false);
+    setViewRole('student');
     setAuthBusy(true);
     setAuthError(null);
     try {
@@ -217,11 +273,11 @@ export default function App() {
     setAuthError(null);
     try {
       const initialData = choice === 'clean' ? createCleanData() : createDemoData();
-      // Preserve currently selected theme
       initialData.settings.theme = data.settings.theme;
-      lastSyncedJsonRef.current = JSON.stringify(sanitizeForFirestore(initialData));
-      await cloudStorageService.save(initialData);
-      setData(initialData);
+      const committed = await cloudStorageService.save(initialData, { forceReplace: true });
+      initialSnapshotReceivedRef.current = true;
+      lastSyncedJsonRef.current = JSON.stringify(sanitizeForFirestore(committed));
+      setData(committed);
       setAppMode('cloud');
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -240,19 +296,73 @@ export default function App() {
   };
 
   const handleUpdateData = (updater: (prev: AppData) => AppData) => {
-    setData((prev) => updater(prev));
+    setData((prev) => applyLocalMutationMeta(prev, updater(prev)));
   };
 
   const handleReplaceAllData = (next: AppData) => {
-    setData(next);
+    pendingForceReplaceRef.current = true;
+    setData((prev) => ({
+      ...next,
+      _rev: prev._rev ?? 0,
+      _updatedAt: new Date().toISOString(),
+      _deletedIds: [],
+    }));
   };
 
   const handleRoleSwitch = (nextRole: UserRole) => {
-    setData((prev) => ({ ...prev, role: nextRole }));
+    if (nextRole === 'student') {
+      setViewRole('student');
+      return;
+    }
+
+    // Switching to Ebeveyn / Koç requires PIN setup or verification in this browser tab
+    if (isCoachSessionUnlocked() && Boolean(data.settings.parentPinHash)) {
+      setViewRole('coach');
+      return;
+    }
+    setPinModalOpen(true);
   };
 
+  const handlePinSetupComplete = (creds: { parentPinHash: string; parentPinSalt: string }) => {
+    handleUpdateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        parentPinHash: creds.parentPinHash,
+        parentPinSalt: creds.parentPinSalt,
+      },
+    }));
+    setCoachSessionUnlocked(true);
+    setViewRole('coach');
+    setPinModalOpen(false);
+  };
+
+  const handlePinVerified = () => {
+    setCoachSessionUnlocked(true);
+    setViewRole('coach');
+    setPinModalOpen(false);
+  };
+
+  const handleLockCoachSession = () => {
+    setCoachSessionUnlocked(false);
+    setViewRole('student');
+  };
+
+  // Effective view data injects tab-local `viewRole` without leaking 'coach' into Firestore
+  const effectiveData = useMemo<AppData>(
+    () => ({
+      ...data,
+      role: viewRole,
+    }),
+    [data, viewRole]
+  );
+
   const handleExportJSON = () => {
-    const json = storageService.exportJSON(data);
+    const nowISO = new Date().toISOString();
+    const json = storageService.exportJSON({
+      ...data,
+      lastBackupAt: nowISO,
+    });
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -262,10 +372,20 @@ export default function App() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+
+    handleUpdateData((prev) => ({
+      ...prev,
+      lastBackupAt: nowISO,
+    }));
   };
 
   const daysToLgs = useMemo(
     () => getDaysToLgs(data.settings.lgsDate),
+    [data.settings.lgsDate]
+  );
+
+  const formattedLgsDate = useMemo(
+    () => formatTurkishLongDate(data.settings.lgsDate),
     [data.settings.lgsDate]
   );
 
@@ -405,11 +525,11 @@ export default function App() {
 
           {/* Middle Zone: Calm, non-pressuring LGS Countdown */}
           <div className="hidden md:flex items-center text-sm text-secondary font-mono tabular-nums whitespace-nowrap shrink-0">
-            11 Haziran 2028 LGS&apos;ye{' '}
+            {formattedLgsDate} LGS&apos;ye{' '}
             <strong className="mx-1 text-primary font-semibold">{daysToLgs}</strong> Gün
           </div>
 
-          {/* Right Zone: Single-click Role Switch + Mobile Settings Shortcut */}
+          {/* Right Zone: Single-click Role Switch (PIN protected for Coach) + Mobile Settings */}
           <div className="flex items-center gap-2 shrink-0">
             <div
               className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle"
@@ -420,7 +540,7 @@ export default function App() {
                 type="button"
                 onClick={() => handleRoleSwitch('student')}
                 className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  data.role === 'student'
+                  viewRole === 'student'
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
                 }`}
@@ -432,12 +552,16 @@ export default function App() {
                 type="button"
                 onClick={() => handleRoleSwitch('coach')}
                 className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  data.role === 'coach'
+                  viewRole === 'coach'
                     ? 'bg-surface text-primary shadow-xs'
                     : 'text-secondary hover:text-primary'
                 }`}
               >
-                <Users className="w-3.5 h-3.5 shrink-0" />
+                {viewRole === 'coach' ? (
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="hidden sm:inline">Ebeveyn / Koç</span>
                 <span className="sm:hidden">Koç</span>
               </button>
@@ -458,9 +582,38 @@ export default function App() {
           </div>
         </header>
 
+        {/* Prominent Offline / Local Mode Warning Banner */}
+        {appMode === 'local' && (
+          <div
+            role="status"
+            className="px-4 sm:px-6 lg:px-8 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-sm font-medium"
+            style={{
+              backgroundColor: 'var(--warning-soft)',
+              color: 'var(--warning)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Bulut bağlantısı yok — kayıtlar diğer cihazla senkronize edilmiyor.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSwitchToCloudLogin}
+              className="px-3 py-1 rounded-md text-xs sm:text-sm font-semibold border border-current hover:opacity-85 transition-opacity whitespace-nowrap"
+            >
+              Buluta Bağlan
+            </button>
+          </div>
+        )}
+
         {/* Mobile/Tablet quiet LGS countdown bar (non-sticky, flows with content) */}
         <div className="md:hidden px-4 py-2 bg-surface-muted/60 border-b border-subtle text-sm text-secondary font-mono tabular-nums flex items-center justify-between gap-2">
-          <span className="truncate">11 Haziran 2028 LGS&apos;ye {daysToLgs} Gün</span>
+          <span className="truncate">
+            {formattedLgsDate} LGS&apos;ye {daysToLgs} Gün
+          </span>
           {activeSeason && <span className="shrink-0">%{activeSeason.progressPct} Etap</span>}
         </div>
 
@@ -468,33 +621,37 @@ export default function App() {
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
           {activeTab === 'dashboard' && (
             <DashboardView
-              data={data}
+              data={effectiveData}
               onUpdateData={handleUpdateData}
               onNavigate={setActiveTab}
               onQuickExport={handleExportJSON}
             />
           )}
           {activeTab === 'study-log' && (
-            <StudyLogView data={data} onUpdateData={handleUpdateData} />
+            <StudyLogView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'planner' && (
-            <PlannerView data={data} onUpdateData={handleUpdateData} />
+            <PlannerView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'written-exams' && (
-            <WrittenExamsView data={data} onUpdateData={handleUpdateData} />
+            <WrittenExamsView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'mock-exams' && (
-            <MockExamsView data={data} onUpdateData={handleUpdateData} />
+            <MockExamsView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'arsenal' && (
-            <ArsenalView data={data} onUpdateData={handleUpdateData} />
+            <ArsenalView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'ai-coach' && (
-            <AiCoachView data={data} onUpdateData={handleUpdateData} />
+            <AiCoachView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              onNavigate={setActiveTab}
+            />
           )}
           {activeTab === 'settings' && (
             <SettingsView
-              data={data}
+              data={effectiveData}
               onUpdateData={handleUpdateData}
               onReplaceAllData={handleReplaceAllData}
               onExportJSON={handleExportJSON}
@@ -502,6 +659,8 @@ export default function App() {
               userEmail={firebaseUser?.email}
               onSignOut={handleSignOut}
               onSwitchToCloudLogin={handleSwitchToCloudLogin}
+              onRequestCoachUnlock={() => handleRoleSwitch('coach')}
+              onLockCoachSession={handleLockCoachSession}
             />
           )}
         </main>
@@ -530,6 +689,17 @@ export default function App() {
           );
         })}
       </nav>
+
+      {/* Parent / Coach PIN Modal */}
+      <ParentPinModal
+        isOpen={pinModalOpen}
+        mode={data.settings.parentPinHash ? 'verify' : 'setup'}
+        storedHash={data.settings.parentPinHash}
+        storedSalt={data.settings.parentPinSalt}
+        onClose={() => setPinModalOpen(false)}
+        onSetupComplete={handlePinSetupComplete}
+        onVerified={handlePinVerified}
+      />
     </div>
   );
 }

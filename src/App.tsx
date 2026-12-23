@@ -56,6 +56,7 @@ import { MockExamsView } from './components/MockExamsView';
 import { ArsenalView } from './components/ArsenalView';
 import { AiCoachView } from './components/AiCoachView';
 import { SettingsView } from './components/SettingsView';
+import { PeriodSummaryModal } from './components/PeriodSummaryModal';
 
 type AppMode = 'loading' | 'login' | 'unauthorized' | 'onboarding' | 'cloud' | 'local';
 
@@ -84,6 +85,7 @@ export default function App() {
       : 'student';
   });
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [periodSummaryOpen, setPeriodSummaryOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [appMode, setAppMode] = useState<AppMode>('loading');
@@ -476,7 +478,12 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-canvas text-primary flex">
+    <>
+      <div
+        className={`min-h-screen bg-canvas text-primary flex ${
+          periodSummaryOpen ? 'no-print' : ''
+        }`}
+      >
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[272px] lg:fixed lg:inset-y-0 bg-surface border-r border-subtle z-30">
         <div className="h-15 px-5 flex items-center gap-2.5 border-b border-subtle">
@@ -684,13 +691,18 @@ export default function App() {
               onUpdateData={handleUpdateData}
               onNavigate={setActiveTab}
               onQuickExport={handleExportJSON}
+              onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
             />
           )}
           {activeTab === 'study-log' && (
             <StudyLogView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'planner' && (
-            <PlannerView data={effectiveData} onUpdateData={handleUpdateData} />
+            <PlannerView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
+            />
           )}
           {activeTab === 'written-exams' && (
             <WrittenExamsView data={effectiveData} onUpdateData={handleUpdateData} />
@@ -759,6 +771,14 @@ export default function App() {
         onSetupComplete={handlePinSetupComplete}
         onVerified={handlePinVerified}
       />
-    </div>
+      </div>
+
+      {/* Single-Screen Period Summary Modal (Weekly / Monthly / Seasonal + Print A4) */}
+      <PeriodSummaryModal
+        isOpen={periodSummaryOpen}
+        data={effectiveData}
+        onClose={() => setPeriodSummaryOpen(false)}
+      />
+    </>
   );
 }

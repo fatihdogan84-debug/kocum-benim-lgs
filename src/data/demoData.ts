@@ -476,6 +476,28 @@ export function createDemoData(): AppData {
     ],
     coachChatHistory: [],
     arsenalCards: createSeedArsenalCards(true),
+    wrongReviews: [
+      {
+        id: 'wr-1',
+        lesson: 'Matematik',
+        topic: 'Rasyonel Sayılarda Çok Adımlı İşlemler',
+        rootCause: 'İşlem / Dikkat Hatası',
+        note: 'Parantez önündeki eksi işaretini dağıtırken son terimde işaret hatası yapıldı.',
+        addedDate: addDaysISO(today, -3),
+        nextReviewDate: today,
+        stage: 1,
+      },
+      {
+        id: 'wr-2',
+        lesson: 'Paragraf/Mantık',
+        topic: 'Olumsuz Soru Kökü ve Sözel Mantık Tablosu',
+        rootCause: 'Okuma / Paragraf Hatası',
+        note: 'Tablo olasılıklarını iki ayrı satırda yazmadan karar verildi.',
+        addedDate: addDaysISO(today, -5),
+        nextReviewDate: addDaysISO(today, 2),
+        stage: 2,
+      },
+    ],
   };
 }
 
@@ -525,6 +547,7 @@ export function createCleanData(
     coachObservations: [],
     coachChatHistory: [],
     arsenalCards: resetArsenalCards,
+    wrongReviews: [],
   };
 }
 

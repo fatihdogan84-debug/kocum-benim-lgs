@@ -25,6 +25,8 @@ import {
   Subject,
 } from '../types';
 import {
+  advanceWrongReviewRecord,
+  createWrongReviewRecord,
   ERROR_ROOT_CAUSES,
   evaluatePace,
   formatTRNumber,
@@ -37,6 +39,12 @@ import {
   SUBJECTS,
 } from '../utils/calculations';
 import { aiService } from '../services/aiService';
+import { SubjectBreakdownCard } from './SubjectBreakdownCard';
+import {
+  WrongReviewItemRow,
+  WrongReviewQuickModal,
+  WrongReviewQuickPrefill,
+} from './WrongReviewQuickModal';
 
 interface StudyLogViewProps {
   data: AppData;
@@ -99,6 +107,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
   // Filter state for history list
   const [historyFilterSubject, setHistoryFilterSubject] = useState<string>('Tümü');
   const [historySearch, setHistorySearch] = useState('');
+
+  // Lightweight Wrong Review quick-add & tracker state
+  const [wrongModalOpen, setWrongModalOpen] = useState(false);
+  const [wrongPrefill, setWrongPrefill] = useState<WrongReviewQuickPrefill | null>(null);
+  const [wrongFilter, setWrongFilter] = useState<'active' | 'done'>('active');
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -1291,6 +1304,113 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
         </div>
       )}
 
+      {/* Subject Pace & Volume Breakdown */}
+      <SubjectBreakdownCard
+        data={data}
+        defaultRange="30d"
+        title="Ders Bazlı Hız & Hacim Kırılımı"
+      />
+
+      {/* Lightweight Wrong Review Tracker (Without Crowding Sidebar) */}
+      {(() => {
+        const todayISO = getTodayISO();
+        const allReviews = data.wrongReviews || [];
+        const activeReviews = allReviews
+          .filter((r) => r.stage !== 'done')
+          .sort((a, b) => a.nextReviewDate.localeCompare(b.nextReviewDate));
+        const doneReviews = allReviews
+          .filter((r) => r.stage === 'done')
+          .sort((a, b) => (b.updatedAt || b.addedDate).localeCompare(a.updatedAt || a.addedDate));
+        const displayed = wrongFilter === 'active' ? activeReviews : doneReviews;
+
+        return (
+          <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-primary">Yanlış Tekrar Takibi</h2>
+                <p className="text-sm text-muted mt-0.5">
+                  Aşama 1 (+3 gün) → Aşama 2 (+7 gün) → Tamamlandı aralıklı tekrar listesi
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle">
+                  <button
+                    type="button"
+                    onClick={() => setWrongFilter('active')}
+                    className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-md transition-colors ${
+                      wrongFilter === 'active'
+                        ? 'bg-surface text-primary shadow-xs'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    Aktif ({activeReviews.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWrongFilter('done')}
+                    className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-md transition-colors ${
+                      wrongFilter === 'done'
+                        ? 'bg-surface text-primary shadow-xs'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    Tamamlanan ({doneReviews.length})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWrongPrefill({
+                      lesson: subject,
+                      topic: topic.trim() || undefined,
+                      rootCause: errorCauses[0] || 'İşlem / Dikkat Hatası',
+                    });
+                    setWrongModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs sm:text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  Yanlış Tekrar Ekle
+                </button>
+              </div>
+            </div>
+
+            {displayed.length === 0 ? (
+              <p className="py-4 text-sm text-muted text-center border-t border-subtle">
+                {wrongFilter === 'active'
+                  ? 'Aktif yanlış tekrar kaydı yok. Yukarıdan veya çalışma geçmişindeki yanlışlı kayıtlardan tek tıkla ekleyebilirsin.'
+                  : 'Henüz tamamlanmış yanlış tekrar kaydı bulunmuyor.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)] border-t border-subtle pt-1">
+                {displayed.map((review) => (
+                  <WrongReviewItemRow
+                    key={review.id}
+                    review={review}
+                    todayISO={todayISO}
+                    isCoach={isCoach}
+                    onAdvance={(id) =>
+                      onUpdateData((prev) => ({
+                        ...prev,
+                        wrongReviews: (prev.wrongReviews || []).map((r) =>
+                          r.id === id ? advanceWrongReviewRecord(r, todayISO) : r
+                        ),
+                      }))
+                    }
+                    onDelete={(id) =>
+                      onUpdateData((prev) => ({
+                        ...prev,
+                        wrongReviews: (prev.wrongReviews || []).filter((r) => r.id !== id),
+                      }))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
       {/* Study Log History Table/List */}
       <section className="bg-surface border border-subtle rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-subtle">
@@ -1403,6 +1523,25 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                         >
                           {formatTRNumber(pace.minPerQ, 2)} dk/soru · {pace.label}
                         </span>
+                      )}
+                      {log.wrong > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWrongPrefill({
+                              lesson: log.subject,
+                              topic: log.topic,
+                              rootCause: log.errorCauses[0] || 'İşlem / Dikkat Hatası',
+                              note: getStudyLogLessons(log).slice(0, 2).join(' · ') || log.note,
+                            });
+                            setWrongModalOpen(true);
+                          }}
+                          title="Bu çalışmadaki yanlışı tekrar listesine ekle"
+                          className="min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-subtle text-xs font-medium text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-accent" />
+                          <span>Tekrara Ekle</span>
+                        </button>
                       )}
                       <button
                         type="button"
@@ -1535,6 +1674,25 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           </div>
         </div>
       )}
+
+      <WrongReviewQuickModal
+        isOpen={wrongModalOpen}
+        prefill={wrongPrefill}
+        onClose={() => setWrongModalOpen(false)}
+        onSave={(payload) => {
+          const created = createWrongReviewRecord(payload);
+          onUpdateData((prev) => ({
+            ...prev,
+            wrongReviews: [created, ...(prev.wrongReviews || [])],
+          }));
+          setFormFeedback(
+            `"${created.topic}" yanlış tekrar listesine eklendi (1. tekrar: ${formatTurkishDate(
+              created.nextReviewDate
+            )}).`
+          );
+          window.setTimeout(() => setFormFeedback(null), 4000);
+        }}
+      />
     </div>
   );
 };

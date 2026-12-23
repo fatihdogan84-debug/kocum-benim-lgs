@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Edit3, Plus, Trash2, X } from 'lucide-react';
+import { Edit3, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   AppData,
   ErrorRootCause,
@@ -24,6 +24,7 @@ import {
 import {
   calculateBranchNet,
   calculateMockSummary,
+  createWrongReviewRecord,
   ERROR_ROOT_CAUSES,
   formatTRNumber,
   formatTurkishDate,
@@ -33,6 +34,11 @@ import {
   isPaceEligibleStudyLog,
   MOCK_BRANCHES,
 } from '../utils/calculations';
+import { SubjectBreakdownCard } from './SubjectBreakdownCard';
+import {
+  WrongReviewQuickModal,
+  WrongReviewQuickPrefill,
+} from './WrongReviewQuickModal';
 
 interface MockExamsViewProps {
   data: AppData;
@@ -75,6 +81,9 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     Partial<Record<ErrorRootCause, number>>
   >({});
   const [notes, setNotes] = useState('');
+  const [wrongModalOpen, setWrongModalOpen] = useState(false);
+  const [wrongPrefill, setWrongPrefill] = useState<WrongReviewQuickPrefill | null>(null);
+  const [wrongNotice, setWrongNotice] = useState<string | null>(null);
 
   const resetForm = () => {
     setEditingMockId(null);
@@ -339,15 +348,41 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             Deneme Sınavı ve Analiz
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={handleOpenNewForm}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          Yeni Deneme Ekle
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setWrongPrefill(null);
+              setWrongModalOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4 text-accent" />
+            Yanlış Tekrara Ekle
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenNewForm}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Yeni Deneme Ekle
+          </button>
+        </div>
       </div>
+
+      {wrongNotice && (
+        <div
+          className="px-4 py-3 rounded-xl border text-sm font-medium"
+          style={{
+            backgroundColor: 'var(--success-soft)',
+            color: 'var(--success)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          {wrongNotice}
+        </div>
+      )}
 
       {/* Add / Edit Mock Exam Form */}
       {showAddForm && (
@@ -887,6 +922,15 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         </section>
       </div>
 
+      {/* Subject Pace & Volume Breakdown (Combined Study + Timed Mock Branches) */}
+      <SubjectBreakdownCard
+        data={data}
+        defaultRange="all"
+        includeMocks
+        title="Ders Bazlı Hız & Hacim Kırılımı"
+        subtitle="Çalışma kayıtları ve süreli deneme branşlarına göre Sayısal/Sözel özetleri ve ders bazlı hız (dk/soru)"
+      />
+
       {/* Mock Exam History List */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
         <div className="flex items-center justify-between">
@@ -940,6 +984,28 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                           {summary.totalCorrect}D / {summary.totalWrong}Y / {summary.totalBlank}B
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const topCause = (
+                            Object.entries(exam.errorCauseCounts || {}) as Array<
+                              [ErrorRootCause, number]
+                            >
+                          ).sort((a, b) => (b[1] || 0) - (a[1] || 0))[0]?.[0];
+                          setWrongPrefill({
+                            lesson: 'Matematik',
+                            topic: '',
+                            rootCause: topCause || 'İşlem / Dikkat Hatası',
+                            note: `${exam.name} (${formatTurkishDate(exam.date)})`,
+                          });
+                          setWrongModalOpen(true);
+                        }}
+                        title="Bu denemeden yanlış tekrar kaydı ekle"
+                        className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[40px] rounded-lg border border-subtle text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        <span className="hidden md:inline">Tekrara Ekle</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleStartEditMock(exam)}
@@ -1002,6 +1068,25 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           </div>
         )}
       </section>
+
+      <WrongReviewQuickModal
+        isOpen={wrongModalOpen}
+        prefill={wrongPrefill}
+        onClose={() => setWrongModalOpen(false)}
+        onSave={(payload) => {
+          const created = createWrongReviewRecord(payload);
+          onUpdateData((prev) => ({
+            ...prev,
+            wrongReviews: [created, ...(prev.wrongReviews || [])],
+          }));
+          setWrongNotice(
+            `"${created.topic}" yanlış tekrar listesine eklendi (1. tekrar: ${formatTurkishDate(
+              created.nextReviewDate
+            )}).`
+          );
+          window.setTimeout(() => setWrongNotice(null), 4000);
+        }}
+      />
     </div>
   );
 };

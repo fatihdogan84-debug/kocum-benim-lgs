@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarRange,
   CheckCircle2,
   Circle,
   Coffee,
@@ -20,9 +21,14 @@ import {
 interface PlannerViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  onOpenPeriodSummary?: () => void;
 }
 
-export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) => {
+export const PlannerView: React.FC<PlannerViewProps> = ({
+  data,
+  onUpdateData,
+  onOpenPeriodSummary,
+}) => {
   const isCoach = data.role === 'coach';
   const [selectedDay, setSelectedDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
   const [title, setTitle] = useState('');
@@ -135,9 +141,21 @@ export const PlannerView: React.FC<PlannerViewProps> = ({ data, onUpdateData }) 
             Haftalık Planlayıcı ve Hedefler
           </h1>
         </div>
-        <div className="text-sm font-mono tabular-nums text-secondary">
-          Tamamlanan: <span className="font-bold text-primary">{completedCount}</span> /{' '}
-          {data.plannerTasks.length} görev
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="text-sm font-mono tabular-nums text-secondary">
+            Tamamlanan: <span className="font-bold text-primary">{completedCount}</span> /{' '}
+            {data.plannerTasks.length} görev
+          </div>
+          {onOpenPeriodSummary && (
+            <button
+              type="button"
+              onClick={onOpenPeriodSummary}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              <CalendarRange className="w-4 h-4 text-accent" />
+              Dönem Özeti
+            </button>
+          )}
         </div>
       </div>
 

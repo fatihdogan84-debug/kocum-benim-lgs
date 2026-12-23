@@ -172,6 +172,7 @@ export function isValidAppData(parsed: unknown): parsed is AppData {
   if (obj.plannerTasks !== undefined && !Array.isArray(obj.plannerTasks)) return false;
   if (obj.coachObservations !== undefined && !Array.isArray(obj.coachObservations)) return false;
   if (obj.arsenalCards !== undefined && !Array.isArray(obj.arsenalCards)) return false;
+  if (obj.wrongReviews !== undefined && !Array.isArray(obj.wrongReviews)) return false;
   if (
     obj.dailyCheckIns !== undefined &&
     (typeof obj.dailyCheckIns !== 'object' ||
@@ -276,6 +277,7 @@ export function normalizeAppData(parsed: AppData): AppData {
       ? parsed.coachChatHistory
       : [],
     arsenalCards: mergedArsenal,
+    wrongReviews: Array.isArray(parsed.wrongReviews) ? parsed.wrongReviews : [],
     _rev:
       typeof parsed._rev === 'number' && Number.isFinite(parsed._rev) && parsed._rev >= 0
         ? Math.floor(parsed._rev)
@@ -370,7 +372,8 @@ type IdCollectionKey =
   | 'mockExams'
   | 'coachObservations'
   | 'coachChatHistory'
-  | 'arsenalCards';
+  | 'arsenalCards'
+  | 'wrongReviews';
 
 const ID_COLLECTIONS: IdCollectionKey[] = [
   'studyLogs',
@@ -381,6 +384,7 @@ const ID_COLLECTIONS: IdCollectionKey[] = [
   'coachObservations',
   'coachChatHistory',
   'arsenalCards',
+  'wrongReviews',
 ];
 
 interface IdentifiableItem {
@@ -542,6 +546,7 @@ export function mergeAppDataForConflict(remote: AppData, local: AppData): AppDat
     coachObservations: mergeById(remote.coachObservations, local.coachObservations, deletedSet),
     coachChatHistory: mergeById(remote.coachChatHistory, local.coachChatHistory, deletedSet),
     arsenalCards: mergeById(remote.arsenalCards, local.arsenalCards, deletedSet),
+    wrongReviews: mergeById(remote.wrongReviews || [], local.wrongReviews || [], deletedSet),
     dailyCheckIns: mergedCheckIns,
     _deletedIds: mergedDeletedIds,
     ...(latestBackupAt ? { lastBackupAt: latestBackupAt } : {}),

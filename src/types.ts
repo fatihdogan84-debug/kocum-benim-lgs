@@ -239,6 +239,20 @@ export interface ArsenalCard {
   updatedAt?: string;
 }
 
+export type WrongReviewStage = 1 | 2 | 'done';
+
+export interface WrongReview {
+  id: string;
+  lesson: Subject;
+  topic: string;
+  rootCause: ErrorRootCause;
+  note?: string;
+  addedDate: string; // YYYY-MM-DD
+  nextReviewDate: string; // YYYY-MM-DD
+  stage: WrongReviewStage;
+  updatedAt?: string;
+}
+
 export interface MotivationQuote {
   id: string;
   text: string;
@@ -260,6 +274,7 @@ export interface AppData {
   coachObservations: CoachObservation[];
   coachChatHistory: ChatMessage[];
   arsenalCards: ArsenalCard[];
+  wrongReviews: WrongReview[];
   _rev?: number;
   _updatedAt?: string;
   _deletedIds?: string[];

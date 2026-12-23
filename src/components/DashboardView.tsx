@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
+  CalendarRange,
   Check,
   CheckCircle2,
   Circle,
@@ -35,6 +36,7 @@ import {
 } from '../types';
 import {
   addDaysISO,
+  advanceWrongReviewRecord,
   calculateWeeklyStreak,
   daysBetweenISO,
   formatTRNumber,
@@ -44,18 +46,22 @@ import {
   getBackupReminderStatus,
   getDayOfWeekKey,
   getExamPrepProgress,
+  getSubjectBadgeStyle,
   getTodayISO,
   isPaceEligibleStudyLog,
   toggleRestDayInAppData,
 } from '../utils/calculations';
 import { getDailyQuoteIndex, MOTIVATION_QUOTES } from '../data/motivationQuotes';
 import { aiService } from '../services/aiService';
+import { SubjectBreakdownCard } from './SubjectBreakdownCard';
+import { WrongReviewItemRow } from './WrongReviewQuickModal';
 
 interface DashboardViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   onNavigate: (tab: NavTab) => void;
   onQuickExport: () => void;
+  onOpenPeriodSummary?: () => void;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -78,6 +84,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateData,
   onNavigate,
   onQuickExport,
+  onOpenPeriodSummary,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
@@ -246,18 +253,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [data.studyLogs, data.readingLogs, todayISO]);
 
-  // Upcoming written exams within 14 days
-  const upcomingExams14d = useMemo(() => {
-    return data.writtenExams
+  // Upcoming written exams within 14 days + fallback next closest exam beyond 14 days (Europe/Istanbul)
+  const { upcomingExams14d, nextUpcomingExamBeyond14d } = useMemo(() => {
+    const allUpcoming = data.writtenExams
       .filter((e) => e.actualGrade === null || e.actualGrade === undefined)
       .map((e) => ({
         exam: e,
         daysLeft: daysBetweenISO(todayISO, e.date),
         progress: getExamPrepProgress(e),
       }))
-      .filter((item) => item.daysLeft >= 0 && item.daysLeft <= 14)
+      .filter((item) => item.daysLeft >= 0)
       .sort((a, b) => a.daysLeft - b.daysLeft);
+
+    const within14 = allUpcoming.filter((item) => item.daysLeft <= 14);
+    const nextBeyond =
+      within14.length === 0 ? allUpcoming.find((item) => item.daysLeft > 14) || null : null;
+
+    return {
+      upcomingExams14d: within14,
+      nextUpcomingExamBeyond14d: nextBeyond,
+    };
   }, [data.writtenExams, todayISO]);
+
+  // Due or overdue wrong-review items (Europe/Istanbul)
+  const dueWrongReviews = useMemo(() => {
+    return (data.wrongReviews || [])
+      .filter((r) => r.stage !== 'done' && r.nextReviewDate <= todayISO)
+      .sort((a, b) => a.nextReviewDate.localeCompare(b.nextReviewDate));
+  }, [data.wrongReviews, todayISO]);
+
+  const handleAdvanceWrongReview = (id: string) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      wrongReviews: (prev.wrongReviews || []).map((r) =>
+        r.id === id ? advanceWrongReviewRecord(r, todayISO) : r
+      ),
+    }));
+  };
+
+  const handleDeleteWrongReview = (id: string) => {
+    const removed = (data.wrongReviews || []).find((r) => r.id === id);
+    const removedIdx = (data.wrongReviews || []).findIndex((r) => r.id === id);
+    onUpdateData((prev) => ({
+      ...prev,
+      wrongReviews: (prev.wrongReviews || []).filter((r) => r.id !== id),
+    }));
+    if (removed) {
+      triggerUndoToast('Yanlış tekrar kaydı silindi.', () => {
+        onUpdateData((prev) => {
+          if ((prev.wrongReviews || []).some((r) => r.id === removed.id)) return prev;
+          const next = [...(prev.wrongReviews || [])];
+          const insertAt = Math.min(Math.max(0, removedIdx), next.length);
+          next.splice(insertAt, 0, removed);
+          return { ...prev, wrongReviews: next };
+        });
+      });
+    }
+  };
 
   const handleSetEnergy = (level: number) => {
     onUpdateData((prev) => ({
@@ -463,12 +515,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenPeriodSummary && (
+            <button
+              type="button"
+              onClick={onOpenPeriodSummary}
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+            >
+              <CalendarRange className="w-4 h-4 text-accent" />
+              Dönem Özeti
+            </button>
+          )}
           {isCoach ? (
             <>
               <button
                 type="button"
                 onClick={onQuickExport}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-base font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" />
                 JSON Yedek Al
@@ -476,7 +538,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('planner')}
-                className="inline-flex items-center gap-2 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
               >
                 Programı Düzenle
                 <ArrowRight className="w-4 h-4" />
@@ -486,7 +548,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('study-log')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               Hızlı Çalışma Kaydı
@@ -762,7 +824,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </section>
 
-          {/* Upcoming Written Exams Mini Card (Next 14 Days) */}
+          {/* Compact "Bugün Tekrar Bekleyenler" Card (Shown whenever due/overdue wrong reviews exist) */}
+          {dueWrongReviews.length > 0 && (
+            <section className="bg-surface border border-subtle rounded-xl p-6 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <RotateCcw className="w-4 h-4 text-accent shrink-0" />
+                    <h3 className="text-lg font-bold text-primary">
+                      Bugün Tekrar Bekleyenler
+                    </h3>
+                  </div>
+                  <p className="text-sm text-muted mt-0.5">
+                    Aralıklı tekrar takviminde bugün vadesi gelen veya geciken yanlış sorular
+                  </p>
+                </div>
+                <span
+                  className="px-2.5 py-1 rounded-md text-xs font-mono font-semibold shrink-0"
+                  style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                >
+                  {dueWrongReviews.length} kayıt
+                </span>
+              </div>
+
+              <div className="divide-y divide-[var(--border-subtle)] border-t border-subtle pt-2">
+                {dueWrongReviews.map((review) => (
+                  <WrongReviewItemRow
+                    key={review.id}
+                    review={review}
+                    todayISO={todayISO}
+                    isCoach={isCoach}
+                    onAdvance={handleAdvanceWrongReview}
+                    onDelete={handleDeleteWrongReview}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Upcoming Written Exams Mini Card (Next 14 Days + Urgency Badges + Next Exam Fallback) */}
           <section className="bg-surface border border-subtle rounded-xl p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -770,7 +870,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Yaklaşan Okul Yazılıları (14 Gün)
                 </h3>
                 <p className="text-sm text-muted mt-0.5">
-                  Sınav tarihi yaklaşan dersler ve yazılı çalışma programı ilerlemesi
+                  Sabit hedef 100 · Türkiye saati (Europe/Istanbul) geri sayımı ve hazırlık oranı
                 </p>
               </div>
               <button
@@ -783,56 +883,133 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {upcomingExams14d.length === 0 ? (
-              <div className="mt-4 py-6 text-center border-t border-subtle">
-                <p className="text-base text-secondary">
-                  Önümüzdeki 14 gün içinde kayıtlı okul yazılısı bulunmuyor.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('written-exams')}
-                  className="mt-3 px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
-                >
-                  Yazılı Takvimine Ekle
-                </button>
+              <div className="mt-4 pt-4 border-t border-subtle space-y-3">
+                {nextUpcomingExamBeyond14d ? (
+                  <div className="p-3.5 rounded-xl bg-canvas border border-subtle flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="text-xs font-medium text-muted">En yakın yazılı:</span>
+                      <span
+                        className="px-2 py-0.5 rounded-md text-xs font-semibold border"
+                        style={{
+                          backgroundColor: getSubjectBadgeStyle(
+                            nextUpcomingExamBeyond14d.exam.subject
+                          ).bg,
+                          color: getSubjectBadgeStyle(
+                            nextUpcomingExamBeyond14d.exam.subject
+                          ).text,
+                          borderColor: getSubjectBadgeStyle(
+                            nextUpcomingExamBeyond14d.exam.subject
+                          ).border,
+                        }}
+                      >
+                        {nextUpcomingExamBeyond14d.exam.subject}
+                      </span>
+                      <span className="font-semibold text-primary truncate">
+                        {nextUpcomingExamBeyond14d.exam.examName}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-xs shrink-0">
+                      <span className="text-muted">
+                        {formatTurkishDate(nextUpcomingExamBeyond14d.exam.date)}
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded font-semibold"
+                        style={{ backgroundColor: 'var(--info-soft)', color: 'var(--info)' }}
+                      >
+                        {nextUpcomingExamBeyond14d.daysLeft} gün kaldı
+                      </span>
+                      <span className="text-secondary font-semibold">
+                        Hedef 100 · %{nextUpcomingExamBeyond14d.progress}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-4 text-center">
+                    <p className="text-base text-secondary">
+                      Önümüzdeki 14 gün içinde kayıtlı okul yazılısı bulunmuyor.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('written-exams')}
+                      className="mt-3 px-4 py-2 min-h-[40px] text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
+                    >
+                      Yazılı Takvimine Ekle
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mt-4 divide-y divide-[var(--border-subtle)]">
-                {upcomingExams14d.map(({ exam, daysLeft, progress }) => (
-                  <div key={exam.id} className="py-4 first:pt-2 last:pb-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-base font-semibold text-primary">
-                          {exam.subject} — {exam.examName}
+                {upcomingExams14d.map(({ exam, daysLeft, progress }) => {
+                  const subjBadge = getSubjectBadgeStyle(exam.subject);
+                  const urgencyStyle: React.CSSProperties =
+                    daysLeft === 0
+                      ? { backgroundColor: 'rgba(220, 38, 38, 0.14)', color: '#dc2626' }
+                      : daysLeft <= 3
+                      ? { backgroundColor: 'rgba(234, 88, 12, 0.14)', color: '#ea580c' }
+                      : daysLeft <= 7
+                      ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                      : { backgroundColor: 'var(--info-soft)', color: 'var(--info)' };
+                  const urgencyText =
+                    daysLeft === 0 ? 'Bugün!' : `${daysLeft} gün kaldı`;
+
+                  return (
+                    <div key={exam.id} className="py-4 first:pt-2 last:pb-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className="px-2 py-0.5 rounded-md text-xs font-semibold border"
+                              style={{
+                                backgroundColor: subjBadge.bg,
+                                color: subjBadge.text,
+                                borderColor: subjBadge.border,
+                              }}
+                            >
+                              {exam.subject}
+                            </span>
+                            <span className="text-base font-semibold text-primary">
+                              {exam.examName}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-muted mt-1.5 font-mono tabular-nums">
+                            <span>{formatTurkishDate(exam.date)}</span>
+                            <span
+                              style={urgencyStyle}
+                              className="px-2 py-0.5 rounded-md font-sans font-semibold text-xs"
+                            >
+                              {urgencyText}
+                            </span>
+                            <span className="font-sans text-secondary font-medium">
+                              Hedef: 100
+                            </span>
+                          </div>
                         </div>
-                        <div className="text-sm text-muted mt-0.5 font-mono tabular-nums">
-                          {formatTurkishDate(exam.date)} ·{' '}
-                          <span
-                            style={{
-                              color: daysLeft <= 4 ? 'var(--warning)' : 'var(--accent-text)',
-                            }}
-                            className="font-semibold"
-                          >
-                            {daysLeft === 0 ? 'Bugün' : `${daysLeft} gün kaldı`}
-                          </span>{' '}
-                          · Öncelik: {exam.priority}
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div className="text-base font-semibold text-primary">%{progress}</div>
+                          <div className="text-xs text-muted">hazırlık</div>
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums">
-                        <div className="text-base font-semibold text-primary">%{progress}</div>
-                        <div className="text-sm text-muted">hazırlık</div>
+                      <div className="mt-2.5 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-accent transition-all"
+                          style={{ width: `${progress}%` }}
+                        />
                       </div>
                     </div>
-                    <div className="mt-2.5 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-accent transition-all"
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
+
+          {/* Compact Subject Pace & Volume Breakdown */}
+          <SubjectBreakdownCard
+            data={data}
+            defaultRange="7d"
+            compact
+            title="Ders Bazlı Hız & Hacim Kırılımı"
+          />
 
           {/* Coach Observation Notes (Prominent in Coach Mode, Readable in Student Mode) */}
           {(isCoach || data.coachObservations.length > 0) && (

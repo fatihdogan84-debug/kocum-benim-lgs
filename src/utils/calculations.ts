@@ -6,11 +6,11 @@ import {
   MockBranchResult,
   MockExam,
   Season,
+  StudyLog,
   Subject,
+  WrongReview,
   WrittenExam,
 } from '../types';
-
-import { StudyLog } from '../types';
 
 export const SUBJECTS: Subject[] = [
   'Matematik',
@@ -842,3 +842,314 @@ export function buildAnonymizedCoachContext(data: AppData) {
     recentEnergyLevels: recentEnergies,
   };
 }
+
+export const SAYISAL_SUBJECTS: Subject[] = ['Matematik', 'Fen Bilimleri'];
+export const SOZEL_SUBJECTS: Subject[] = [
+  'Türkçe',
+  'Sosyal Bilgiler / İnkılap',
+  'Din Kültürü',
+  'İngilizce',
+];
+
+export interface SubjectBreakdownRow {
+  subject: Subject;
+  totalMinutes: number;
+  paceMinutes: number;
+  totalQuestions: number;
+  paceQuestions: number;
+  correct: number;
+  wrong: number;
+  avgPace: number | null;
+  targetPace: number;
+  paceEval: PaceEvaluation | null;
+  accuracyPct: number | null;
+}
+
+export interface SubjectGroupSummary {
+  label: string;
+  subjectsLabel: string;
+  totalMinutes: number;
+  paceMinutes: number;
+  totalQuestions: number;
+  paceQuestions: number;
+  avgPace: number | null;
+  weightedTargetPace: number | null;
+  paceStatus: PaceBandStatus | null;
+}
+
+export interface SubjectBreakdownResult {
+  sayisal: SubjectGroupSummary;
+  sozel: SubjectGroupSummary;
+  rows: SubjectBreakdownRow[];
+  totalMinutes: number;
+  totalQuestions: number;
+}
+
+function mapMockBranchToSubject(branch: MockBranch): Subject {
+  if (branch === 'İnkılap / Sosyal') return 'Sosyal Bilgiler / İnkılap';
+  return branch;
+}
+
+/**
+ * Computes Sayısal (Matematik + Fen), Sözel (Türkçe + Sosyal/İnkılap + Din + İngilizce),
+ * and per-subject duration, solved question volume, average dk/soru, and target pace status.
+ * Non-question logs (e.g. Yazılı Hazırlık, Konu Tekrarı, or Almanca with 0 questions)
+ * contribute to totalMinutes ONLY and never distort dk/soru pace or trigger slow warnings.
+ */
+export function calculateSubjectBreakdown(
+  studyLogs: StudyLog[],
+  mockExams: MockExam[],
+  paceTargets: Record<Subject, number> = DEFAULT_PACE_TARGETS,
+  options?: {
+    startISO?: string;
+    endISO?: string;
+    includeMocks?: boolean;
+  }
+): SubjectBreakdownResult {
+  const startISO = options?.startISO;
+  const endISO = options?.endISO;
+  const includeMocks = options?.includeMocks ?? false;
+
+  const map = new Map<
+    Subject,
+    {
+      totalMinutes: number;
+      paceMinutes: number;
+      totalQuestions: number;
+      paceQuestions: number;
+      correct: number;
+      wrong: number;
+    }
+  >();
+
+  const ensure = (subject: Subject) => {
+    let entry = map.get(subject);
+    if (!entry) {
+      entry = {
+        totalMinutes: 0,
+        paceMinutes: 0,
+        totalQuestions: 0,
+        paceQuestions: 0,
+        correct: 0,
+        wrong: 0,
+      };
+      map.set(subject, entry);
+    }
+    return entry;
+  };
+
+  for (const log of studyLogs) {
+    if (startISO && log.date < startISO) continue;
+    if (endISO && log.date > endISO) continue;
+    const entry = ensure(log.subject);
+    entry.totalMinutes += Math.max(0, Number(log.durationMinutes) || 0);
+    if (isPaceEligibleStudyLog(log)) {
+      entry.paceMinutes += log.durationMinutes;
+      entry.totalQuestions += log.totalQuestions;
+      entry.paceQuestions += log.totalQuestions;
+      entry.correct += log.correct;
+      entry.wrong += log.wrong;
+    } else if (log.totalQuestions > 0) {
+      entry.totalQuestions += log.totalQuestions;
+    }
+  }
+
+  if (includeMocks) {
+    for (const exam of mockExams) {
+      if (startISO && exam.date < startISO) continue;
+      if (endISO && exam.date > endISO) continue;
+      for (const b of exam.branches) {
+        const qCount = b.correct + b.wrong + b.blank;
+        const mins = Number(b.durationMinutes) || 0;
+        if (qCount <= 0 && mins <= 0) continue;
+        const subj = mapMockBranchToSubject(b.branch);
+        const entry = ensure(subj);
+        if (mins > 0) entry.totalMinutes += mins;
+        if (qCount > 0) entry.totalQuestions += qCount;
+        if (qCount > 0 && mins > 0) {
+          entry.paceMinutes += mins;
+          entry.paceQuestions += qCount;
+          entry.correct += b.correct;
+          entry.wrong += b.wrong;
+        }
+      }
+    }
+  }
+
+  const rows: SubjectBreakdownRow[] = [];
+  for (const subject of SUBJECTS) {
+    const entry = map.get(subject);
+    if (!entry || (entry.totalMinutes <= 0 && entry.totalQuestions <= 0)) continue;
+    const targetPace = paceTargets[subject] ?? DEFAULT_PACE_TARGETS[subject] ?? 1.2;
+    const paceEval =
+      entry.paceQuestions > 0 && entry.paceMinutes > 0
+        ? evaluatePace(entry.paceMinutes, entry.paceQuestions, subject, paceTargets)
+        : null;
+    rows.push({
+      subject,
+      totalMinutes: entry.totalMinutes,
+      paceMinutes: entry.paceMinutes,
+      totalQuestions: entry.totalQuestions,
+      paceQuestions: entry.paceQuestions,
+      correct: entry.correct,
+      wrong: entry.wrong,
+      avgPace: paceEval ? Math.round(paceEval.minPerQ * 100) / 100 : null,
+      targetPace,
+      paceEval,
+      accuracyPct:
+        entry.paceQuestions > 0 ? Math.round((entry.correct / entry.paceQuestions) * 100) : null,
+    });
+  }
+
+  rows.sort((a, b) => b.totalMinutes - a.totalMinutes || b.totalQuestions - a.totalQuestions);
+
+  const buildGroup = (
+    label: string,
+    subjectsLabel: string,
+    groupSubjects: Subject[]
+  ): SubjectGroupSummary => {
+    let totalMinutes = 0;
+    let paceMinutes = 0;
+    let totalQuestions = 0;
+    let paceQuestions = 0;
+    let weightedTargetSum = 0;
+
+    for (const s of groupSubjects) {
+      const entry = map.get(s);
+      if (!entry) continue;
+      totalMinutes += entry.totalMinutes;
+      paceMinutes += entry.paceMinutes;
+      totalQuestions += entry.totalQuestions;
+      paceQuestions += entry.paceQuestions;
+      if (entry.paceQuestions > 0) {
+        weightedTargetSum +=
+          entry.paceQuestions * (paceTargets[s] ?? DEFAULT_PACE_TARGETS[s] ?? 1.2);
+      }
+    }
+
+    const avgPace =
+      paceQuestions > 0 && paceMinutes > 0
+        ? Math.round((paceMinutes / paceQuestions) * 100) / 100
+        : null;
+    const weightedTargetPace =
+      paceQuestions > 0 ? Math.round((weightedTargetSum / paceQuestions) * 100) / 100 : null;
+
+    let paceStatus: PaceBandStatus | null = null;
+    if (avgPace !== null && weightedTargetPace !== null && weightedTargetPace > 0) {
+      if (avgPace > weightedTargetPace * 1.2) paceStatus = 'slow';
+      else if (avgPace < weightedTargetPace * 0.7) paceStatus = 'fast';
+      else paceStatus = 'target';
+    }
+
+    return {
+      label,
+      subjectsLabel,
+      totalMinutes,
+      paceMinutes,
+      totalQuestions,
+      paceQuestions,
+      avgPace,
+      weightedTargetPace,
+      paceStatus,
+    };
+  };
+
+  return {
+    sayisal: buildGroup('Sayısal', 'Matematik + Fen Bilimleri', SAYISAL_SUBJECTS),
+    sozel: buildGroup(
+      'Sözel',
+      'Türkçe + Sosyal/İnkılap + Din + İngilizce',
+      SOZEL_SUBJECTS
+    ),
+    rows,
+    totalMinutes: rows.reduce((sum, r) => sum + r.totalMinutes, 0),
+    totalQuestions: rows.reduce((sum, r) => sum + r.totalQuestions, 0),
+  };
+}
+
+/**
+ * Creates a lightweight WrongReview record at stage 1 (+3 days in Europe/Istanbul).
+ */
+export function createWrongReviewRecord(params: {
+  lesson: Subject;
+  topic: string;
+  rootCause: ErrorRootCause;
+  note?: string;
+  addedDate?: string;
+}): WrongReview {
+  const added = params.addedDate || getTodayISO();
+  return {
+    id: `wr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    lesson: params.lesson,
+    topic: params.topic.trim(),
+    rootCause: params.rootCause,
+    ...(params.note && params.note.trim() ? { note: params.note.trim() } : {}),
+    addedDate: added,
+    nextReviewDate: addDaysISO(added, 3),
+    stage: 1,
+  };
+}
+
+/**
+ * Advances a WrongReview record:
+ * stage 1 (+3g) -> stage 2 (+7g from today)
+ * stage 2 (+7g) -> 'done' (Tamamlandı)
+ */
+export function advanceWrongReviewRecord(
+  review: WrongReview,
+  todayISO = getTodayISO()
+): WrongReview {
+  if (review.stage === 1) {
+    return {
+      ...review,
+      stage: 2,
+      nextReviewDate: addDaysISO(todayISO, 7),
+    };
+  }
+  return {
+    ...review,
+    stage: 'done',
+  };
+}
+
+const TURKISH_MONTH_NAMES = [
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
+];
+
+/**
+ * Converts YYYY-MM into inclusive Istanbul ISO start/end dates and Turkish month label.
+ */
+export function getMonthDateRange(yearMonth: string): {
+  startISO: string;
+  endISO: string;
+  label: string;
+} {
+  const match = /^(\d{4})-(\d{2})$/.exec((yearMonth || '').trim());
+  if (!match) {
+    const today = getTodayISO();
+    return getMonthDateRange(today.slice(0, 7));
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const mm = String(m).padStart(2, '0');
+  const dd = String(lastDay).padStart(2, '0');
+  const monthLabel = TURKISH_MONTH_NAMES[m - 1] || mm;
+  return {
+    startISO: `${y}-${mm}-01`,
+    endISO: `${y}-${mm}-${dd}`,
+    label: `${monthLabel} ${y}`,
+  };
+}
+

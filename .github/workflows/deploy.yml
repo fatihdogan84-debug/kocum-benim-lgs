@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 22
       - name: Paketleri yükle
-        run: npm install
+        run: npm install --legacy-peer-deps
       - name: Derle
         run: npm run build
       - name: Pages paketini yükle

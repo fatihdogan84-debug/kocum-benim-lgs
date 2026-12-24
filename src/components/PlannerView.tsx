@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  BookMarked,
   CalendarRange,
   CheckCircle2,
   Circle,
@@ -7,27 +9,51 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { AppData, DayOfWeekKey, PlannerTask, Subject } from '../types';
+import {
+  AppData,
+  DayOfWeekKey,
+  PlannerTask,
+  QuestionBankBook,
+  QuestionBankProgressEntry,
+  Subject,
+} from '../types';
 import {
   addDaysISO,
   DAYS_OF_WEEK,
+  formatTurkishShortDate,
   getCurrentWeekDays,
   getSubjectBadgeStyle,
   getTodayISO,
   SUBJECTS,
   toggleRestDayInAppData,
 } from '../utils/calculations';
+import {
+  applyBookMetaOverrides,
+  loadCachedCatalog,
+  loadHybridCatalog,
+} from '../services/questionBankService';
+import {
+  buildTestLookup,
+  findBestNextAvailableDate,
+  QuestionBankTestMeta,
+  syncClearOrLegacyTestsInAppData,
+  syncRescheduleAssignedTestInAppData,
+  syncSolveTestInAppData,
+} from '../services/questionBankSync';
+import { QuestionBankSolveModal } from './QuestionBankSolveModal';
 
 interface PlannerViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   onOpenPeriodSummary?: () => void;
+  isCloudMode?: boolean;
 }
 
 export const PlannerView: React.FC<PlannerViewProps> = ({
   data,
   onUpdateData,
   onOpenPeriodSummary,
+  isCloudMode = false,
 }) => {
   const isCoach = data.role === 'coach';
   const [selectedDay, setSelectedDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
@@ -37,6 +63,37 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [estimatedMinutes, setEstimatedMinutes] = useState<number>(30);
   const [targetQuestions, setTargetQuestions] = useState<number>(0);
   const [isWrittenPrep, setIsWrittenPrep] = useState(false);
+  const [plannerNotice, setPlannerNotice] = useState<string | null>(null);
+
+  // Cached + hybrid Question Bank catalog for linked tasks
+  const [rawCatalogBooks, setRawCatalogBooks] = useState<QuestionBankBook[]>(() =>
+    loadCachedCatalog()
+  );
+  const [solveTarget, setSolveTarget] = useState<QuestionBankTestMeta | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadHybridCatalog(isCloudMode)
+      .then((res) => {
+        if (active) setRawCatalogBooks(res.books);
+      })
+      .catch(() => {
+        // Keep cached catalog gracefully
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCloudMode]);
+
+  const catalogBooks = useMemo(
+    () => rawCatalogBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),
+    [rawCatalogBooks, data.bookMetaOverrides]
+  );
+  const testLookup = useMemo(() => buildTestLookup(catalogBooks), [catalogBooks]);
+  const archivedSet = useMemo(
+    () => new Set(data.archivedBookIds || []),
+    [data.archivedBookIds]
+  );
 
   const todayISO = getTodayISO();
 
@@ -88,7 +145,62 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     setIsWrittenPrep(false);
   };
 
+  const currentWeekDays = useMemo(() => getCurrentWeekDays(todayISO), [todayISO]);
+
+  const resolveTaskTestMeta = (task: PlannerTask): QuestionBankTestMeta | null => {
+    if (!task.sourceTestId) return null;
+    const found = testLookup.get(task.sourceTestId);
+    if (found) return found;
+    // Fallback synthetic meta if catalog book was deleted or not loaded yet
+    return {
+      book: {
+        id: 'linked-book',
+        name: task.subject,
+        lesson: task.subject,
+        grade: 7,
+        level: 'Orta',
+        units: [],
+        updatedAt: new Date().toISOString(),
+      },
+      unitName: '',
+      test: {
+        id: task.sourceTestId,
+        name: task.title,
+        questionCount: Math.max(1, task.targetQuestions || 10),
+      },
+    };
+  };
+
   const handleToggleTask = (id: string) => {
+    const task = data.plannerTasks.find((t) => t.id === id);
+    if (!task) return;
+
+    if (task.sourceTestId) {
+      const meta = resolveTaskTestMeta(task);
+      if (!task.completed && meta) {
+        // Open Solve Modal directly when completing a Question Bank linked task
+        setSolveTarget(meta);
+        return;
+      }
+      // Reverting a completed linked task is Coach-only (removes linked StudyLog cleanly)
+      if (task.completed) {
+        if (!isCoach) return;
+        const targetISO =
+          task.scheduledDate ||
+          data.questionBankProgress?.[task.sourceTestId]?.at ||
+          todayISO;
+        onUpdateData((prev) =>
+          syncRescheduleAssignedTestInAppData(
+            prev,
+            task.sourceTestId!,
+            targetISO,
+            testLookup.get(task.sourceTestId!)
+          )
+        );
+        return;
+      }
+    }
+
     onUpdateData((prev) => ({
       ...prev,
       plannerTasks: prev.plannerTasks.map((t) =>
@@ -97,7 +209,31 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     }));
   };
 
+  const handleConfirmLinkedSolve = (testId: string, entry: QuestionBankProgressEntry) => {
+    const meta = solveTarget;
+    if (!meta || meta.test.id !== testId) return;
+    onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
+    setPlannerNotice(`"${meta.test.name}" çözüldü olarak kaydedildi ve çalışma geçmişine işlendi.`);
+    window.setTimeout(() => setPlannerNotice(null), 4000);
+  };
+
   const handleMoveTaskDay = (id: string, nextDay: DayOfWeekKey | 'pool') => {
+    const task = data.plannerTasks.find((t) => t.id === id);
+    if (task?.sourceTestId) {
+      if (!isCoach || nextDay === 'pool') return;
+      const matched = currentWeekDays.find((w) => w.dayKey === nextDay);
+      const targetISO = matched ? matched.dateISO : todayISO;
+      onUpdateData((prev) =>
+        syncRescheduleAssignedTestInAppData(
+          prev,
+          task.sourceTestId!,
+          targetISO,
+          testLookup.get(task.sourceTestId!)
+        )
+      );
+      return;
+    }
+
     onUpdateData((prev) => ({
       ...prev,
       plannerTasks: prev.plannerTasks.map((t) =>
@@ -106,14 +242,48 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     }));
   };
 
+  const handleSmartRescheduleTask = (task: PlannerTask) => {
+    if (!isCoach || !task.sourceTestId) return;
+    const fromISO =
+      task.scheduledDate ||
+      data.questionBankProgress?.[task.sourceTestId]?.at ||
+      todayISO;
+    const best = findBestNextAvailableDate(
+      data,
+      fromISO,
+      testLookup,
+      archivedSet,
+      task.sourceTestId,
+      todayISO
+    );
+    onUpdateData((prev) =>
+      syncRescheduleAssignedTestInAppData(
+        prev,
+        task.sourceTestId!,
+        best.dateISO,
+        testLookup.get(task.sourceTestId!)
+      )
+    );
+    setPlannerNotice(`${best.formattedLabel} gününe kaydırıldı.`);
+    window.setTimeout(() => setPlannerNotice(null), 4500);
+  };
+
   const handleDeleteTask = (id: string) => {
+    const task = data.plannerTasks.find((t) => t.id === id);
+    if (task?.sourceTestId) {
+      if (!isCoach) return;
+      // Clean up linked progress -> 'unsolved' (never delete key) and remove task (_deletedIds)
+      onUpdateData((prev) =>
+        syncClearOrLegacyTestsInAppData(prev, [task.sourceTestId!], 'unsolved')
+      );
+      return;
+    }
+
     onUpdateData((prev) => ({
       ...prev,
       plannerTasks: prev.plannerTasks.filter((t) => t.id !== id),
     }));
   };
-
-  const currentWeekDays = useMemo(() => getCurrentWeekDays(todayISO), [todayISO]);
 
   const handleToggleRestDay = (day: DayOfWeekKey) => {
     const matched = currentWeekDays.find((w) => w.dayKey === day);
@@ -158,6 +328,27 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           )}
         </div>
       </div>
+
+      {plannerNotice && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-xl border text-sm font-medium flex items-center justify-between gap-3"
+          style={{
+            backgroundColor: 'var(--info-soft)',
+            borderColor: 'var(--info)',
+            color: 'var(--info)',
+          }}
+        >
+          <span>{plannerNotice}</span>
+          <button
+            type="button"
+            onClick={() => setPlannerNotice(null)}
+            className="text-xs underline shrink-0"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
 
       {/* Weekly Target Progress Bars */}
       <section className="bg-surface border border-subtle rounded-xl p-6">
@@ -462,6 +653,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             </span>
                           );
                         })()}
+                        {task.sourceTestId && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                            <BookMarked className="w-3 h-3 shrink-0" />
+                            <span>Soru Bankası</span>
+                            {task.scheduledDate && (
+                              <span className="font-mono opacity-80">
+                                · {formatTurkishShortDate(task.scheduledDate)}
+                              </span>
+                            )}
+                          </span>
+                        )}
                         {task.estimatedMinutes && (
                           <>
                             <span>·</span>
@@ -489,28 +691,44 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                    <select
-                      aria-label="Görev gününü değiştir"
-                      value={task.day}
-                      onChange={(e) =>
-                        handleMoveTaskDay(task.id, e.target.value as DayOfWeekKey | 'pool')
-                      }
-                      className="px-2.5 py-1.5 text-sm rounded-md border border-subtle bg-canvas text-secondary"
-                    >
-                      <option value="pool">Havuz</option>
-                      {DAYS_OF_WEEK.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                    {isCoach && task.sourceTestId && !task.completed && (
+                      <button
+                        type="button"
+                        onClick={() => handleSmartRescheduleTask(task)}
+                        title="Mola günü olmayan en uygun ertesi güne kaydır"
+                        className="min-h-[40px] px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
+                        <span>Ertesi Boş Güne Kaydır</span>
+                      </button>
+                    )}
+
+                    {/* Student cannot change date of Question Bank linked tasks */}
+                    {(!task.sourceTestId || isCoach) && (
+                      <select
+                        aria-label="Görev gününü değiştir"
+                        value={task.day}
+                        onChange={(e) =>
+                          handleMoveTaskDay(task.id, e.target.value as DayOfWeekKey | 'pool')
+                        }
+                        className="min-h-[40px] px-2.5 py-1.5 text-sm rounded-md border border-subtle bg-canvas text-secondary"
+                      >
+                        {!task.sourceTestId && <option value="pool">Havuz</option>}
+                        {DAYS_OF_WEEK.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
                     {isCoach && (
                       <button
                         type="button"
                         onClick={() => handleDeleteTask(task.id)}
                         aria-label="Görevi sil"
-                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                        className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -634,6 +852,19 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           </section>
         </aside>
       </div>
+
+      {/* Solve Modal triggered when completing a Question Bank linked task from Weekly Planner */}
+      <QuestionBankSolveModal
+        isOpen={Boolean(solveTarget)}
+        book={solveTarget?.book || null}
+        unitName={solveTarget?.unitName || ''}
+        test={solveTarget?.test || null}
+        existingEntry={
+          solveTarget ? data.questionBankProgress?.[solveTarget.test.id] : undefined
+        }
+        onClose={() => setSolveTarget(null)}
+        onConfirm={handleConfirmLinkedSolve}
+      />
     </div>
   );
 };

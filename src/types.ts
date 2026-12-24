@@ -83,6 +83,7 @@ export interface StudyLog {
   lessonsLearned?: string[];
   lessonLearned?: string;
   note?: string;
+  sourceTestId?: string;
   createdBy: UserRole;
   createdAt: string;
   updatedAt?: string;
@@ -110,6 +111,8 @@ export interface PlannerTask {
   isWrittenExamPrep?: boolean;
   linkedExamId?: string;
   linkedStepId?: string;
+  sourceTestId?: string;
+  scheduledDate?: string; // Optional exact YYYY-MM-DD for synced Question Bank tests
   createdBy: UserRole;
   updatedAt?: string;
 }
@@ -251,6 +254,7 @@ export interface WrongReview {
   addedDate: string; // YYYY-MM-DD
   nextReviewDate: string; // YYYY-MM-DD
   stage: WrongReviewStage;
+  sourceTestId?: string;
   updatedAt?: string;
 }
 

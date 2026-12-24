@@ -89,6 +89,7 @@ export default function App() {
   });
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [periodSummaryOpen, setPeriodSummaryOpen] = useState(false);
+  const [qbAssignedNonce, setQbAssignedNonce] = useState(0);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [appMode, setAppMode] = useState<AppMode>('loading');
@@ -695,6 +696,11 @@ export default function App() {
               onNavigate={setActiveTab}
               onQuickExport={handleExportJSON}
               onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
+              isCloudMode={appMode === 'cloud'}
+              onOpenAssignedQuestionBanks={() => {
+                setQbAssignedNonce((n) => n + 1);
+                setActiveTab('question-banks');
+              }}
             />
           )}
           {activeTab === 'study-log' && (
@@ -705,6 +711,7 @@ export default function App() {
               data={effectiveData}
               onUpdateData={handleUpdateData}
               onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
+              isCloudMode={appMode === 'cloud'}
             />
           )}
           {activeTab === 'question-banks' && (
@@ -712,6 +719,7 @@ export default function App() {
               data={effectiveData}
               onUpdateData={handleUpdateData}
               isCloudMode={appMode === 'cloud'}
+              focusAssignedNonce={qbAssignedNonce}
             />
           )}
           {activeTab === 'written-exams' && (

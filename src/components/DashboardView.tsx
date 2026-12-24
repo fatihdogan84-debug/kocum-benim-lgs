@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookMarked,
   BookOpen,
   Calendar,
   CalendarRange,
@@ -55,6 +56,9 @@ import { getDailyQuoteIndex, MOTIVATION_QUOTES } from '../data/motivationQuotes'
 import { aiService } from '../services/aiService';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
 import { WrongReviewItemRow } from './WrongReviewQuickModal';
+import { loadCachedCatalog, loadHybridCatalog } from '../services/questionBankService';
+import { buildTestLookup } from '../services/questionBankSync';
+import { QuestionBankBook } from '../types';
 
 interface DashboardViewProps {
   data: AppData;
@@ -62,6 +66,8 @@ interface DashboardViewProps {
   onNavigate: (tab: NavTab) => void;
   onQuickExport: () => void;
   onOpenPeriodSummary?: () => void;
+  isCloudMode?: boolean;
+  onOpenAssignedQuestionBanks?: () => void;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -85,9 +91,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
   onQuickExport,
   onOpenPeriodSummary,
+  isCloudMode = false,
+  onOpenAssignedQuestionBanks,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
+
+  const [qbCatalogBooks, setQbCatalogBooks] = useState<QuestionBankBook[]>(() =>
+    loadCachedCatalog()
+  );
+
+  useEffect(() => {
+    let active = true;
+    loadHybridCatalog(isCloudMode)
+      .then((res) => {
+        if (active) setQbCatalogBooks(res.books);
+      })
+      .catch(() => {
+        // Keep cached catalog gracefully
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCloudMode]);
+
+  const todayAssignedQb = useMemo(() => {
+    const progress = data.questionBankProgress || {};
+    const archivedSet = new Set(data.archivedBookIds || []);
+    const lookup = buildTestLookup(qbCatalogBooks);
+    let testCount = 0;
+    let remainingQuestions = 0;
+
+    for (const [testId, entry] of Object.entries(progress)) {
+      if (entry.s !== 'assigned' || entry.at !== todayISO) continue;
+      const meta = lookup.get(testId);
+      if (meta) {
+        if (archivedSet.has(meta.book.id)) continue;
+        testCount += 1;
+        remainingQuestions += meta.test.questionCount;
+      } else {
+        const linkedTask = data.plannerTasks.find(
+          (t) => t.sourceTestId === testId && !t.completed
+        );
+        testCount += 1;
+        remainingQuestions += linkedTask?.targetQuestions || 0;
+      }
+    }
+    return { testCount, remainingQuestions };
+  }, [data.questionBankProgress, data.archivedBookIds, data.plannerTasks, qbCatalogBooks, todayISO]);
 
   const [showAllSeasons, setShowAllSeasons] = useState(false);
   const [newFocusText, setNewFocusText] = useState('');
@@ -821,6 +872,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Compact Single-Line Question Bank Today Assigned Indicator */}
+            <div className="mt-5 pt-4 border-t border-subtle">
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenAssignedQuestionBanks
+                    ? onOpenAssignedQuestionBanks()
+                    : onNavigate('question-banks')
+                }
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-subtle bg-canvas hover:bg-surface-hover transition-colors flex flex-wrap items-center justify-between gap-2 text-left"
+              >
+                <div className="flex items-center gap-2 min-w-0 text-sm">
+                  <BookMarked className="w-4 h-4 text-accent shrink-0" />
+                  <span className="font-medium text-primary">
+                    Bugün Atanan Test:{' '}
+                    <strong className="font-mono tabular-nums text-accent">
+                      {todayAssignedQb.testCount}
+                    </strong>{' '}
+                    · Kalan{' '}
+                    <strong className="font-mono tabular-nums text-primary">
+                      {todayAssignedQb.remainingQuestions}
+                    </strong>{' '}
+                    soru
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-accent whitespace-nowrap shrink-0">
+                  <span>Bana Atananlar</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
             </div>
           </section>
 

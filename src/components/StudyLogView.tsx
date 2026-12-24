@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookMarked,
   BookOpen,
   Check,
   Clock,
@@ -176,6 +177,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
     setCustomLessonInput('');
   };
 
+  const editingLog = useMemo(
+    () => (editingLogId ? data.studyLogs.find((l) => l.id === editingLogId) || null : null),
+    [editingLogId, data.studyLogs]
+  );
+
   const livePace = useMemo(() => {
     if (!isQuestionStudy) return null;
     return evaluatePace(
@@ -186,9 +192,11 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
     );
   }, [isQuestionStudy, durationMinutes, totalQuestions, subject, data.settings.paceTargets]);
 
+  const hasEnteredScores = correct > 0 || wrong > 0 || blank > 0;
   const questionSumMismatch =
     isQuestionStudy &&
     totalQuestions > 0 &&
+    (!editingLog?.sourceTestId || hasEnteredScores) &&
     correct + wrong + blank !== totalQuestions;
 
   const toggleErrorCause = (cause: ErrorRootCause) => {
@@ -264,15 +272,23 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
       return;
     }
 
-    const safeDuration = Math.max(1, Number(durationMinutes) || 1);
+    const isLinkedEdit = Boolean(editingLog?.sourceTestId);
+    const rawDuration = Number(durationMinutes);
+    const safeDuration = isLinkedEdit
+      ? Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.round(rawDuration)
+        : 0
+      : Math.max(1, Number.isFinite(rawDuration) ? rawDuration : 1);
     const safeTotal = isQuestionStudy ? Math.max(0, Number(totalQuestions) || 0) : 0;
     const safeCorrect = isQuestionStudy ? Math.max(0, Number(correct) || 0) : 0;
     const safeWrong = isQuestionStudy ? Math.max(0, Number(wrong) || 0) : 0;
     const safeBlank = isQuestionStudy ? Math.max(0, Number(blank) || 0) : 0;
+    const anyScore = safeCorrect > 0 || safeWrong > 0 || safeBlank > 0;
 
     if (
       isQuestionStudy &&
       safeTotal > 0 &&
+      (!isLinkedEdit || anyScore) &&
       safeCorrect + safeWrong + safeBlank !== safeTotal
     ) {
       setFormError(
@@ -286,9 +302,9 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
     const cleanNote = studyNote.trim() || undefined;
 
     if (editingLogId) {
-      onUpdateData((prev) => ({
-        ...prev,
-        studyLogs: prev.studyLogs.map((item) =>
+      onUpdateData((prev) => {
+        const targetLog = prev.studyLogs.find((item) => item.id === editingLogId);
+        const nextStudyLogs = prev.studyLogs.map((item) =>
           item.id === editingLogId
             ? {
                 ...item,
@@ -306,8 +322,37 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 note: cleanNote,
               }
             : item
-        ),
-      }));
+        );
+
+        // Reverse sync back into questionBankProgress if linked via sourceTestId
+        if (targetLog?.sourceTestId) {
+          const testId = targetLog.sourceTestId;
+          const existingQb = prev.questionBankProgress?.[testId];
+          const updatedQb = {
+            ...(existingQb || { s: 'solved' as const, u: Date.now() }),
+            s: existingQb?.s === 'review_needed' ? ('review_needed' as const) : ('solved' as const),
+            cd: date,
+            dur: safeDuration > 0 ? safeDuration : undefined,
+            ...(anyScore ? { c: safeCorrect, w: safeWrong, b: safeBlank } : {}),
+            m: isQuestionStudy && safeWrong > 0 && errorCauses[0] ? errorCauses[0] : undefined,
+            note: cleanNote,
+            u: Date.now(),
+          };
+          return {
+            ...prev,
+            studyLogs: nextStudyLogs,
+            questionBankProgress: {
+              ...(prev.questionBankProgress || {}),
+              [testId]: updatedQb,
+            },
+          };
+        }
+
+        return {
+          ...prev,
+          studyLogs: nextStudyLogs,
+        };
+      });
       resetFormState();
       setFormFeedback('Çalışma kaydı güncellendi.');
       window.setTimeout(() => setFormFeedback(null), 3500);
@@ -657,9 +702,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                     </label>
                     <input
                       type="number"
-                      min={1}
+                      min={editingLog?.sourceTestId ? 0 : 1}
                       value={durationMinutes}
-                      onChange={(e) => setDurationMinutes(Math.max(1, Number(e.target.value) || 0))}
+                      onChange={(e) =>
+                        setDurationMinutes(
+                          Math.max(editingLog?.sourceTestId ? 0 : 1, Number(e.target.value) || 0)
+                        )
+                      }
                       className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
                     />
                   </div>
@@ -1479,6 +1528,12 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                       >
                         {log.subject}
                       </span>
+                      {log.sourceTestId && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                          <BookMarked className="w-3 h-3 shrink-0" />
+                          <span>Soru Bankası</span>
+                        </span>
+                      )}
                       <span className="font-mono tabular-nums">{formatTurkishDate(log.date)}</span>
                       <span>·</span>
                       <span>{log.studyType}</span>
@@ -1507,11 +1562,14 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                     <div className="flex flex-wrap items-center gap-3 text-sm font-mono tabular-nums text-secondary">
                       <span className="inline-flex items-center gap-1">
                         <Clock className="w-4 h-4 text-muted" />
-                        {log.durationMinutes} dk
+                        {log.durationMinutes > 0 ? `${log.durationMinutes} dk` : 'Süre girilmedi'}
                       </span>
-                      {isPaceEligibleStudyLog(log) && (
+                      {log.studyType === 'Test / Soru Çözümü' && log.totalQuestions > 0 && (
                         <span>
-                          {log.totalQuestions}S ({log.correct}D / {log.wrong}Y / {log.blank}B)
+                          {log.totalQuestions}S
+                          {log.correct + log.wrong + log.blank > 0
+                            ? ` (${log.correct}D / ${log.wrong}Y / ${log.blank}B)`
+                            : ''}
                         </span>
                       )}
                     </div>
@@ -1533,6 +1591,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                               topic: log.topic,
                               rootCause: log.errorCauses[0] || 'İşlem / Dikkat Hatası',
                               note: getStudyLogLessons(log).slice(0, 2).join(' · ') || log.note,
+                              sourceTestId: log.sourceTestId,
                             });
                             setWrongModalOpen(true);
                           }}
@@ -1680,11 +1739,32 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
         prefill={wrongPrefill}
         onClose={() => setWrongModalOpen(false)}
         onSave={(payload) => {
+          const hasOpenForSource = Boolean(
+            payload.sourceTestId &&
+              (data.wrongReviews || []).some(
+                (item) => item.sourceTestId === payload.sourceTestId && item.stage !== 'done'
+              )
+          );
+          if (hasOpenForSource) {
+            setFormFeedback('Bu test zaten açık yanlış tekrar listesinde yer alıyor.');
+            window.setTimeout(() => setFormFeedback(null), 4000);
+            return;
+          }
           const created = createWrongReviewRecord(payload);
-          onUpdateData((prev) => ({
-            ...prev,
-            wrongReviews: [created, ...(prev.wrongReviews || [])],
-          }));
+          onUpdateData((prev) => {
+            if (
+              payload.sourceTestId &&
+              (prev.wrongReviews || []).some(
+                (item) => item.sourceTestId === payload.sourceTestId && item.stage !== 'done'
+              )
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              wrongReviews: [created, ...(prev.wrongReviews || [])],
+            };
+          });
           setFormFeedback(
             `"${created.topic}" yanlış tekrar listesine eklendi (1. tekrar: ${formatTurkishDate(
               created.nextReviewDate

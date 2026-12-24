@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { BookMarked, Check, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { ErrorRootCause, Subject, WrongReview } from '../types';
 import {
   addDaysISO,
@@ -16,6 +16,7 @@ export interface WrongReviewQuickPrefill {
   topic?: string;
   rootCause?: ErrorRootCause;
   note?: string;
+  sourceTestId?: string;
 }
 
 interface WrongReviewQuickModalProps {
@@ -27,6 +28,7 @@ interface WrongReviewQuickModalProps {
     topic: string;
     rootCause: ErrorRootCause;
     note?: string;
+    sourceTestId?: string;
   }) => void;
 }
 
@@ -64,6 +66,7 @@ export const WrongReviewQuickModal: React.FC<WrongReviewQuickModalProps> = ({
       topic: topic.trim(),
       rootCause,
       note: note.trim() || undefined,
+      sourceTestId: prefill?.sourceTestId,
     });
     onClose();
   };
@@ -222,6 +225,12 @@ export const WrongReviewItemRow: React.FC<WrongReviewRowProps> = ({
           >
             {review.lesson}
           </span>
+          {review.sourceTestId && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+              <BookMarked className="w-3 h-3 shrink-0" />
+              <span>Soru Bankası</span>
+            </span>
+          )}
           <span className="text-sm sm:text-base font-semibold text-primary break-words">
             {review.topic}
           </span>

@@ -1076,6 +1076,7 @@ export function createWrongReviewRecord(params: {
   rootCause: ErrorRootCause;
   note?: string;
   addedDate?: string;
+  sourceTestId?: string;
 }): WrongReview {
   const added = params.addedDate || getTodayISO();
   return {
@@ -1084,6 +1085,7 @@ export function createWrongReviewRecord(params: {
     topic: params.topic.trim(),
     rootCause: params.rootCause,
     ...(params.note && params.note.trim() ? { note: params.note.trim() } : {}),
+    ...(params.sourceTestId ? { sourceTestId: params.sourceTestId } : {}),
     addedDate: added,
     nextReviewDate: addDaysISO(added, 3),
     stage: 1,

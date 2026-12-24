@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  ArrowRight,
   BookMarked,
   CalendarCheck2,
   CalendarDays,
@@ -47,16 +48,25 @@ import {
   triggerJsonDownload,
 } from '../services/questionBankService';
 import {
+  addWrongReviewForTestInAppData,
+  buildTestLookup,
+  computeDailyLoadForDate,
+  findBestNextAvailableDate,
+  QuestionBankTestMeta,
+  syncAssignTestsInAppData,
+  syncClearOrLegacyTestsInAppData,
+  syncRescheduleAssignedTestInAppData,
+  syncSolveTestInAppData,
+} from '../services/questionBankSync';
+import {
   addDaysISO,
   DAY_SHORT_LABELS,
-  DEFAULT_PACE_TARGETS,
   formatTRNumber,
   formatTurkishShortDate,
   getCurrentWeekDays,
   getDayOfWeekKey,
   getSubjectBadgeStyle,
   getTodayISO,
-  isDateMarkedRest,
   SUBJECTS,
 } from '../utils/calculations';
 import { QuestionBankImportModal } from './QuestionBankImportModal';
@@ -66,6 +76,7 @@ interface QuestionBanksViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   isCloudMode: boolean;
+  focusAssignedNonce?: number;
 }
 
 type DayStripRangeMode = 'rolling7' | 'currentWeek';
@@ -102,6 +113,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   data,
   onUpdateData,
   isCloudMode,
+  focusAssignedNonce = 0,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -152,6 +164,14 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const undoTimerRef = useRef<number | null>(null);
 
+  // Switch straight to "Bana Atananlar" when navigated from Dashboard assigned indicator
+  useEffect(() => {
+    if (focusAssignedNonce > 0) {
+      setStudentTab('assigned');
+      setSelectedTargetDate(todayISO);
+    }
+  }, [focusAssignedNonce, todayISO]);
+
   // Auto-reset coach-only UI if user locks coach session
   useEffect(() => {
     if (!isCoach) {
@@ -195,18 +215,61 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     const snapshot = undoToast.previousEntries;
     const now = Date.now();
     onUpdateData((prev) => {
-      const nextProgress: Record<string, QuestionBankProgressEntry> = {
-        ...(prev.questionBankProgress || {}),
-      };
+      let next = prev;
+      const toClear: string[] = [];
+      const toLegacy: string[] = [];
+      const toAssignByDate = new Map<string, QuestionBankTestMeta[]>();
+      const toSolve: Array<{ meta: QuestionBankTestMeta; entry: QuestionBankProgressEntry }> = [];
+      const fallbackRaw: Record<string, QuestionBankProgressEntry> = {};
+
       for (const [testId, oldEntry] of Object.entries(snapshot)) {
-        if (oldEntry) {
-          nextProgress[testId] = { ...oldEntry, u: now };
+        if (!oldEntry || oldEntry.s === 'unsolved') {
+          toClear.push(testId);
+        } else if (oldEntry.s === 'solved_legacy') {
+          toLegacy.push(testId);
+        } else if (oldEntry.s === 'assigned' && oldEntry.at) {
+          const meta = testLookup.get(testId);
+          if (meta) {
+            const list = toAssignByDate.get(oldEntry.at) || [];
+            list.push(meta);
+            toAssignByDate.set(oldEntry.at, list);
+          } else {
+            fallbackRaw[testId] = { ...oldEntry, u: now };
+          }
+        } else if (oldEntry.s === 'solved' || oldEntry.s === 'review_needed') {
+          const meta = testLookup.get(testId);
+          if (meta) {
+            toSolve.push({ meta, entry: { ...oldEntry, u: now } });
+          } else {
+            fallbackRaw[testId] = { ...oldEntry, u: now };
+          }
         } else {
-          // Never delete keys so old devices cannot resurrect deleted progress
-          nextProgress[testId] = { s: 'unsolved', u: now };
+          fallbackRaw[testId] = { ...oldEntry, u: now };
         }
       }
-      return { ...prev, questionBankProgress: nextProgress };
+
+      if (toClear.length > 0) {
+        next = syncClearOrLegacyTestsInAppData(next, toClear, 'unsolved');
+      }
+      if (toLegacy.length > 0) {
+        next = syncClearOrLegacyTestsInAppData(next, toLegacy, 'solved_legacy');
+      }
+      for (const [dateISO, metas] of toAssignByDate.entries()) {
+        next = syncAssignTestsInAppData(next, metas, dateISO);
+      }
+      for (const item of toSolve) {
+        next = syncSolveTestInAppData(next, item.meta, item.entry);
+      }
+      if (Object.keys(fallbackRaw).length > 0) {
+        next = {
+          ...next,
+          questionBankProgress: {
+            ...(next.questionBankProgress || {}),
+            ...fallbackRaw,
+          },
+        };
+      }
+      return next;
     });
     setUndoToast(null);
   };
@@ -254,20 +317,18 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   );
 
   // Fast lookup map for tests -> book & unit
-  const testLookup = useMemo(() => {
-    const map = new Map<
-      string,
-      { book: QuestionBankBook; unitName: string; test: QuestionBankTest }
-    >();
-    for (const book of books) {
-      for (const unit of book.units) {
-        for (const test of unit.tests) {
-          map.set(test.id, { book, unitName: unit.name, test });
-        }
+  const testLookup = useMemo(() => buildTestLookup(books), [books]);
+
+  // Open Wrong Review test IDs (for duplicate prevention & "Tekrar Listesinde" badge)
+  const openWrongReviewTestIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of data.wrongReviews || []) {
+      if (r.sourceTestId && r.stage !== 'done') {
+        set.add(r.sourceTestId);
       }
     }
-    return map;
-  }, [books]);
+    return set;
+  }, [data.wrongReviews]);
 
   const getTestStatus = (testId: string): QuestionBankTestStatus => {
     return progressMap[testId]?.s || 'unsolved';
@@ -350,54 +411,22 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             };
           });
 
-    // Aggregate assigned Question Bank tests per ISO date
-    const qbByDate = new Map<
-      string,
-      { testCount: number; questionCount: number; estMinutes: number }
-    >();
-    for (const [testId, entry] of Object.entries(progressMap)) {
-      if (entry.s !== 'assigned' || !entry.at) continue;
-      const meta = testLookup.get(testId);
-      if (!meta || archivedSet.has(meta.book.id)) continue;
-      const targetPace =
-        data.settings.paceTargets[meta.book.lesson] ??
-        DEFAULT_PACE_TARGETS[meta.book.lesson] ??
-        1.2;
-      const estMin = meta.test.questionCount * targetPace;
-      const bucket = qbByDate.get(entry.at) || {
-        testCount: 0,
-        questionCount: 0,
-        estMinutes: 0,
-      };
-      bucket.testCount += 1;
-      bucket.questionCount += meta.test.questionCount;
-      bucket.estMinutes += estMin;
-      qbByDate.set(entry.at, bucket);
-    }
-
     return rawDays.map((d) => {
-      const isRest = isDateMarkedRest(data, d.dateISO, d.dayKey, currentWeekDateSet);
-      const isInCurrentWeek = currentWeekDateSet.has(d.dateISO);
-      const plannerTasksForDay = isInCurrentWeek
-        ? data.plannerTasks.filter((t) => t.day === d.dayKey && !t.completed)
-        : [];
-      const plannerMinutes = plannerTasksForDay.reduce(
-        (sum, t) => sum + (Number(t.estimatedMinutes) || 0),
-        0
+      // Single-source daily load calculation prevents double-counting linked PlannerTasks
+      const load = computeDailyLoadForDate(
+        data,
+        d.dateISO,
+        currentWeekDateSet,
+        testLookup,
+        archivedSet
       );
-      const qb = qbByDate.get(d.dateISO) || {
-        testCount: 0,
-        questionCount: 0,
-        estMinutes: 0,
-      };
-      const totalMinutes = plannerMinutes + qb.estMinutes;
 
       let density: 'rest' | 'light' | 'balanced' | 'heavy' = 'light';
-      if (isRest) {
+      if (load.isRest) {
         density = 'rest';
-      } else if (totalMinutes > 95) {
+      } else if (load.totalMinutes > 95) {
         density = 'heavy';
-      } else if (totalMinutes >= 45) {
+      } else if (load.totalMinutes >= 45) {
         density = 'balanced';
       } else {
         density = 'light';
@@ -405,13 +434,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
 
       return {
         ...d,
-        isRest,
-        plannerTaskCount: plannerTasksForDay.length,
-        plannerMinutes,
-        qbTestCount: qb.testCount,
-        qbQuestionCount: qb.questionCount,
-        qbEstMinutes: qb.estMinutes,
-        totalMinutes,
+        isRest: load.isRest,
+        plannerTaskCount: load.plannerTaskCount,
+        plannerMinutes: load.plannerMinutes,
+        qbTestCount: load.qbTestCount,
+        qbQuestionCount: load.qbQuestionCount,
+        qbEstMinutes: load.qbEstMinutes,
+        totalMinutes: load.totalMinutes,
         density,
       };
     });
@@ -421,7 +450,6 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     currentWeekDateSet,
     todayISO,
     data,
-    progressMap,
     testLookup,
     archivedSet,
   ]);
@@ -439,25 +467,14 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     [dayStripCards, selectedTargetDate]
   );
 
-  // Mutations
+  // Mutations (synced atomically with Weekly Planner & Study Logs)
   const applyAssignTests = (testIds: string[], targetDateISO: string) => {
     if (testIds.length === 0) return;
-    const now = Date.now();
-    onUpdateData((prev) => {
-      const nextProgress: Record<string, QuestionBankProgressEntry> = {
-        ...(prev.questionBankProgress || {}),
-      };
-      for (const id of testIds) {
-        const existing = nextProgress[id];
-        nextProgress[id] = {
-          ...(existing || {}),
-          s: 'assigned',
-          at: targetDateISO,
-          u: now,
-        };
-      }
-      return { ...prev, questionBankProgress: nextProgress };
-    });
+    const metas = testIds
+      .map((id) => testLookup.get(id))
+      .filter((m): m is QuestionBankTestMeta => Boolean(m));
+    if (metas.length === 0) return;
+    onUpdateData((prev) => syncAssignTestsInAppData(prev, metas, targetDateISO));
   };
 
   const requestAssignTests = (testIds: string[], description: string) => {
@@ -477,18 +494,53 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   const handleToggleSingleAssign = (test: QuestionBankTest) => {
     const entry = progressMap[test.id];
     if (entry?.s === 'assigned' && entry.at === selectedTargetDate) {
-      // Unassign -> write explicit 'unsolved' with timestamp (never delete key)
-      const now = Date.now();
-      onUpdateData((prev) => ({
-        ...prev,
-        questionBankProgress: {
-          ...(prev.questionBankProgress || {}),
-          [test.id]: { s: 'unsolved', u: now },
-        },
-      }));
+      // Unassign -> explicit 'unsolved' + remove linked PlannerTask (_deletedIds)
+      onUpdateData((prev) => syncClearOrLegacyTestsInAppData(prev, [test.id], 'unsolved'));
       return;
     }
     requestAssignTests([test.id], `"${test.name}" testi`);
+  };
+
+  const handleSmartReschedule = (testId: string) => {
+    const entry = progressMap[testId];
+    const meta = testLookup.get(testId);
+    const fromISO = entry?.at || todayISO;
+    const best = findBestNextAvailableDate(
+      data,
+      fromISO,
+      testLookup,
+      archivedSet,
+      testId,
+      todayISO
+    );
+    onUpdateData((prev) =>
+      syncRescheduleAssignedTestInAppData(prev, testId, best.dateISO, meta)
+    );
+    setCatalogNotice(
+      `${meta ? `"${meta.test.name}" ` : ''}${best.formattedLabel} gününe kaydırıldı.`
+    );
+  };
+
+  const handleRevertSolvedToUnsolved = (test: QuestionBankTest) => {
+    onUpdateData((prev) => syncClearOrLegacyTestsInAppData(prev, [test.id], 'unsolved'));
+    setCatalogNotice(
+      `"${test.name}" tekrar Çözülmedi durumuna alındı; bağlı çalışma kaydı temizlendi.`
+    );
+  };
+
+  const handleAddWrongReviewForTest = (meta: QuestionBankTestMeta) => {
+    const entry = progressMap[meta.test.id];
+    let wasAdded = false;
+    onUpdateData((prev) => {
+      const res = addWrongReviewForTestInAppData(prev, meta, entry);
+      wasAdded = res.added;
+      return res.nextData;
+    });
+    if (wasAdded) {
+      setCatalogNotice(
+        `"${meta.test.name}" Yanlış Tekrar listesine eklendi (1. tekrar: +3 gün).`
+      );
+    }
   };
 
   const handleAssignNextTwoInUnit = (unitTests: QuestionBankTest[], unitName: string) => {
@@ -508,107 +560,101 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   };
 
   // Quick Setup Mode actions (1-click solved_legacy, "Buraya kadar", unit mark, unit reset)
+  // NEVER creates StudyLog or PlannerTask; cleans up any linked task/log if present.
   const handleQuickToggleLegacy = (testId: string) => {
     const current = progressMap[testId];
     const isLegacy = current?.s === 'solved_legacy';
-    const now = Date.now();
-    onUpdateData((prev) => ({
-      ...prev,
-      questionBankProgress: {
-        ...(prev.questionBankProgress || {}),
-        [testId]: isLegacy ? { s: 'unsolved', u: now } : { s: 'solved_legacy', u: now },
-      },
-    }));
+    onUpdateData((prev) =>
+      syncClearOrLegacyTestsInAppData(
+        prev,
+        [testId],
+        isLegacy ? 'unsolved' : 'solved_legacy'
+      )
+    );
   };
 
   const handleMarkUpToHere = (unitTests: QuestionBankTest[], targetIdx: number) => {
     const slice = unitTests.slice(0, targetIdx + 1);
     const snapshot: Record<string, QuestionBankProgressEntry | undefined> = {};
-    const now = Date.now();
-    let changedCount = 0;
+    const idsToMark: string[] = [];
 
-    onUpdateData((prev) => {
-      const prevMap = prev.questionBankProgress || {};
-      const nextMap = { ...prevMap };
-      for (const t of slice) {
-        const cur = prevMap[t.id];
-        if (cur?.s === 'solved' || cur?.s === 'solved_legacy') continue;
-        snapshot[t.id] = cur;
-        nextMap[t.id] = { s: 'solved_legacy', u: now };
-        changedCount++;
-      }
-      return { ...prev, questionBankProgress: nextMap };
-    });
-
-    if (changedCount > 0) {
-      triggerUndoToast(
-        `${changedCount} test "Önceden Çözüldü" olarak işaretlendi.`,
-        snapshot
-      );
+    for (const t of slice) {
+      const cur = progressMap[t.id];
+      if (cur?.s === 'solved' || cur?.s === 'solved_legacy') continue;
+      snapshot[t.id] = cur;
+      idsToMark.push(t.id);
     }
+
+    if (idsToMark.length === 0) return;
+
+    onUpdateData((prev) =>
+      syncClearOrLegacyTestsInAppData(prev, idsToMark, 'solved_legacy')
+    );
+    triggerUndoToast(
+      `${idsToMark.length} test "Önceden Çözüldü" olarak işaretlendi.`,
+      snapshot
+    );
   };
 
   const handleMarkUnitLegacy = (unitTests: QuestionBankTest[], unitName: string) => {
     const snapshot: Record<string, QuestionBankProgressEntry | undefined> = {};
-    const now = Date.now();
-    let changedCount = 0;
+    const idsToMark: string[] = [];
 
-    onUpdateData((prev) => {
-      const prevMap = prev.questionBankProgress || {};
-      const nextMap = { ...prevMap };
-      for (const t of unitTests) {
-        const cur = prevMap[t.id];
-        if (cur?.s === 'solved' || cur?.s === 'solved_legacy') continue;
-        snapshot[t.id] = cur;
-        nextMap[t.id] = { s: 'solved_legacy', u: now };
-        changedCount++;
-      }
-      return { ...prev, questionBankProgress: nextMap };
-    });
-
-    if (changedCount > 0) {
-      triggerUndoToast(
-        `"${unitName}" ünitesinde ${changedCount} test önceden çözüldü yapıldı.`,
-        snapshot
-      );
+    for (const t of unitTests) {
+      const cur = progressMap[t.id];
+      if (cur?.s === 'solved' || cur?.s === 'solved_legacy') continue;
+      snapshot[t.id] = cur;
+      idsToMark.push(t.id);
     }
+
+    if (idsToMark.length === 0) return;
+
+    onUpdateData((prev) =>
+      syncClearOrLegacyTestsInAppData(prev, idsToMark, 'solved_legacy')
+    );
+    triggerUndoToast(
+      `"${unitName}" ünitesinde ${idsToMark.length} test önceden çözüldü yapıldı.`,
+      snapshot
+    );
   };
 
   const handleResetUnit = (unitTests: QuestionBankTest[], unitName: string) => {
     const snapshot: Record<string, QuestionBankProgressEntry | undefined> = {};
-    const now = Date.now();
-    let changedCount = 0;
+    const idsToReset: string[] = [];
 
-    onUpdateData((prev) => {
-      const prevMap = prev.questionBankProgress || {};
-      const nextMap = { ...prevMap };
-      for (const t of unitTests) {
-        const cur = prevMap[t.id];
-        if (!cur || cur.s === 'unsolved') continue;
-        snapshot[t.id] = cur;
-        // CRITICAL: Never delete keys; always write explicit { s: 'unsolved', u: Date.now() }
-        nextMap[t.id] = { s: 'unsolved', u: now };
-        changedCount++;
-      }
-      return { ...prev, questionBankProgress: nextMap };
-    });
-
-    if (changedCount > 0) {
-      triggerUndoToast(
-        `"${unitName}" ünitesinde ${changedCount} test sıfırlandı.`,
-        snapshot
-      );
+    for (const t of unitTests) {
+      const cur = progressMap[t.id];
+      if (!cur || cur.s === 'unsolved') continue;
+      snapshot[t.id] = cur;
+      idsToReset.push(t.id);
     }
+
+    if (idsToReset.length === 0) return;
+
+    // CRITICAL: Never delete keys; always write explicit { s: 'unsolved', u: Date.now() }
+    // and clean up linked PlannerTask / StudyLog into _deletedIds
+    onUpdateData((prev) =>
+      syncClearOrLegacyTestsInAppData(prev, idsToReset, 'unsolved')
+    );
+    triggerUndoToast(
+      `"${unitName}" ünitesinde ${idsToReset.length} test sıfırlandı.`,
+      snapshot
+    );
   };
 
   const handleConfirmSolve = (testId: string, entry: QuestionBankProgressEntry) => {
-    onUpdateData((prev) => ({
-      ...prev,
-      questionBankProgress: {
-        ...(prev.questionBankProgress || {}),
-        [testId]: entry,
-      },
-    }));
+    const meta = testLookup.get(testId);
+    if (!meta) {
+      onUpdateData((prev) => ({
+        ...prev,
+        questionBankProgress: {
+          ...(prev.questionBankProgress || {}),
+          [testId]: entry,
+        },
+      }));
+      return;
+    }
+    onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
   };
 
   // Book meta override / archive / delete
@@ -1408,6 +1454,65 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                                       </button>
                                     )}
 
+                                    {/* Coach Normal Mode: Smart Reschedule ("Ertesi Boş Güne Kaydır") for assigned tests */}
+                                    {isCoach && status === 'assigned' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSmartReschedule(test.id)}
+                                        title="Mola günü olmayan en uygun ertesi güne kaydır"
+                                        className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                                      >
+                                        <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
+                                        <span>Ertesi Boş Güne Kaydır</span>
+                                      </button>
+                                    )}
+
+                                    {/* Both Student & Coach: 1-click Wrong Review when solved with wrong > 0 OR review_needed */}
+                                    {((status === 'solved' && (entry?.w || 0) > 0) ||
+                                      status === 'review_needed') &&
+                                      (openWrongReviewTestIds.has(test.id) ? (
+                                        <span
+                                          className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap"
+                                          style={{
+                                            backgroundColor: 'var(--info-soft)',
+                                            color: 'var(--info)',
+                                            borderColor: 'var(--info)',
+                                          }}
+                                        >
+                                          <Check className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Tekrar Listesinde</span>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleAddWrongReviewForTest({
+                                              book,
+                                              unitName: unit.name,
+                                              test,
+                                            })
+                                          }
+                                          className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-200 hover:opacity-90 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                                        >
+                                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Yanlış Tekrar&apos;a Ekle</span>
+                                        </button>
+                                      ))}
+
+                                    {/* Coach Normal Mode: Revert solved/review_needed test back to unsolved (clears linked StudyLog) */}
+                                    {isCoach &&
+                                      (status === 'solved' || status === 'review_needed') && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRevertSolvedToUnsolved(test)}
+                                          title="Çözüldü durumunu geri al ve bağlı çalışma kaydını kaldır"
+                                          className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-surface text-muted hover:text-primary hover:bg-surface-hover transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                        >
+                                          <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Geri Al</span>
+                                        </button>
+                                      )}
+
                                     {/* Both Student & Coach: Solve / Mark Solved */}
                                     <button
                                       type="button"
@@ -1983,16 +2088,47 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                                 </div>
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setSolveTarget({ book, unitName, test })
-                                }
-                                className="min-h-[42px] px-4 py-2 rounded-xl bg-accent text-[var(--accent-fg)] text-sm font-semibold hover:opacity-95 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-                              >
-                                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <span>Çözüldü İşaretle</span>
-                              </button>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                                {entry.s === 'review_needed' &&
+                                  (openWrongReviewTestIds.has(test.id) ? (
+                                    <span
+                                      className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap"
+                                      style={{
+                                        backgroundColor: 'var(--info-soft)',
+                                        color: 'var(--info)',
+                                        borderColor: 'var(--info)',
+                                      }}
+                                    >
+                                      <Check className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Tekrar Listesinde</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleAddWrongReviewForTest({
+                                          book,
+                                          unitName,
+                                          test,
+                                        })
+                                      }
+                                      className="min-h-[42px] px-3.5 py-2 rounded-xl border border-amber-500/45 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs sm:text-sm font-semibold hover:opacity-90 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                                    >
+                                      <RotateCcw className="w-4 h-4 shrink-0" />
+                                      <span>Yanlış Tekrar&apos;a Ekle</span>
+                                    </button>
+                                  ))}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSolveTarget({ book, unitName, test })
+                                  }
+                                  className="min-h-[42px] px-4 py-2 rounded-xl bg-accent text-[var(--accent-fg)] text-sm font-semibold hover:opacity-95 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                                >
+                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                  <span>Çözüldü İşaretle</span>
+                                </button>
+                              </div>
                             </div>
                           );
                         })}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookCheck,
   BookMarked,
   BookOpen,
   Check,
@@ -13,11 +14,13 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   AppData,
+  CompletedBook,
   ErrorRootCause,
   ParsedQuickEntry,
   ReadingLog,
@@ -32,6 +35,7 @@ import {
   evaluatePace,
   formatTRNumber,
   formatTurkishDate,
+  getActiveSeasonInfo,
   getStudyLogLessons,
   getSubjectBadgeStyle,
   getTodayISO,
@@ -47,6 +51,11 @@ import {
   WrongReviewQuickPrefill,
 } from './WrongReviewQuickModal';
 import { FocusTimerState, formatFocusTimer } from './FocusTimerOverlay';
+import {
+  CompletedBookDraft,
+  CompletedBookModal,
+  normalizeBookTitle,
+} from './CompletedBookModal';
 
 interface StudyLogViewProps {
   data: AppData;
@@ -63,6 +72,8 @@ interface StudyLogViewProps {
   onDiscardFocusTimer: () => void;
   onFinishFocusTimer: (minutes: number) => void;
   transferredDuration: { minutes: number; nonce: number } | null;
+  focusReadingArchiveNonce?: number;
+  onCelebrate?: (message: string, subtitle?: string) => void;
 }
 
 const STUDY_TYPES: StudyType[] = [
@@ -83,9 +94,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   onDiscardFocusTimer,
   onFinishFocusTimer,
   transferredDuration,
+  focusReadingArchiveNonce = 0,
+  onCelebrate,
 }) => {
   const isCoach = data.role === 'coach';
   const [activeTab, setActiveTab] = useState<EntryTab>('form');
+  const readingArchiveRef = useRef<HTMLElement | null>(null);
+  const lastHandledArchiveNonceRef = useRef<number>(0);
 
   // Inline stopwatch card local prompt states
   const [shortTimerPrompt, setShortTimerPrompt] = useState(false);
@@ -131,6 +146,16 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   const [readNotes, setReadNotes] = useState('');
   const [readFeedback, setReadFeedback] = useState<string | null>(null);
 
+  // Completed Books Archive state
+  const [archiveSeasonFilter, setArchiveSeasonFilter] = useState<'all' | 'active-season'>('all');
+  const [bookModalOpen, setBookModalOpen] = useState(false);
+  const [bookModalMode, setBookModalMode] = useState<'complete' | 'manual' | 'edit'>('complete');
+  const [bookModalInitial, setBookModalInitial] = useState<CompletedBookDraft | null>(null);
+  const [editingBookOriginalTitleNorm, setEditingBookOriginalTitleNorm] = useState<
+    string | undefined
+  >(undefined);
+  const [pendingDeleteBookId, setPendingDeleteBookId] = useState<string | null>(null);
+
   // Filter state for history list
   const [historyFilterSubject, setHistoryFilterSubject] = useState<string>('Tümü');
   const [historySearch, setHistorySearch] = useState('');
@@ -139,6 +164,17 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   const [wrongModalOpen, setWrongModalOpen] = useState(false);
   const [wrongPrefill, setWrongPrefill] = useState<WrongReviewQuickPrefill | null>(null);
   const [wrongFilter, setWrongFilter] = useState<'active' | 'done'>('active');
+
+  // Switch to Reading tab and scroll smoothly to Completed Books Archive when triggered from Dashboard
+  useEffect(() => {
+    if (!focusReadingArchiveNonce) return;
+    if (focusReadingArchiveNonce === lastHandledArchiveNonceRef.current) return;
+    lastHandledArchiveNonceRef.current = focusReadingArchiveNonce;
+    setActiveTab('reading');
+    window.setTimeout(() => {
+      readingArchiveRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+  }, [focusReadingArchiveNonce]);
 
   // Receive completed timer duration transferred from FocusTimerOverlay
   useEffect(() => {
@@ -524,6 +560,208 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
       ...prev,
       readingLogs: prev.readingLogs.filter((r) => r.id !== id),
     }));
+  };
+
+  // Completed Books Archive computations & handlers (never mutates readingLogs)
+  const activeSeasonInfo = useMemo(
+    () => getActiveSeasonInfo(data.settings.seasons),
+    [data.settings.seasons]
+  );
+
+  const completedBooks = useMemo(() => {
+    return [...(data.completedBooks || [])].sort(
+      (a, b) =>
+        b.completedAt.localeCompare(a.completedAt) ||
+        (b.updatedAt || '').localeCompare(a.updatedAt || '')
+    );
+  }, [data.completedBooks]);
+
+  const completedTitleSet = useMemo(
+    () => new Set(completedBooks.map((b) => normalizeBookTitle(b.title))),
+    [completedBooks]
+  );
+
+  const ongoingBooks = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        normKey: string;
+        title: string;
+        totalPages: number;
+        totalMinutes: number;
+        sessionCount: number;
+        startedAt: string;
+        lastReadAt: string;
+      }
+    >();
+
+    for (const log of data.readingLogs) {
+      const cleaned = log.bookTitle.trim().replace(/\s+/g, ' ');
+      if (!cleaned) continue;
+      const key = normalizeBookTitle(cleaned);
+      if (completedTitleSet.has(key)) continue;
+
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          normKey: key,
+          title: cleaned,
+          totalPages: log.pages,
+          totalMinutes: log.durationMinutes,
+          sessionCount: 1,
+          startedAt: log.date,
+          lastReadAt: log.date,
+        });
+      } else {
+        existing.totalPages += log.pages;
+        existing.totalMinutes += log.durationMinutes;
+        existing.sessionCount += 1;
+        if (log.date < existing.startedAt) existing.startedAt = log.date;
+        if (log.date >= existing.lastReadAt) {
+          existing.lastReadAt = log.date;
+          existing.title = cleaned;
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.lastReadAt.localeCompare(a.lastReadAt));
+  }, [data.readingLogs, completedTitleSet]);
+
+  const filteredCompletedBooks = useMemo(() => {
+    if (archiveSeasonFilter === 'active-season' && activeSeasonInfo) {
+      const { season } = activeSeasonInfo;
+      return completedBooks.filter(
+        (b) =>
+          b.seasonId === season.id ||
+          (b.completedAt >= season.startDate && b.completedAt <= season.endDate)
+      );
+    }
+    return completedBooks;
+  }, [completedBooks, archiveSeasonFilter, activeSeasonInfo]);
+
+  const archiveTotals = useMemo(() => {
+    let totalPages = 0;
+    let totalMinutes = 0;
+    for (const b of filteredCompletedBooks) {
+      if (typeof b.totalPages === 'number' && b.totalPages > 0) totalPages += b.totalPages;
+      if (typeof b.totalMinutes === 'number' && b.totalMinutes > 0) totalMinutes += b.totalMinutes;
+    }
+    return { totalPages, totalMinutes };
+  }, [filteredCompletedBooks]);
+
+  const handleOpenCompleteOngoingBook = (item: {
+    title: string;
+    totalPages: number;
+    totalMinutes: number;
+    sessionCount: number;
+    startedAt: string;
+  }) => {
+    setBookModalMode('complete');
+    setEditingBookOriginalTitleNorm(undefined);
+    setBookModalInitial({
+      title: item.title,
+      totalPages: item.totalPages,
+      totalMinutes: item.totalMinutes,
+      sessionCount: item.sessionCount,
+      startedAt: item.startedAt,
+      completedAt: getTodayISO(),
+    });
+    setBookModalOpen(true);
+  };
+
+  const handleOpenManualCompletedBook = () => {
+    setBookModalMode('manual');
+    setEditingBookOriginalTitleNorm(undefined);
+    setBookModalInitial({
+      title: '',
+      completedAt: getTodayISO(),
+    });
+    setBookModalOpen(true);
+  };
+
+  const handleOpenEditCompletedBook = (book: CompletedBook) => {
+    setBookModalMode('edit');
+    setEditingBookOriginalTitleNorm(normalizeBookTitle(book.title));
+    setBookModalInitial({
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      totalPages: book.totalPages,
+      totalMinutes: book.totalMinutes,
+      sessionCount: book.sessionCount,
+      startedAt: book.startedAt,
+      completedAt: book.completedAt,
+      rating: book.rating,
+      note: book.note,
+    });
+    setBookModalOpen(true);
+  };
+
+  const handleSaveCompletedBook = (savedBook: CompletedBook) => {
+    const isNewCompletion = bookModalMode !== 'edit';
+    const savedNorm = normalizeBookTitle(savedBook.title);
+
+    onUpdateData((prev) => {
+      const existingList = prev.completedBooks || [];
+      if (bookModalMode === 'edit') {
+        return {
+          ...prev,
+          completedBooks: existingList.map((item) =>
+            item.id === savedBook.id ? savedBook : item
+          ),
+        };
+      }
+      // Prevent duplicate normalized title entries
+      const dupIdx = existingList.findIndex(
+        (item) => normalizeBookTitle(item.title) === savedNorm
+      );
+      if (dupIdx >= 0) {
+        const nextList = [...existingList];
+        nextList[dupIdx] = { ...savedBook, id: existingList[dupIdx].id };
+        return {
+          ...prev,
+          completedBooks: nextList,
+        };
+      }
+      return {
+        ...prev,
+        completedBooks: [savedBook, ...existingList],
+      };
+    });
+
+    setBookModalOpen(false);
+    setPendingDeleteBookId(null);
+    setReadFeedback(
+      isNewCompletion
+        ? `"${savedBook.title}" bitirilen kitaplar arşivine eklendi.`
+        : `"${savedBook.title}" güncellendi.`
+    );
+    window.setTimeout(() => setReadFeedback(null), 4000);
+
+    if (isNewCompletion) {
+      onCelebrate?.('Tebrikler! Bir kitap daha bitirdin!', savedBook.title);
+    }
+  };
+
+  const handleUndoCompletedBook = (book: CompletedBook) => {
+    setPendingDeleteBookId(null);
+    onUpdateData((prev) => ({
+      ...prev,
+      completedBooks: (prev.completedBooks || []).filter((item) => item.id !== book.id),
+    }));
+    setReadFeedback(`"${book.title}" arşivden geri alındı; okuma kayıtların korundu.`);
+    window.setTimeout(() => setReadFeedback(null), 4000);
+  };
+
+  const handleDeleteCompletedBook = (id: string) => {
+    if (!isCoach) return;
+    setPendingDeleteBookId(null);
+    onUpdateData((prev) => ({
+      ...prev,
+      completedBooks: (prev.completedBooks || []).filter((item) => item.id !== id),
+    }));
+    setReadFeedback('Kitap kaydı arşivden silindi; okuma oturumu kayıtların korundu.');
+    window.setTimeout(() => setReadFeedback(null), 4000);
   };
 
   const filteredStudyLogs = useMemo(() => {
@@ -1315,146 +1553,431 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
 
       {/* TAB 3: Reading & Mind Routine */}
       {activeTab === 'reading' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <form
-            onSubmit={handleSaveReading}
-            className="lg:col-span-6 bg-surface border border-subtle rounded-xl p-6 space-y-4"
-          >
-            <div>
-              <h2 className="text-lg font-bold text-primary">Okuma ve Zihin Rutini</h2>
-              <p className="text-sm text-muted mt-0.5">
-                Düzenli kitap okuma paragraf anlama hızını ve yeni nesil soru yorum gücünü doğrudan artırır.
-              </p>
-            </div>
-
-            {readFeedback && (
-              <div
-                className="px-3.5 py-2.5 rounded-lg text-sm font-medium"
-                style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success)' }}
-              >
-                {readFeedback}
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={handleSaveReading}
+              className="lg:col-span-6 bg-surface border border-subtle rounded-xl p-6 space-y-4"
+            >
+              <div>
+                <h2 className="text-lg font-bold text-primary">Okuma ve Zihin Rutini</h2>
+                <p className="text-sm text-muted mt-0.5">
+                  Düzenli kitap okuma paragraf anlama hızını ve yeni nesil soru yorum gücünü doğrudan artırır.
+                </p>
               </div>
-            )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {readFeedback && (
+                <div
+                  className="px-3.5 py-2.5 rounded-lg text-sm font-medium"
+                  style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success)' }}
+                >
+                  {readFeedback}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-secondary mb-1.5">
+                    Tarih
+                  </label>
+                  <input
+                    type="date"
+                    value={readDate}
+                    onChange={(e) => setReadDate(e.target.value)}
+                    className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-secondary mb-1.5">
+                    Kitap / Metin Adı
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={bookTitle}
+                    onChange={(e) => setBookTitle(e.target.value)}
+                    placeholder="Örn: Martı Jonathan Livingston"
+                    className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-secondary mb-1.5">
+                    Okunan Sayfa
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={pages}
+                    onChange={(e) => setPages(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-secondary mb-1.5">
+                    Süre (dk)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={readMinutes}
+                    onChange={(e) => setReadMinutes(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-secondary mb-1.5">
-                  Tarih
-                </label>
-                <input
-                  type="date"
-                  value={readDate}
-                  onChange={(e) => setReadDate(e.target.value)}
-                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-secondary mb-1.5">
-                  Kitap / Metin Adı
+                  Kısa Not (Opsiyonel)
                 </label>
                 <input
                   type="text"
-                  required
-                  value={bookTitle}
-                  onChange={(e) => setBookTitle(e.target.value)}
-                  placeholder="Örn: Martı Jonathan Livingston"
+                  value={readNotes}
+                  onChange={(e) => setReadNotes(e.target.value)}
+                  placeholder="Örn: Dikkatimi dağıtmadan tek oturuşta okudum."
                   className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
                 />
               </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-secondary mb-1.5">
-                  Okunan Sayfa
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={pages}
-                  onChange={(e) => setPages(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                />
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+                >
+                  Okuma Kaydını Ekle
+                </button>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-secondary mb-1.5">
-                  Süre (dk)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={readMinutes}
-                  onChange={(e) => setReadMinutes(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                />
+            </form>
+
+            {/* Recent Reading History */}
+            <div className="lg:col-span-6 bg-surface border border-subtle rounded-xl p-6">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-lg font-bold text-primary">Son Okuma Kayıtları</h3>
+                <span className="text-sm font-mono tabular-nums text-muted">
+                  Toplam {data.readingLogs.reduce((a, b) => a + b.pages, 0)} sayfa
+                </span>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-secondary mb-1.5">
-                Kısa Not (Opsiyonel)
-              </label>
-              <input
-                type="text"
-                value={readNotes}
-                onChange={(e) => setReadNotes(e.target.value)}
-                placeholder="Örn: Dikkatimi dağıtmadan tek oturuşta okudum."
-                className="w-full px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
-              />
-            </div>
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="submit"
-                className="px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
-              >
-                Okuma Kaydını Ekle
-              </button>
-            </div>
-          </form>
-
-          {/* Recent Reading History */}
-          <div className="lg:col-span-6 bg-surface border border-subtle rounded-xl p-6">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-bold text-primary">Son Okuma Kayıtları</h3>
-              <span className="text-sm font-mono tabular-nums text-muted">
-                Toplam {data.readingLogs.reduce((a, b) => a + b.pages, 0)} sayfa
-              </span>
-            </div>
-            {data.readingLogs.length === 0 ? (
-              <p className="py-6 text-base text-muted text-center">
-                Henüz okuma kaydı yok. Soldaki formdan ilk kaydını ekle.
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--border-subtle)]">
-                {data.readingLogs.map((r) => (
-                  <div key={r.id} className="py-3 flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-base font-semibold text-primary truncate">
-                        {r.bookTitle}
+              {data.readingLogs.length === 0 ? (
+                <p className="py-6 text-base text-muted text-center">
+                  Henüz okuma kaydı yok. Soldaki formdan ilk kaydını ekle.
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)] max-h-[360px] overflow-y-auto pr-1">
+                  {data.readingLogs.map((r) => (
+                    <div key={r.id} className="py-3 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-base font-semibold text-primary truncate">
+                          {r.bookTitle}
+                        </div>
+                        <div className="text-sm text-muted mt-0.5 font-mono tabular-nums">
+                          {formatTurkishDate(r.date)} · {r.pages} sayfa · {r.durationMinutes} dk
+                        </div>
+                        {r.notes && (
+                          <p className="text-sm text-secondary mt-1 break-words">{r.notes}</p>
+                        )}
                       </div>
-                      <div className="text-sm text-muted mt-0.5 font-mono tabular-nums">
-                        {formatTurkishDate(r.date)} · {r.pages} sayfa · {r.durationMinutes} dk
-                      </div>
-                      {r.notes && (
-                        <p className="text-sm text-secondary mt-1">{r.notes}</p>
+                      {isCoach && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReadingLog(r.id)}
+                          aria-label="Okuma kaydını sil"
+                          className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       )}
                     </div>
-                    {isCoach && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteReadingLog(r.id)}
-                        aria-label="Okuma kaydını sil"
-                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Ongoing Books derived from readingLogs (excluding archived completed books) */}
+          {ongoingBooks.length > 0 && (
+            <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-primary">
+                    Devam Eden Kitaplar
+                  </h3>
+                  <p className="text-xs sm:text-sm text-muted mt-0.5">
+                    Okuma kayıtlarından otomatik özetlenir — bitirdiğin kitabı tek dokunuşla arşive alabilirsin.
+                  </p>
+                </div>
+                <span className="text-xs sm:text-sm font-mono tabular-nums text-muted">
+                  {ongoingBooks.length} aktif kitap
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {ongoingBooks.map((item) => (
+                  <div
+                    key={item.normKey}
+                    className="p-3.5 rounded-xl bg-canvas border border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-sm sm:text-base font-bold text-primary break-words">
+                        {item.title}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-mono tabular-nums text-muted">
+                        <span>{item.totalPages} sayfa</span>
+                        <span>·</span>
+                        <span>{item.totalMinutes} dk</span>
+                        <span>·</span>
+                        <span>{item.sessionCount} oturum</span>
+                        <span>·</span>
+                        <span>Başlangıç: {formatTurkishDate(item.startedAt)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCompleteOngoingBook(item)}
+                      className="min-h-[40px] px-3.5 py-2 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <BookCheck className="w-4 h-4 shrink-0" />
+                      <span>Tamamlandı</span>
+                    </button>
                   </div>
                 ))}
               </div>
+            </section>
+          )}
+
+          {/* Completed Books Archive */}
+          <section
+            ref={readingArchiveRef}
+            id="completed-books-archive"
+            className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-4 scroll-mt-20"
+          >
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <BookCheck className="w-5 h-5 text-accent shrink-0" />
+                  <h3 className="text-lg font-bold text-primary">
+                    Bitirilen Kitaplar Arşivi
+                  </h3>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span className="font-bold text-accent font-mono tabular-nums">
+                    Toplam {completedBooks.length} kitap tamamlandı
+                  </span>
+                  {filteredCompletedBooks.length > 0 && (
+                    <span className="text-xs sm:text-sm text-muted font-mono tabular-nums">
+                      {archiveTotals.totalPages > 0 ? `${archiveTotals.totalPages} sayfa` : ''}
+                      {archiveTotals.totalPages > 0 && archiveTotals.totalMinutes > 0 ? ' · ' : ''}
+                      {archiveTotals.totalMinutes > 0 ? `${archiveTotals.totalMinutes} dk` : ''}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {activeSeasonInfo && (
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle">
+                    <button
+                      type="button"
+                      onClick={() => setArchiveSeasonFilter('all')}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                        archiveSeasonFilter === 'all'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      Tümü ({completedBooks.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setArchiveSeasonFilter('active-season')}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                        archiveSeasonFilter === 'active-season'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {activeSeasonInfo.season.name}
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleOpenManualCompletedBook}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Arşive Kitap Ekle</span>
+                </button>
+              </div>
+            </div>
+
+            {filteredCompletedBooks.length === 0 ? (
+              <div className="py-8 px-4 rounded-xl bg-canvas border border-dashed border-subtle text-center space-y-2">
+                <p className="text-sm sm:text-base text-muted">
+                  {completedBooks.length === 0
+                    ? 'Henüz arşive alınmış bitirilen kitap bulunmuyor. Devam eden bir kitabı tamamlayabilir veya geçmişte bitirdiğin bir kitabı manuel ekleyebilirsin.'
+                    : 'Seçili sezonda tamamlanan kitap bulunmuyor.'}
+                </p>
+                {archiveSeasonFilter === 'active-season' && completedBooks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setArchiveSeasonFilter('all')}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-semibold text-primary hover:bg-surface-hover"
+                  >
+                    Tüm Kitapları Göster ({completedBooks.length})
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {filteredCompletedBooks.map((book) => {
+                  const isConfirmingDelete = pendingDeleteBookId === book.id;
+                  return (
+                    <article
+                      key={book.id}
+                      className="p-4 rounded-xl bg-canvas border border-subtle flex flex-col justify-between gap-3 min-w-0"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="text-base font-bold text-primary break-words leading-snug">
+                              {book.title}
+                            </h4>
+                            {book.author && (
+                              <div className="text-xs sm:text-sm text-secondary mt-0.5 truncate">
+                                {book.author}
+                              </div>
+                            )}
+                          </div>
+                          {typeof book.rating === 'number' && book.rating >= 1 && (
+                            <div
+                              className="inline-flex items-center gap-0.5 shrink-0 pt-0.5"
+                              aria-label={`${book.rating} / 5 yıldız`}
+                            >
+                              {[1, 2, 3, 4, 5].map((starVal) => (
+                                <Star
+                                  key={starVal}
+                                  className="w-3.5 h-3.5"
+                                  style={{
+                                    color:
+                                      starVal <= (book.rating || 0)
+                                        ? 'var(--warning)'
+                                        : 'var(--border-strong)',
+                                  }}
+                                  fill={
+                                    starVal <= (book.rating || 0)
+                                      ? 'var(--warning)'
+                                      : 'none'
+                                  }
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono tabular-nums text-muted">
+                          <span>Bitiş: {formatTurkishDate(book.completedAt)}</span>
+                          {typeof book.totalPages === 'number' && book.totalPages > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>{book.totalPages} sayfa</span>
+                            </>
+                          )}
+                          {typeof book.totalMinutes === 'number' && book.totalMinutes > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>{book.totalMinutes} dk</span>
+                            </>
+                          )}
+                          {typeof book.sessionCount === 'number' && book.sessionCount > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>{book.sessionCount} oturum</span>
+                            </>
+                          )}
+                        </div>
+
+                        {book.seasonName && (
+                          <div className="text-[11px] font-semibold text-accent">
+                            {book.seasonName}
+                          </div>
+                        )}
+
+                        {book.note && (
+                          <p className="text-xs sm:text-sm text-secondary leading-relaxed break-words pt-1 border-t border-subtle">
+                            {book.note}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="pt-2 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
+                        {isConfirmingDelete ? (
+                          <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+                            <span className="text-xs font-medium" style={{ color: 'var(--warning)' }}>
+                              Arşivden silinsin mi?
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteBookId(null)}
+                                className="min-h-[36px] px-2.5 py-1 rounded-lg border border-subtle bg-surface text-xs font-medium text-secondary hover:text-primary"
+                              >
+                                Vazgeç
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCompletedBook(book.id)}
+                                className="min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold border border-subtle bg-surface hover:bg-surface-hover"
+                                style={{ color: 'var(--warning)' }}
+                              >
+                                Evet, Sil
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditCompletedBook(book)}
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-subtle bg-surface text-xs font-medium text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 transition-colors"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Düzenle</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUndoCompletedBook(book)}
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-subtle bg-surface text-xs font-medium text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 transition-colors"
+                                title="Arşivden geri al (okuma kayıtları korunur)"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Geri Al</span>
+                              </button>
+                            </div>
+                            {isCoach && (
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteBookId(book.id)}
+                                aria-label="Bitirilen kitabı arşivden sil"
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Sil</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             )}
-          </div>
+          </section>
         </div>
       )}
 
@@ -1777,6 +2300,16 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
           );
           window.setTimeout(() => setFormFeedback(null), 4000);
         }}
+      />
+      <CompletedBookModal
+        isOpen={bookModalOpen}
+        mode={bookModalMode}
+        initial={bookModalInitial}
+        seasons={data.settings.seasons}
+        existingTitlesNormalized={completedTitleSet}
+        editingOriginalTitleNormalized={editingBookOriginalTitleNorm}
+        onClose={() => setBookModalOpen(false)}
+        onSave={handleSaveCompletedBook}
       />
     </div>
   );

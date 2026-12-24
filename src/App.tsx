@@ -26,7 +26,13 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { auth, googleProvider } from './firebase';
+import {
+  applyAuthPersistence,
+  auth,
+  googleProvider,
+  loadRememberDevicePref,
+  saveRememberDevicePref,
+} from './firebase';
 import { AppData, NavTab, StudyType, Subject, UserRole } from './types';
 import {
   applyLocalMutationMeta,
@@ -100,9 +106,20 @@ export default function App() {
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [periodSummaryOpen, setPeriodSummaryOpen] = useState(false);
   const [qbAssignedNonce, setQbAssignedNonce] = useState(0);
+  const [readingArchiveNonce, setReadingArchiveNonce] = useState(0);
   const [focusWrittenExamId, setFocusWrittenExamId] = useState<string | null>(null);
   const [focusWrittenExamNonce, setFocusWrittenExamNonce] = useState(0);
   const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
+  const [rememberDevice, setRememberDevice] = useState<boolean>(() =>
+    loadRememberDevicePref()
+  );
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [cloudTransientNotice, setCloudTransientNotice] = useState<string | null>(null);
+
+  const handleToggleRememberDevice = (next: boolean) => {
+    setRememberDevice(next);
+    saveRememberDevicePref(next);
+  };
   const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() =>
     loadPersonalizationPrefs()
   );
@@ -232,6 +249,16 @@ export default function App() {
   }, [data.settings.parentPinHash, viewRole]);
 
   const isMobileOrPwa = useMemo(() => isStandalonePWA() || isMobileDevice(), []);
+  const isIosSafariBrowser = useMemo(() => {
+    try {
+      if (typeof navigator === 'undefined') return false;
+      const ua = navigator.userAgent || '';
+      const isIos = /iPad|iPhone|iPod/.test(ua);
+      return isIos && !isStandalonePWA();
+    } catch {
+      return false;
+    }
+  }, []);
 
   // Process returning Google signInWithRedirect result on mobile/PWA mount
   useEffect(() => {
@@ -253,8 +280,25 @@ export default function App() {
   // Listen to Firebase Auth state & bind Firestore real-time listener for shared doc
   useEffect(() => {
     let unsubscribeFirestore: (() => void) | null = null;
+    let settledInitialAuth = false;
+
+    // Timeout safeguard so authLoading never deadlocks on restricted/offline environments
+    const authReadyTimeout = window.setTimeout(() => {
+      if (settledInitialAuth) return;
+      settledInitialAuth = true;
+      setAuthLoading(false);
+      if (!auth.currentUser) {
+        setAppMode(localPreviewRequestedRef.current ? 'local' : 'login');
+      }
+    }, 7000);
 
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      if (!settledInitialAuth) {
+        settledInitialAuth = true;
+        window.clearTimeout(authReadyTimeout);
+        setAuthLoading(false);
+      }
+
       if (unsubscribeFirestore) {
         unsubscribeFirestore();
         unsubscribeFirestore = null;
@@ -263,6 +307,7 @@ export default function App() {
       initialSnapshotReceivedRef.current = false;
       setFirebaseUser(user);
       setAuthError(null);
+      setCloudTransientNotice(null);
 
       if (!user) {
         if (localPreviewRequestedRef.current) {
@@ -281,26 +326,35 @@ export default function App() {
         onData: (remoteData) => {
           initialSnapshotReceivedRef.current = true;
           lastSyncedJsonRef.current = JSON.stringify(sanitizeForFirestore(remoteData));
+          setCloudTransientNotice(null);
           setData(remoteData);
           setAppMode('cloud');
         },
         onEmpty: () => {
           initialSnapshotReceivedRef.current = true;
+          setCloudTransientNotice(null);
           setAppMode('onboarding');
         },
         onPermissionDenied: () => {
           initialSnapshotReceivedRef.current = false;
+          setCloudTransientNotice(null);
           setAppMode('unauthorized');
         },
-        onError: (msg) => {
-          initialSnapshotReceivedRef.current = false;
-          setAuthError(msg);
-          setAppMode('login');
+        onError: () => {
+          // Never auto-sign-out or kick back to login on transient network/offline errors
+          if (!initialSnapshotReceivedRef.current) {
+            setData(storageService.load());
+          }
+          setCloudTransientNotice(
+            'Bağlantı zayıf veya çevrimdışı — önbellekteki kayıtlar gösteriliyor; bağlantı gelince senkronizasyon devam eder.'
+          );
+          setAppMode('cloud');
         },
       });
     });
 
     return () => {
+      window.clearTimeout(authReadyTimeout);
       if (unsubscribeFirestore) unsubscribeFirestore();
       unsubscribeAuth();
     };
@@ -349,6 +403,7 @@ export default function App() {
     setAuthError(null);
     setAuthBusy(true);
     try {
+      await applyAuthPersistence(rememberDevice);
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
@@ -362,6 +417,7 @@ export default function App() {
       ) {
         if (isStandalonePWA() || isMobileDevice()) {
           try {
+            await applyAuthPersistence(rememberDevice);
             await signInWithRedirect(auth, googleProvider);
             return;
           } catch {
@@ -389,6 +445,7 @@ export default function App() {
     setAuthError(null);
     setAuthBusy(true);
     try {
+      await applyAuthPersistence(rememberDevice);
       await signInWithRedirect(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
@@ -410,6 +467,7 @@ export default function App() {
   const handleUseLocalPreview = async () => {
     localPreviewRequestedRef.current = true;
     setAuthError(null);
+    setCloudTransientNotice(null);
     if (auth.currentUser) {
       try {
         await signOut(auth);
@@ -424,6 +482,7 @@ export default function App() {
   const handleSignOut = async () => {
     localPreviewRequestedRef.current = false;
     initialSnapshotReceivedRef.current = false;
+    setCloudTransientNotice(null);
     setCoachSessionUnlocked(false);
     setViewRole('student');
     setAuthBusy(true);
@@ -574,18 +633,26 @@ export default function App() {
 
   // Gate view when loading, logged out, unauthorized, or choosing initial cloud seed
   if (
+    authLoading ||
     appMode === 'loading' ||
     appMode === 'login' ||
     appMode === 'unauthorized' ||
     appMode === 'onboarding'
   ) {
+    const screenMode: 'loading' | 'login' | 'unauthorized' | 'onboarding' =
+      authLoading || appMode === 'cloud' || appMode === 'local'
+        ? 'loading'
+        : appMode;
     return (
       <LoginScreen
-        mode={appMode}
+        mode={screenMode}
         userEmail={firebaseUser?.email}
         errorMessage={authError}
         busy={authBusy}
         isMobileOrPwa={isMobileOrPwa}
+        rememberDevice={rememberDevice}
+        onToggleRememberDevice={handleToggleRememberDevice}
+        showIosSafariHint={isIosSafariBrowser}
         onGoogleLogin={handleGoogleLogin}
         onGoogleRedirectLogin={handleGoogleRedirectLogin}
         onUseLocalPreview={handleUseLocalPreview}
@@ -800,6 +867,31 @@ export default function App() {
           </div>
         </header>
 
+        {/* Transient Cloud Offline Notice (keeps user signed in without forced logout) */}
+        {appMode === 'cloud' && cloudTransientNotice && (
+          <div
+            role="status"
+            className="px-4 sm:px-6 lg:px-8 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-sm font-medium"
+            style={{
+              backgroundColor: 'var(--info-soft)',
+              color: 'var(--info)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Cloud className="w-4 h-4 shrink-0" />
+              <span>{cloudTransientNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCloudTransientNotice(null)}
+              className="text-xs underline whitespace-nowrap shrink-0"
+            >
+              Gizle
+            </button>
+          </div>
+        )}
+
         {/* Prominent Offline / Local Mode Warning Banner */}
         {appMode === 'local' && (
           <div
@@ -854,6 +946,10 @@ export default function App() {
                 setFocusWrittenExamNonce((n) => n + 1);
                 setActiveTab('written-exams');
               }}
+              onOpenReadingArchive={() => {
+                setReadingArchiveNonce((n) => n + 1);
+                setActiveTab('study-log');
+              }}
               onCelebrate={handleCelebrate}
               personalization={personalization}
             />
@@ -871,6 +967,8 @@ export default function App() {
               onDiscardFocusTimer={handleDiscardFocusTimer}
               onFinishFocusTimer={handleFinishFocusTimer}
               transferredDuration={transferredTimerDuration}
+              focusReadingArchiveNonce={readingArchiveNonce}
+              onCelebrate={handleCelebrate}
             />
           )}
           {activeTab === 'planner' && (
@@ -934,6 +1032,8 @@ export default function App() {
               onLockCoachSession={handleLockCoachSession}
               personalization={personalization}
               onUpdatePersonalization={handleUpdatePersonalization}
+              rememberDevice={rememberDevice}
+              showIosSafariHint={isIosSafariBrowser}
             />
           )}
         </main>

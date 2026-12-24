@@ -87,6 +87,8 @@ interface SettingsViewProps {
   onLockCoachSession: () => void;
   personalization: PersonalizationPrefs;
   onUpdatePersonalization: (patch: Partial<PersonalizationPrefs>) => void;
+  rememberDevice?: boolean;
+  showIosSafariHint?: boolean;
 }
 
 function buildPaceDrafts(paceTargets: Record<Subject, number>): Record<Subject, string> {
@@ -110,6 +112,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLockCoachSession,
   personalization,
   onUpdatePersonalization,
+  rememberDevice = true,
+  showIosSafariHint = false,
 }) => {
   const isCoach = data.role === 'coach';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1600,6 +1604,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             : 'Şu an çevrimdışı yerel moddasın; verilerin yalnızca bu tarayıcıda (localStorage) saklanır. JSON yedeği alabilir veya Google hesabınla bulut senkronizasyonuna geçebilirsin.'}
         </p>
 
+        {/* Single-line calm session persistence status */}
+        <p className="text-xs sm:text-sm text-muted">
+          Bu cihazda oturum durumu:{' '}
+          <strong className="text-primary font-semibold">
+            {rememberDevice
+              ? 'Kalıcı (çıkış yapana kadar hatırlanır)'
+              : 'Yalnızca bu oturum'}
+          </strong>
+        </p>
+
+        {showIosSafariHint && (
+          <div
+            className="px-3.5 py-2.5 rounded-xl border border-subtle text-xs sm:text-sm flex items-start gap-2 leading-relaxed"
+            style={{
+              backgroundColor: 'var(--info-soft)',
+              color: 'var(--info)',
+            }}
+          >
+            <Smartphone className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              iPhone&apos;da daha kalıcı oturum için Paylaş → Ana Ekrana Ekle üzerinden açıp giriş yapın.
+            </span>
+          </div>
+        )}
+
         {/* Subtle Backup Reminder */}
         {backupStatus.shouldRemind && (
           <div
@@ -1666,8 +1695,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Yedek dosyasında{' '}
               <strong className="text-primary">{importPreview.summary.studyCount} çalışma</strong>,{' '}
               <strong className="text-primary">{importPreview.summary.mockCount} deneme</strong>,{' '}
-              <strong className="text-primary">{importPreview.summary.writtenCount} yazılı</strong> ve{' '}
-              <strong className="text-primary">{importPreview.summary.readingCount} okuma kaydı</strong>{' '}
+              <strong className="text-primary">{importPreview.summary.writtenCount} yazılı</strong>,{' '}
+              <strong className="text-primary">{importPreview.summary.readingCount} okuma kaydı</strong>
+              {importPreview.summary.completedBooksCount > 0 ? (
+                <>
+                  {' '}ve{' '}
+                  <strong className="text-primary">
+                    {importPreview.summary.completedBooksCount} bitirilen kitap
+                  </strong>
+                </>
+              ) : null}{' '}
               bulundu. Mevcut verilerin üzerine yazılsın mı?
             </p>
             <p className="text-xs text-muted">

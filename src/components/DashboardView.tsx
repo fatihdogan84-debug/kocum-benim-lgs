@@ -86,6 +86,7 @@ interface DashboardViewProps {
   isCloudMode?: boolean;
   onOpenAssignedQuestionBanks?: () => void;
   onOpenWrittenExam?: (examId: string) => void;
+  onOpenReadingArchive?: () => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
   personalization?: PersonalizationPrefs;
 }
@@ -114,11 +115,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isCloudMode = false,
   onOpenAssignedQuestionBanks,
   onOpenWrittenExam,
+  onOpenReadingArchive,
   onCelebrate,
   personalization,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
+  const completedBooksCount = (data.completedBooks || []).length;
+  const openReadingArchive = () => {
+    if (onOpenReadingArchive) {
+      onOpenReadingArchive();
+    } else {
+      onNavigate('study-log');
+    }
+  };
 
   const [qbCatalogBooks, setQbCatalogBooks] = useState<QuestionBankBook[]>(() =>
     loadCachedCatalog()
@@ -751,7 +761,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-sm text-muted">Haftalık Okuma</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm text-muted">Haftalık Okuma</div>
+            <button
+              type="button"
+              onClick={openReadingArchive}
+              className="text-xs font-semibold font-mono tabular-nums text-accent hover:underline whitespace-nowrap"
+              title="Bitirilen kitaplar arşivini aç"
+            >
+              Biten: {completedBooksCount} kitap
+            </button>
+          </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-3xl font-bold font-mono tabular-nums text-primary">
               {weeklyMetrics.totalPages}
@@ -1160,19 +1180,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }}
                   />
                 </div>
-                <p className="text-xs text-muted">
-                  {todayPlanSummary.readingPct >= 100
-                    ? 'Bugünün okuma hedefine ulaştın — zihnin paragraf hızına hazır!'
-                    : `Günlük hedefe ${Math.max(
-                        0,
-                        todayPlanSummary.dailyReadingTarget - todayPlanSummary.todayReadingPages
-                      )} sayfa kaldı.`}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-muted">
+                    {todayPlanSummary.readingPct >= 100
+                      ? 'Bugünün okuma hedefine ulaştın — zihnin paragraf hızına hazır!'
+                      : `Günlük hedefe ${Math.max(
+                          0,
+                          todayPlanSummary.dailyReadingTarget - todayPlanSummary.todayReadingPages
+                        )} sayfa kaldı.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openReadingArchive}
+                    className="text-xs font-semibold font-mono tabular-nums text-accent hover:underline whitespace-nowrap"
+                    title="Bitirilen kitaplar arşivini aç"
+                  >
+                    Biten: {completedBooksCount} kitap →
+                  </button>
+                </div>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('study-log')}
+              onClick={openReadingArchive}
               className="min-h-[44px] px-4 py-2 rounded-xl border border-subtle bg-canvas text-sm font-semibold text-primary hover:bg-surface-hover transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4 text-accent" />

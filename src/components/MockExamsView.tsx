@@ -61,6 +61,7 @@ import {
   STANDARD_LGS_VERBAL_MINUTES,
 } from '../utils/calculations';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
+import { getSubjectIdentity } from '../utils/subjectStyles';
 import {
   WrongReviewQuickModal,
   WrongReviewQuickPrefill,
@@ -81,6 +82,7 @@ interface MockProgressionPoint {
   examName: string;
   dateFormatted: string;
   examType: MockExamType;
+  branchName?: MockBranch;
   value: number;
   net: number;
   questionCount: number;
@@ -131,7 +133,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   const [chartMetric, setChartMetric] = useState<ChartMetricMode>(
     hasOnlyCustomInitially ? 'successPct' : 'net'
   );
-  const [customBranchSubFilter, setCustomBranchSubFilter] = useState<'ALL' | MockBranch>('ALL');
+  const [selectedChartBranch, setSelectedChartBranch] = useState<'ALL' | MockBranch>('ALL');
   const [historyExamTypeFilter, setHistoryExamTypeFilter] = useState<HistoryExamTypeFilter>('all');
   const userPickedChartTypeRef = useRef(false);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -378,34 +380,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     userPickedChartTypeRef.current = true;
     setChartExamType(nextType);
     setChartMetric(nextType === 'standard_lgs' ? 'net' : 'successPct');
-    if (nextType !== 'branch_custom') {
-      setCustomBranchSubFilter('ALL');
-    }
   };
-
-  // Standard branches that have >= 1 question in at least one Branş / Özel exam
-  const availableCustomBranches = useMemo(() => {
-    const present = new Set<MockBranch>();
-    for (const exam of branchCustomMocks) {
-      for (const b of exam.branches) {
-        const qCount = getMockBranchQuestionCount(b);
-        const entered = b.correct + b.wrong + b.blank;
-        if (qCount > 0 || entered > 0) {
-          present.add(b.branch);
-        }
-      }
-    }
-    return MOCK_BRANCHES.filter((branch) => present.has(branch));
-  }, [branchCustomMocks]);
-
-  useEffect(() => {
-    if (
-      customBranchSubFilter !== 'ALL' &&
-      !availableCustomBranches.includes(customBranchSubFilter)
-    ) {
-      setCustomBranchSubFilter('ALL');
-    }
-  }, [customBranchSubFilter, availableCustomBranches]);
 
   const historyFilteredMocks = useMemo(() => {
     const base =
@@ -480,11 +455,30 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     return sortedMocks;
   }, [chartExamType, standardLgsMocks, branchCustomMocks, sortedMocks]);
 
-  // 1. Net & Success (%) Progression Line Chart Data (strictly isolated by examType + optional custom branch sub-filter)
+  // Count how many exams in the active tab contain each standard LGS branch (questionCount > 0)
+  const activeTabBranchCounts = useMemo(() => {
+    const counts: Record<MockBranch, number> = {
+      Türkçe: 0,
+      Matematik: 0,
+      'Fen Bilimleri': 0,
+      'İnkılap / Sosyal': 0,
+      'Din Kültürü': 0,
+      İngilizce: 0,
+    };
+    for (const exam of chartFilteredMocks) {
+      for (const b of exam.branches) {
+        if (getMockBranchQuestionCount(b) > 0) {
+          counts[b.branch] = (counts[b.branch] || 0) + 1;
+        }
+      }
+    }
+    return counts;
+  }, [chartFilteredMocks]);
+
+  // 1. Net & Success (%) Progression Line Chart Data (active across all 3 tabs + optional subject breakdown)
   const netProgressionData = useMemo<MockProgressionPoint[]>(() => {
     const points: MockProgressionPoint[] = [];
-    const useBranchSlice =
-      chartExamType === 'branch_custom' && customBranchSubFilter !== 'ALL';
+    const useBranchSlice = selectedChartBranch !== 'ALL';
 
     for (const exam of chartFilteredMocks) {
       const summary = calculateMockSummary(exam);
@@ -510,21 +504,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           paceMinPerQ: summary.avgPaceMinPerQ,
         });
       } else {
-        const b = exam.branches.find((row) => row.branch === customBranchSubFilter);
+        const b = exam.branches.find((row) => row.branch === selectedChartBranch);
         if (!b) continue;
+        // Strictly include only exams where the selected subject has questionCount > 0
         const qCount = getMockBranchQuestionCount(b);
-        const entered = b.correct + b.wrong + b.blank;
-        if (qCount === 0 && entered === 0) continue;
-        const denom = qCount > 0 ? qCount : entered;
+        if (qCount <= 0) continue;
         const bNet = calculateBranchNet(b, summary.applyThreeWrongPenalty);
-        const bPct = denom > 0 ? Math.round((bNet / denom) * 1000) / 10 : null;
+        const bPct = Math.round((bNet / qCount) * 1000) / 10;
+        // ONLY use explicit per-subject durationMinutes (never divide total exam duration)
         const bDur =
           typeof b.durationMinutes === 'number' && b.durationMinutes > 0
             ? Math.round(b.durationMinutes)
             : null;
         const bPace =
-          bDur !== null && denom > 0 ? Math.round((bDur / denom) * 100) / 100 : null;
-        const val = chartMetric === 'successPct' ? bPct ?? 0 : bNet;
+          bDur !== null ? Math.round((bDur / qCount) * 100) / 100 : null;
+        const val = chartMetric === 'successPct' ? bPct : bNet;
         if (!Number.isFinite(val)) continue;
         points.push({
           id: exam.id,
@@ -532,9 +526,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           examName: exam.name,
           dateFormatted: formatTurkishDate(exam.date),
           examType: resolvedType,
+          branchName: selectedChartBranch,
           value: val,
           net: bNet,
-          questionCount: denom,
+          questionCount: qCount,
           successPct: bPct,
           durationMinutes: bDur,
           paceMinPerQ: bPace,
@@ -542,7 +537,14 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       }
     }
     return points;
-  }, [chartFilteredMocks, chartExamType, customBranchSubFilter, chartMetric]);
+  }, [chartFilteredMocks, selectedChartBranch, chartMetric]);
+
+  const hasMixedSubjectQuestionCounts = useMemo(() => {
+    if (selectedChartBranch === 'ALL') return false;
+    if (chartExamType !== 'all' && chartExamType !== 'branch_custom') return false;
+    const distinctCounts = new Set(netProgressionData.map((pt) => pt.questionCount));
+    return distinctCounts.size > 1;
+  }, [selectedChartBranch, chartExamType, netProgressionData]);
 
   // Dynamic Y-Axis Domain recalculated cleanly for metric & filtered data range
   const chartYAxisDomain = useMemo<[number, number]>(() => {
@@ -571,14 +573,16 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
 
   // Dynamic KPI & Reference Line stats strictly bound to the active chart filter
   const chartSummaryStats = useMemo(() => {
-    const scopeLabel =
+    const baseScopeLabel =
       chartExamType === 'standard_lgs'
         ? 'Standart LGS'
         : chartExamType === 'branch_custom'
-          ? customBranchSubFilter === 'ALL'
-            ? 'Branş / Özel'
-            : `Branş / Özel · ${customBranchSubFilter}`
+          ? 'Branş / Özel'
           : 'Tüm Denemeler';
+    const scopeLabel =
+      selectedChartBranch === 'ALL'
+        ? baseScopeLabel
+        : `${baseScopeLabel} · ${selectedChartBranch}`;
 
     if (netProgressionData.length === 0) {
       return {
@@ -650,7 +654,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       latestPoint,
       lastDelta,
     };
-  }, [netProgressionData, chartExamType, customBranchSubFilter, chartMetric]);
+  }, [netProgressionData, chartExamType, selectedChartBranch, chartMetric]);
 
   // 2. Pace (dk/soru) & Accuracy (%) by Subject (pace-eligible Study Logs & explicitly timed Mock Branches)
   const paceAccuracyData = useMemo(() => {
@@ -1884,36 +1888,63 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               </div>
             </div>
 
-            {/* Subject Sub-Filter (Shown ONLY when Branş / Özel is selected) */}
-            {chartExamType === 'branch_custom' && branchCustomMocks.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {/* Subject Breakdown Selector (Active across Standart LGS, Branş/Özel, and Tümü tabs) */}
+            {sortedMocks.length > 0 && (
+              <div
+                role="group"
+                aria-label="Ders kırılımı filtresi"
+                className="flex flex-wrap items-center gap-1.5 pt-1"
+              >
                 <button
                   type="button"
-                  aria-pressed={customBranchSubFilter === 'ALL'}
-                  onClick={() => setCustomBranchSubFilter('ALL')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
-                    customBranchSubFilter === 'ALL'
-                      ? 'bg-accent text-accent-fg border-accent'
-                      : 'bg-canvas border-subtle text-secondary hover:text-primary'
+                  aria-pressed={selectedChartBranch === 'ALL'}
+                  onClick={() => setSelectedChartBranch('ALL')}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    selectedChartBranch === 'ALL'
+                      ? 'bg-accent text-accent-fg border-accent shadow-xs'
+                      : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
                   }`}
                 >
-                  Tüm Özel Denemeler
+                  Tüm Dersler (Genel)
                 </button>
-                {availableCustomBranches.map((branch) => {
-                  const active = customBranchSubFilter === branch;
+                {MOCK_BRANCHES.map((branch) => {
+                  const active = selectedChartBranch === branch;
+                  const identity = getSubjectIdentity(branch);
+                  const BranchIcon = identity.icon;
+                  const countInTab = activeTabBranchCounts[branch] || 0;
                   return (
                     <button
                       key={branch}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setCustomBranchSubFilter(branch)}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                      onClick={() => setSelectedChartBranch(branch)}
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                         active
-                          ? 'bg-accent text-accent-fg border-accent'
-                          : 'bg-canvas border-subtle text-secondary hover:text-primary'
+                          ? 'shadow-xs'
+                          : countInTab === 0
+                            ? 'bg-canvas border-subtle text-muted hover:text-secondary opacity-70'
+                            : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
                       }`}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: identity.bg,
+                              borderColor: identity.accent,
+                              color: identity.text,
+                            }
+                          : undefined
+                      }
                     >
-                      {branch}
+                      <BranchIcon
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: active ? identity.text : identity.accent }}
+                      />
+                      <span>{branch}</span>
+                      <span
+                        className="text-[11px] font-mono tabular-nums opacity-80"
+                      >
+                        ({countInTab})
+                      </span>
                     </button>
                   );
                 })}
@@ -1926,16 +1957,31 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               <p className="text-sm sm:text-base text-muted max-w-md">
                 {sortedMocks.length === 0
                   ? 'Grafik için en az bir deneme kaydı ekleyin.'
-                  : chartExamType === 'standard_lgs'
-                    ? 'Henüz Standart LGS deneme kaydı bulunmuyor.'
-                    : chartExamType === 'branch_custom'
-                      ? customBranchSubFilter !== 'ALL'
-                        ? `${customBranchSubFilter} için kayıtlı Branş / Özel deneme bulunmuyor.`
-                        : 'Henüz Branş / Özel deneme kaydı bulunmuyor.'
-                      : 'Gösterilecek deneme kaydı bulunmuyor.'}
+                  : selectedChartBranch !== 'ALL'
+                    ? `${
+                        chartExamType === 'standard_lgs'
+                          ? 'Standart LGS'
+                          : chartExamType === 'branch_custom'
+                            ? 'Branş / Özel'
+                            : 'Tüm Denemeler'
+                      } görünümünde ${selectedChartBranch} dersi içeren deneme kaydı bulunmuyor.`
+                    : chartExamType === 'standard_lgs'
+                      ? 'Henüz Standart LGS deneme kaydı bulunmuyor.'
+                      : chartExamType === 'branch_custom'
+                        ? 'Henüz Branş / Özel deneme kaydı bulunmuyor.'
+                        : 'Gösterilecek deneme kaydı bulunmuyor.'}
               </p>
               {sortedMocks.length > 0 && (
                 <div className="flex flex-wrap items-center justify-center gap-2">
+                  {selectedChartBranch !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChartBranch('ALL')}
+                      className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+                    >
+                      Tüm Derslere Dön
+                    </button>
+                  )}
                   {chartExamType === 'standard_lgs' && branchCustomMocks.length > 0 && (
                     <button
                       type="button"
@@ -1945,26 +1991,15 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       Branş / Özel Denemelerine Geç ({branchCustomMocks.length})
                     </button>
                   )}
-                  {chartExamType === 'branch_custom' && customBranchSubFilter !== 'ALL' && (
+                  {chartExamType === 'branch_custom' && standardLgsMocks.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setCustomBranchSubFilter('ALL')}
+                      onClick={() => handleSelectChartExamType('standard_lgs')}
                       className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
                     >
-                      Tüm Özel Denemeleri Göster
+                      Standart LGS Denemelerine Geç ({standardLgsMocks.length})
                     </button>
                   )}
-                  {chartExamType === 'branch_custom' &&
-                    branchCustomMocks.length === 0 &&
-                    standardLgsMocks.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectChartExamType('standard_lgs')}
-                        className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
-                      >
-                        Standart LGS Denemelerine Geç ({standardLgsMocks.length})
-                      </button>
-                    )}
                 </div>
               )}
             </div>
@@ -2012,8 +2047,12 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         const pt = payload[0]?.payload as MockProgressionPoint | undefined;
                         if (!pt) return null;
                         const isStd = pt.examType === 'standard_lgs';
+                        const branchIdentity = pt.branchName
+                          ? getSubjectIdentity(pt.branchName)
+                          : null;
+                        const BranchIcon = branchIdentity?.icon ?? null;
                         return (
-                          <div className="rounded-lg border border-subtle bg-surface px-3 py-2.5 shadow-md text-xs space-y-1 max-w-[260px]">
+                          <div className="rounded-lg border border-subtle bg-surface px-3 py-2.5 shadow-md text-xs space-y-1 max-w-[270px]">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-primary">{pt.examName}</span>
                               <span
@@ -2034,6 +2073,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                               </span>
                             </div>
                             <div className="text-muted font-mono">{pt.dateFormatted}</div>
+                            {pt.branchName && branchIdentity && BranchIcon && (
+                              <div className="pt-0.5">
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border"
+                                  style={{
+                                    backgroundColor: branchIdentity.bg,
+                                    color: branchIdentity.text,
+                                    borderColor: branchIdentity.border,
+                                  }}
+                                >
+                                  <BranchIcon className="w-3 h-3 shrink-0" />
+                                  <span>{pt.branchName}</span>
+                                </span>
+                              </div>
+                            )}
                             <div className="font-mono text-primary">
                               Net:{' '}
                               <strong className="text-accent">
@@ -2049,15 +2103,26 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                                   : '—'}
                               </strong>
                             </div>
-                            <div className="font-mono text-secondary">
-                              {pt.durationMinutes !== null
-                                ? `${pt.durationMinutes} dk${
-                                    pt.paceMinPerQ !== null
-                                      ? ` · ${formatTRNumber(pt.paceMinPerQ, 2)} dk/soru`
-                                      : ''
-                                  }`
-                                : 'Süre girilmedi'}
-                            </div>
+                            {pt.branchName ? (
+                              pt.durationMinutes !== null && (
+                                <div className="font-mono text-secondary">
+                                  Ders Süresi: {pt.durationMinutes} dk
+                                  {pt.paceMinPerQ !== null
+                                    ? ` · ${formatTRNumber(pt.paceMinPerQ, 2)} dk/soru`
+                                    : ''}
+                                </div>
+                              )
+                            ) : (
+                              <div className="font-mono text-secondary">
+                                {pt.durationMinutes !== null
+                                  ? `${pt.durationMinutes} dk${
+                                      pt.paceMinPerQ !== null
+                                        ? ` · ${formatTRNumber(pt.paceMinPerQ, 2)} dk/soru`
+                                        : ''
+                                    }`
+                                  : 'Süre girilmedi'}
+                              </div>
+                            )}
                           </div>
                         );
                       }}
@@ -2070,17 +2135,27 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                           ? `${chartSummaryStats.scopeLabel} Başarı (%)`
                           : `${chartSummaryStats.scopeLabel} Net`
                       }
-                      stroke="var(--accent)"
+                      stroke={
+                        selectedChartBranch === 'ALL'
+                          ? 'var(--accent)'
+                          : getSubjectIdentity(selectedChartBranch).accent
+                      }
                       strokeWidth={2.5}
-                      dot={{ r: 4, fill: 'var(--accent)' }}
+                      dot={{
+                        r: 4,
+                        fill:
+                          selectedChartBranch === 'ALL'
+                            ? 'var(--accent)'
+                            : getSubjectIdentity(selectedChartBranch).accent,
+                      }}
                       activeDot={{ r: 6 }}
                     />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
 
-              {/* Calm advisory banner when user compares mixed exam types using raw Net */}
-              {chartExamType === 'all' && chartMetric === 'net' && (
+              {/* Calm advisory banner when comparing mixed question counts using raw Net */}
+              {hasMixedSubjectQuestionCounts && chartMetric === 'net' ? (
                 <div
                   className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-subtle text-xs"
                   style={{
@@ -2091,7 +2166,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>
-                      Farklı soru sayılarındaki denemeleri kıyaslarken Başarı (%) görünümü önerilir.
+                      Bu derste farklı soru sayılı denemeler var; kıyaslama için Başarı (%) önerilir.
                     </span>
                   </div>
                   <button
@@ -2102,6 +2177,32 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                     Başarı (%)'ye geç
                   </button>
                 </div>
+              ) : (
+                chartExamType === 'all' &&
+                selectedChartBranch === 'ALL' &&
+                chartMetric === 'net' && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-subtle text-xs"
+                    style={{
+                      backgroundColor: 'var(--warning-soft)',
+                      color: 'var(--warning)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>
+                        Farklı soru sayılarındaki denemeleri kıyaslarken Başarı (%) görünümü önerilir.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setChartMetric('successPct')}
+                      className="min-h-[34px] px-2.5 py-1 rounded-md font-semibold underline underline-offset-2 hover:opacity-80 whitespace-nowrap"
+                    >
+                      Başarı (%)'ye geç
+                    </button>
+                  </div>
+                )
               )}
             </div>
           )}

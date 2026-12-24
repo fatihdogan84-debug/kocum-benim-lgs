@@ -103,6 +103,7 @@ export interface ImportPreviewResult {
     mockCount: number;
     writtenCount: number;
     readingCount: number;
+    completedBooksCount: number;
     taskCount: number;
   };
 }
@@ -176,6 +177,7 @@ export function isValidAppData(parsed: unknown): parsed is AppData {
     return false;
   }
   if (obj.plannerTasks !== undefined && !Array.isArray(obj.plannerTasks)) return false;
+  if (obj.completedBooks !== undefined && !Array.isArray(obj.completedBooks)) return false;
   if (obj.coachObservations !== undefined && !Array.isArray(obj.coachObservations)) return false;
   if (obj.arsenalCards !== undefined && !Array.isArray(obj.arsenalCards)) return false;
   if (obj.wrongReviews !== undefined && !Array.isArray(obj.wrongReviews)) return false;
@@ -282,6 +284,7 @@ export function normalizeAppData(parsed: AppData): AppData {
     version: typeof parsed.version === 'number' ? parsed.version : 1,
     studyLogs: normalizedLogs,
     readingLogs: Array.isArray(parsed.readingLogs) ? parsed.readingLogs : [],
+    completedBooks: Array.isArray(parsed.completedBooks) ? parsed.completedBooks : [],
     plannerTasks: Array.isArray(parsed.plannerTasks) ? parsed.plannerTasks : [],
     restDays: Array.isArray(parsed.restDays) ? parsed.restDays : [],
     weeklyRestDayKeys: Array.isArray(parsed.weeklyRestDayKeys)
@@ -397,6 +400,7 @@ export function validateAndPreviewImportJSON(rawJson: string): ImportPreviewResu
       mockCount: normalized.mockExams.length,
       writtenCount: normalized.writtenExams.length,
       readingCount: normalized.readingLogs.length,
+      completedBooksCount: (normalized.completedBooks || []).length,
       taskCount: normalized.plannerTasks.length,
     },
   };
@@ -405,6 +409,7 @@ export function validateAndPreviewImportJSON(rawJson: string): ImportPreviewResu
 type IdCollectionKey =
   | 'studyLogs'
   | 'readingLogs'
+  | 'completedBooks'
   | 'plannerTasks'
   | 'writtenExams'
   | 'mockExams'
@@ -416,6 +421,7 @@ type IdCollectionKey =
 const ID_COLLECTIONS: IdCollectionKey[] = [
   'studyLogs',
   'readingLogs',
+  'completedBooks',
   'plannerTasks',
   'writtenExams',
   'mockExams',
@@ -606,6 +612,11 @@ export function mergeAppDataForConflict(remote: AppData, local: AppData): AppDat
     settings: mergedSettings,
     studyLogs: mergeById(remote.studyLogs, local.studyLogs, deletedSet),
     readingLogs: mergeById(remote.readingLogs, local.readingLogs, deletedSet),
+    completedBooks: mergeById(
+      remote.completedBooks || [],
+      local.completedBooks || [],
+      deletedSet
+    ),
     plannerTasks: mergeById(remote.plannerTasks, local.plannerTasks, deletedSet),
     writtenExams: mergeById(remote.writtenExams, local.writtenExams, deletedSet),
     mockExams: mergeById(remote.mockExams, local.mockExams, deletedSet),

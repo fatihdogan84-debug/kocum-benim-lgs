@@ -105,6 +105,22 @@ export interface ReadingLog {
   updatedAt?: string;
 }
 
+export interface CompletedBook {
+  id: string;
+  title: string;
+  author?: string;
+  totalPages?: number;
+  totalMinutes?: number;
+  sessionCount?: number;
+  startedAt?: string; // YYYY-MM-DD
+  completedAt: string; // YYYY-MM-DD
+  seasonId?: string;
+  seasonName?: string;
+  rating?: number; // 1-5
+  note?: string;
+  updatedAt?: string;
+}
+
 export interface PlannerTask {
   id: string;
   title: string;
@@ -349,6 +365,7 @@ export interface AppData {
   settings: AppSettings;
   studyLogs: StudyLog[];
   readingLogs: ReadingLog[];
+  completedBooks?: CompletedBook[];
   plannerTasks: PlannerTask[];
   restDays: string[]; // YYYY-MM-DD dates marked as Rest / Recovery Day
   weeklyRestDayKeys: DayOfWeekKey[]; // Selected rest day(s) in current week planner

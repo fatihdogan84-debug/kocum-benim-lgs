@@ -10,6 +10,7 @@ import {
   Sparkles,
   FilePlus2,
   Database,
+  Smartphone,
 } from 'lucide-react';
 
 export type AuthScreenState = 'loading' | 'login' | 'unauthorized' | 'onboarding';
@@ -20,6 +21,9 @@ interface LoginScreenProps {
   errorMessage?: string | null;
   busy?: boolean;
   isMobileOrPwa?: boolean;
+  rememberDevice?: boolean;
+  onToggleRememberDevice?: (next: boolean) => void;
+  showIosSafariHint?: boolean;
   onGoogleLogin: () => void;
   onGoogleRedirectLogin: () => void;
   onUseLocalPreview: () => void;
@@ -34,6 +38,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   errorMessage,
   busy = false,
   isMobileOrPwa = false,
+  rememberDevice = true,
+  onToggleRememberDevice,
+  showIosSafariHint = false,
   onGoogleLogin,
   onGoogleRedirectLogin,
   onUseLocalPreview,
@@ -63,8 +70,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         {mode === 'loading' && (
           <div className="py-8 text-center space-y-3">
             <div className="w-7 h-7 mx-auto rounded-full border-2 border-subtle border-t-[var(--accent)] animate-spin" />
-            <p className="text-base text-secondary">
-              Oturum ve bulut çalışma alanı kontrol ediliyor...
+            <p className="text-base font-medium text-secondary">
+              Oturum kontrol ediliyor...
             </p>
           </div>
         )}
@@ -94,6 +101,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
               </div>
+            )}
+
+            {/* Persistent session toggle (default ON, device-local boolean preference only) */}
+            {onToggleRememberDevice && (
+              <label className="flex items-start gap-3 p-3.5 min-h-[44px] rounded-xl bg-canvas border border-subtle cursor-pointer select-none hover:bg-surface-hover/40 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={rememberDevice}
+                  disabled={busy}
+                  onChange={(e) => onToggleRememberDevice(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-[var(--accent)] shrink-0 cursor-pointer"
+                />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block text-sm font-semibold text-primary leading-snug">
+                    Bu cihazda oturumumu açık tut (güvenli cihaz)
+                  </span>
+                  <span className="block text-xs text-muted leading-relaxed">
+                    Ortak veya yabancı cihazlarda kapatın; çıkış yapana kadar oturum korunur.
+                  </span>
+                </span>
+              </label>
             )}
 
             <div className="space-y-2.5">
@@ -129,6 +157,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <p className="text-xs text-muted text-center leading-relaxed">
                   Telefon veya ana ekran (PWA) kullanımında açılır pencere engellenirse üstteki yönlendirme butonunu kullanabilirsin.
                 </p>
+              )}
+              {showIosSafariHint && (
+                <div
+                  className="px-3.5 py-2.5 rounded-xl border border-subtle text-xs flex items-start gap-2 leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--info-soft)',
+                    color: 'var(--info)',
+                  }}
+                >
+                  <Smartphone className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    iPhone&apos;da daha kalıcı oturum için Paylaş → Ana Ekrana Ekle üzerinden açıp giriş yapın.
+                  </span>
+                </div>
               )}
             </div>
 

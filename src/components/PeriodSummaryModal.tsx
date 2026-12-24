@@ -125,6 +125,9 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
 
     const studyLogs = data.studyLogs.filter((l) => inRange(l.date));
     const readingLogs = data.readingLogs.filter((r) => inRange(r.date));
+    const completedBooks = (data.completedBooks || [])
+      .filter((b) => inRange(b.completedAt))
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
     const writtenExams = data.writtenExams
       .filter((e) => inRange(e.date))
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -209,6 +212,7 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       totalMinutes,
       totalQuestions,
       totalPages,
+      completedBooks,
       avgPace,
       writtenExams,
       mockRows,
@@ -238,7 +242,13 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
     lines.push(`GENEL ÖZET`);
     lines.push(`- Toplam Çalışma Süresi: ${summary.totalMinutes} dk`);
     lines.push(`- Çözülen Soru: ${summary.totalQuestions} soru`);
-    lines.push(`- Kitap Okuma: ${summary.totalPages} sayfa`);
+    lines.push(
+      `- Kitap Okuma: ${summary.totalPages} sayfa · Biten: ${summary.completedBooks.length} kitap${
+        summary.completedBooks.length > 0
+          ? ` (${summary.completedBooks.map((b) => b.title).join(', ')})`
+          : ''
+      }`
+    );
     lines.push(
       `- Ortalama Soru Hızı: ${
         summary.avgPace !== null
@@ -584,6 +594,9 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
               <div className="mt-1.5 flex items-baseline gap-1.5 font-mono tabular-nums">
                 <span className="text-2xl font-bold text-primary">{summary.totalPages}</span>
                 <span className="text-sm text-secondary">sayfa</span>
+              </div>
+              <div className="mt-1 text-xs font-mono tabular-nums text-accent font-semibold">
+                Biten: {summary.completedBooks.length} kitap
               </div>
             </div>
             <div className="bg-surface border border-subtle rounded-xl p-4">

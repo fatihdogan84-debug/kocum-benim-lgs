@@ -498,6 +498,9 @@ export function createDemoData(): AppData {
         stage: 2,
       },
     ],
+    questionBankProgress: {},
+    archivedBookIds: [],
+    bookMetaOverrides: {},
   };
 }
 
@@ -548,6 +551,9 @@ export function createCleanData(
     coachChatHistory: [],
     arsenalCards: resetArsenalCards,
     wrongReviews: [],
+    questionBankProgress: {},
+    archivedBookIds: [],
+    bookMetaOverrides: {},
   };
 }
 

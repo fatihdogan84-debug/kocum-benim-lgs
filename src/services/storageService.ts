@@ -5,7 +5,13 @@ import {
   FirestoreError,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { AppData, ChatMessage, DailyCheckIn } from '../types';
+import {
+  AppData,
+  BookMetaOverride,
+  ChatMessage,
+  DailyCheckIn,
+  QuestionBankProgressEntry,
+} from '../types';
 import { createCleanData, createDemoData } from '../data/demoData';
 import { createSeedArsenalCards } from '../data/arsenalSeed';
 
@@ -174,6 +180,23 @@ export function isValidAppData(parsed: unknown): parsed is AppData {
   if (obj.arsenalCards !== undefined && !Array.isArray(obj.arsenalCards)) return false;
   if (obj.wrongReviews !== undefined && !Array.isArray(obj.wrongReviews)) return false;
   if (
+    obj.questionBankProgress !== undefined &&
+    (typeof obj.questionBankProgress !== 'object' ||
+      obj.questionBankProgress === null ||
+      Array.isArray(obj.questionBankProgress))
+  ) {
+    return false;
+  }
+  if (obj.archivedBookIds !== undefined && !Array.isArray(obj.archivedBookIds)) return false;
+  if (
+    obj.bookMetaOverrides !== undefined &&
+    (typeof obj.bookMetaOverrides !== 'object' ||
+      obj.bookMetaOverrides === null ||
+      Array.isArray(obj.bookMetaOverrides))
+  ) {
+    return false;
+  }
+  if (
     obj.dailyCheckIns !== undefined &&
     (typeof obj.dailyCheckIns !== 'object' ||
       obj.dailyCheckIns === null ||
@@ -278,6 +301,21 @@ export function normalizeAppData(parsed: AppData): AppData {
       : [],
     arsenalCards: mergedArsenal,
     wrongReviews: Array.isArray(parsed.wrongReviews) ? parsed.wrongReviews : [],
+    questionBankProgress:
+      parsed.questionBankProgress &&
+      typeof parsed.questionBankProgress === 'object' &&
+      !Array.isArray(parsed.questionBankProgress)
+        ? parsed.questionBankProgress
+        : {},
+    archivedBookIds: Array.isArray(parsed.archivedBookIds)
+      ? Array.from(new Set(parsed.archivedBookIds.map((x) => String(x)).filter(Boolean)))
+      : [],
+    bookMetaOverrides:
+      parsed.bookMetaOverrides &&
+      typeof parsed.bookMetaOverrides === 'object' &&
+      !Array.isArray(parsed.bookMetaOverrides)
+        ? parsed.bookMetaOverrides
+        : {},
     _rev:
       typeof parsed._rev === 'number' && Number.isFinite(parsed._rev) && parsed._rev >= 0
         ? Math.floor(parsed._rev)
@@ -534,6 +572,34 @@ export function mergeAppDataForConflict(remote: AppData, local: AppData): AppDat
         : remote.lastBackupAt
       : local.lastBackupAt || remote.lastBackupAt;
 
+  const mergedQbProgress: Record<string, QuestionBankProgressEntry> = {
+    ...(remote.questionBankProgress || {}),
+  };
+  for (const [testId, localEntry] of Object.entries(local.questionBankProgress || {})) {
+    const remoteEntry = mergedQbProgress[testId];
+    if (!remoteEntry) {
+      mergedQbProgress[testId] = localEntry;
+      continue;
+    }
+    const remoteU = Number(remoteEntry.u) || 0;
+    const localU = Number(localEntry.u) || 0;
+    mergedQbProgress[testId] = localU >= remoteU ? localEntry : remoteEntry;
+  }
+
+  const mergedBookMetaOverrides: Record<string, BookMetaOverride> = {
+    ...(remote.bookMetaOverrides || {}),
+  };
+  for (const [bookId, localMeta] of Object.entries(local.bookMetaOverrides || {})) {
+    const remoteMeta = mergedBookMetaOverrides[bookId];
+    if (!remoteMeta) {
+      mergedBookMetaOverrides[bookId] = localMeta;
+      continue;
+    }
+    const remoteU = Number(remoteMeta.updatedAt) || 0;
+    const localU = Number(localMeta.updatedAt) || 0;
+    mergedBookMetaOverrides[bookId] = localU >= remoteU ? localMeta : remoteMeta;
+  }
+
   return {
     ...remote,
     ...local,
@@ -547,6 +613,9 @@ export function mergeAppDataForConflict(remote: AppData, local: AppData): AppDat
     coachChatHistory: mergeById(remote.coachChatHistory, local.coachChatHistory, deletedSet),
     arsenalCards: mergeById(remote.arsenalCards, local.arsenalCards, deletedSet),
     wrongReviews: mergeById(remote.wrongReviews || [], local.wrongReviews || [], deletedSet),
+    questionBankProgress: mergedQbProgress,
+    bookMetaOverrides: mergedBookMetaOverrides,
+    archivedBookIds: local.archivedBookIds ?? remote.archivedBookIds ?? [],
     dailyCheckIns: mergedCheckIns,
     _deletedIds: mergedDeletedIds,
     ...(latestBackupAt ? { lastBackupAt: latestBackupAt } : {}),

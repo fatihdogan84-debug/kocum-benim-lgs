@@ -10,6 +10,7 @@ import {
 import {
   AlertTriangle,
   BarChart3,
+  BookMarked,
   BookOpenCheck,
   CalendarDays,
   Cloud,
@@ -51,6 +52,7 @@ import { ParentPinModal } from './components/ParentPinModal';
 import { DashboardView } from './components/DashboardView';
 import { StudyLogView } from './components/StudyLogView';
 import { PlannerView } from './components/PlannerView';
+import { QuestionBanksView } from './components/QuestionBanksView';
 import { WrittenExamsView } from './components/WrittenExamsView';
 import { MockExamsView } from './components/MockExamsView';
 import { ArsenalView } from './components/ArsenalView';
@@ -69,6 +71,7 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Ana Panel', shortLabel: 'Özet', icon: LayoutDashboard },
   { id: 'study-log', label: 'Çalışma & Okuma', shortLabel: 'Kayıt', icon: NotebookPen },
   { id: 'planner', label: 'Haftalık Plan', shortLabel: 'Plan', icon: CalendarDays },
+  { id: 'question-banks', label: 'Soru Bankaları', shortLabel: 'Banka', icon: BookMarked },
   { id: 'written-exams', label: 'Okul Yazılıları', shortLabel: 'Yazılı', icon: BookOpenCheck },
   { id: 'mock-exams', label: 'Deneme & Analiz', shortLabel: 'Deneme', icon: BarChart3 },
   { id: 'arsenal', label: 'LGS Cephaneliği', shortLabel: 'Cephane', icon: Layers },
@@ -684,7 +687,7 @@ export default function App() {
         </div>
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-10">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10">
           {activeTab === 'dashboard' && (
             <DashboardView
               data={effectiveData}
@@ -702,6 +705,13 @@ export default function App() {
               data={effectiveData}
               onUpdateData={handleUpdateData}
               onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
+            />
+          )}
+          {activeTab === 'question-banks' && (
+            <QuestionBanksView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              isCloudMode={appMode === 'cloud'}
             />
           )}
           {activeTab === 'written-exams' && (
@@ -737,10 +747,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (7 core modules + iOS safe-area-inset-bottom + 44px touch targets) */}
+      {/* Mobile Bottom Navigation Bar (8 core modules in 2x4 on phones / 1x8 on tablets, zero horizontal overflow) */}
       <nav
         aria-label="Mobil alt menü"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-subtle grid grid-cols-7 pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-surface border-t border-subtle grid grid-cols-4 sm:grid-cols-8 pb-[env(safe-area-inset-bottom)]"
       >
         {NAV_ITEMS.filter((item) => item.id !== 'settings').map((item) => {
           const Icon = item.icon;
@@ -750,7 +760,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`min-h-[52px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight transition-colors ${
+              className={`min-h-[46px] py-1 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight transition-colors ${
                 active ? 'text-accent' : 'text-muted hover:text-primary'
               }`}
             >

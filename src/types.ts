@@ -10,6 +10,7 @@ export type NavTab =
   | 'dashboard'
   | 'study-log'
   | 'planner'
+  | 'question-banks'
   | 'written-exams'
   | 'mock-exams'
   | 'arsenal'
@@ -259,6 +260,59 @@ export interface MotivationQuote {
   author: string;
 }
 
+export type QuestionBankLevel = 'Temel' | 'Orta' | 'Yeni Nesil';
+
+export type QuestionBankTestStatus =
+  | 'unsolved'
+  | 'assigned'
+  | 'in_progress'
+  | 'solved_legacy'
+  | 'solved'
+  | 'review_needed';
+
+export interface QuestionBankTest {
+  id: string;
+  name: string;
+  questionCount: number;
+}
+
+export interface QuestionBankUnit {
+  name: string;
+  tests: QuestionBankTest[];
+}
+
+export interface QuestionBankBook {
+  id: string;
+  name: string;
+  lesson: Subject;
+  grade: 7 | 8;
+  level: QuestionBankLevel;
+  units: QuestionBankUnit[];
+  updatedAt: string;
+  source?: 'static' | 'firestore';
+}
+
+export interface QuestionBankProgressEntry {
+  s: QuestionBankTestStatus;
+  at?: string; // Assigned target date YYYY-MM-DD
+  cd?: string; // Completed date YYYY-MM-DD
+  dur?: number; // Duration in minutes
+  c?: number; // Correct
+  w?: number; // Wrong
+  b?: number; // Blank
+  m?: string; // Error root cause
+  note?: string;
+  rc?: number; // Review count
+  src?: string;
+  u: number; // Updated timestamp (ms)
+}
+
+export interface BookMetaOverride {
+  grade?: 7 | 8;
+  level?: QuestionBankLevel;
+  updatedAt: number;
+}
+
 export interface AppData {
   version: number;
   role: UserRole;
@@ -275,6 +329,9 @@ export interface AppData {
   coachChatHistory: ChatMessage[];
   arsenalCards: ArsenalCard[];
   wrongReviews: WrongReview[];
+  questionBankProgress?: Record<string, QuestionBankProgressEntry>;
+  archivedBookIds?: string[];
+  bookMetaOverrides?: Record<string, BookMetaOverride>;
   _rev?: number;
   _updatedAt?: string;
   _deletedIds?: string[];

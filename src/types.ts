@@ -147,10 +147,13 @@ export interface MockBranchResult {
   durationMinutes?: number; // Optional per-branch duration (undefined if unknown)
 }
 
+export type MockExamType = 'standard_lgs' | 'branch_custom';
+
 export interface MockExam {
   id: string;
   name: string;
   date: string; // YYYY-MM-DD
+  examType?: MockExamType; // Optional classification: standard 90-q LGS vs branch/custom
   totalQuestions?: number; // Optional total questions (auto-synced with branch counts)
   durationMinutes?: number; // Optional total duration in minutes (undefined if not entered)
   totalDurationMinutes?: number; // Legacy total duration field (backward-compatible)

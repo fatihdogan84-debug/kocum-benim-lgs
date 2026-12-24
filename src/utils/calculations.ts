@@ -7,6 +7,7 @@ import {
   MockBranch,
   MockBranchResult,
   MockExam,
+  MockExamType,
   QuestionBankBook,
   QuestionBankTest,
   Season,
@@ -630,6 +631,63 @@ export function getMockExamDurationMinutes(exam: MockExam): number | null {
   return null;
 }
 
+export const STANDARD_LGS_TOTAL_QUESTIONS = 90;
+
+/**
+ * Checks whether a branch list (and optional explicit total) matches the official 90-question
+ * LGS branch distribution (Mat/Fen/Türkçe = 20, İnkılap-Sosyal/Din/İngilizce = 10).
+ */
+export function isStandardLgsBranchDistribution(
+  branches: MockBranchResult[],
+  explicitTotalQuestions?: number
+): boolean {
+  const map = new Map<MockBranch, MockBranchResult>();
+  for (const row of branches) {
+    map.set(row.branch, row);
+  }
+  let sum = 0;
+  for (const branch of MOCK_BRANCHES) {
+    const row = map.get(branch);
+    if (!row) return false;
+    const qCount = getMockBranchQuestionCount(row);
+    if (qCount !== STANDARD_LGS_BRANCH_QUESTIONS[branch]) {
+      return false;
+    }
+    sum += qCount;
+  }
+  if (sum !== STANDARD_LGS_TOTAL_QUESTIONS) return false;
+  if (
+    typeof explicitTotalQuestions === 'number' &&
+    Number.isFinite(explicitTotalQuestions) &&
+    explicitTotalQuestions > 0 &&
+    Math.round(explicitTotalQuestions) !== STANDARD_LGS_TOTAL_QUESTIONS
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Backward-compatible classifier for MockExam:
+ * - Uses explicit `exam.examType` if defined.
+ * - For legacy records without `examType`, returns 'standard_lgs' iff total questions === 90
+ *   AND every official LGS branch matches its standard question count (20/20/20/10/10/10);
+ *   otherwise returns 'branch_custom'.
+ */
+export function getExamType(exam: MockExam): MockExamType {
+  if (exam.examType === 'standard_lgs' || exam.examType === 'branch_custom') {
+    return exam.examType;
+  }
+  const totalQ = getMockExamTotalQuestions(exam);
+  if (
+    totalQ === STANDARD_LGS_TOTAL_QUESTIONS &&
+    isStandardLgsBranchDistribution(exam.branches, exam.totalQuestions)
+  ) {
+    return 'standard_lgs';
+  }
+  return 'branch_custom';
+}
+
 export function calculateMockSummary(exam: MockExam) {
   const applyPenalty = exam.applyThreeWrongPenalty ?? true;
   let totalCorrect = 0;
@@ -947,6 +1005,7 @@ export function buildAnonymizedCoachContext(data: AppData) {
       return {
         name: m.name,
         date: m.date,
+        examType: getExamType(m),
         totalNet: summary.totalNet,
         totalQuestions: summary.totalQuestions,
         successPct: summary.successPct,

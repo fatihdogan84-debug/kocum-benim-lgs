@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -7,18 +7,30 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, Clock, Edit3, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Clock,
+  Edit3,
+  Info,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   AppData,
   ErrorRootCause,
   MockBranch,
   MockBranchResult,
   MockExam,
+  MockExamType,
   Subject,
 } from '../types';
 import {
@@ -29,17 +41,20 @@ import {
   formatTRNumber,
   formatTurkishDate,
   formatTurkishShortDate,
+  getExamType,
   getMockBranchQuestionCount,
   getMockExamDurationMinutes,
   getStudyLogLessons,
   getSubjectTargetPace,
   getTodayISO,
   isPaceEligibleStudyLog,
+  isStandardLgsBranchDistribution,
   MOCK_BRANCHES,
   parseTRNumber,
   STANDARD_LGS_BRANCH_QUESTIONS,
   STANDARD_LGS_NUMERICAL_MINUTES,
   STANDARD_LGS_TOTAL_MINUTES,
+  STANDARD_LGS_TOTAL_QUESTIONS,
   STANDARD_LGS_VERBAL_MINUTES,
 } from '../utils/calculations';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
@@ -53,13 +68,16 @@ interface MockExamsViewProps {
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
 }
 
-type MockPresetMode = 'standard-lgs' | 'custom';
+type ChartExamTypeFilter = 'standard_lgs' | 'branch_custom' | 'all';
+type HistoryExamTypeFilter = 'all' | 'standard_lgs' | 'branch_custom';
 type ChartMetricMode = 'net' | 'successPct';
 
 interface MockProgressionPoint {
+  id: string;
   label: string;
   examName: string;
   dateFormatted: string;
+  examType: MockExamType;
   value: number;
   net: number;
   questionCount: number;
@@ -99,12 +117,25 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   const isCoach = data.role === 'coach';
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingMockId, setEditingMockId] = useState<string | null>(null);
-  const [chartBranchFilter, setChartBranchFilter] = useState<'Toplam' | MockBranch>('Toplam');
-  const [chartMetric, setChartMetric] = useState<ChartMetricMode>('net');
+
+  // Smart initial default for chart type & metric: Standart LGS -> Net, unless only Branş/Özel exist
+  const hasOnlyCustomInitially =
+    data.mockExams.length > 0 &&
+    data.mockExams.every((e) => getExamType(e) === 'branch_custom');
+  const [chartExamType, setChartExamType] = useState<ChartExamTypeFilter>(
+    hasOnlyCustomInitially ? 'branch_custom' : 'standard_lgs'
+  );
+  const [chartMetric, setChartMetric] = useState<ChartMetricMode>(
+    hasOnlyCustomInitially ? 'successPct' : 'net'
+  );
+  const [customBranchSubFilter, setCustomBranchSubFilter] = useState<'ALL' | MockBranch>('ALL');
+  const [historyExamTypeFilter, setHistoryExamTypeFilter] = useState<HistoryExamTypeFilter>('all');
+  const userPickedChartTypeRef = useRef(false);
   const formRef = useRef<HTMLFormElement | null>(null);
 
   // Form states
-  const [presetMode, setPresetMode] = useState<MockPresetMode>('standard-lgs');
+  const [examType, setExamType] = useState<MockExamType>('standard_lgs');
+  const [autoReclassifiedNotice, setAutoReclassifiedNotice] = useState<boolean>(false);
   const [name, setName] = useState('');
   const [date, setDate] = useState(getTodayISO());
   const [durationDraft, setDurationDraft] = useState<string>(String(STANDARD_LGS_TOTAL_MINUTES));
@@ -130,7 +161,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
 
   const resetForm = () => {
     setEditingMockId(null);
-    setPresetMode('standard-lgs');
+    setExamType('standard_lgs');
+    setAutoReclassifiedNotice(false);
     setName('');
     setDate(getTodayISO());
     setDurationDraft(String(STANDARD_LGS_TOTAL_MINUTES));
@@ -147,7 +179,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   };
 
   const applyStandardLgsPreset = () => {
-    setPresetMode('standard-lgs');
+    setExamType('standard_lgs');
+    setAutoReclassifiedNotice(false);
     setVerbalDurationDraft(String(STANDARD_LGS_VERBAL_MINUTES));
     setNumericalDurationDraft(String(STANDARD_LGS_NUMERICAL_MINUTES));
     setDurationDraft(String(STANDARD_LGS_TOTAL_MINUTES));
@@ -174,7 +207,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   };
 
   const applyCustomBranchPreset = () => {
-    setPresetMode('custom');
+    setExamType('branch_custom');
+    setAutoReclassifiedNotice(false);
     setVerbalDurationDraft('');
     setNumericalDurationDraft('');
     setDurationDraft('');
@@ -182,7 +216,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   };
 
   const handleZeroAllBranchQuestions = () => {
-    setPresetMode('custom');
+    if (examType === 'standard_lgs') {
+      setAutoReclassifiedNotice(true);
+    }
+    setExamType('branch_custom');
     setCustomTotalQuestionsDraft('');
     setBranches((prev) =>
       prev.map((row) => ({
@@ -238,10 +275,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       };
     });
 
-    const isStandardShape = mappedBranches.every(
-      (b) => b.questionCount === STANDARD_LGS_BRANCH_QUESTIONS[b.branch]
-    );
-    setPresetMode(isStandardShape ? 'standard-lgs' : 'custom');
+    setExamType(getExamType(exam));
+    setAutoReclassifiedNotice(false);
     setBranches(mappedBranches);
 
     const branchSum = mappedBranches.reduce((s, b) => s + (b.questionCount ?? 0), 0);
@@ -308,6 +343,71 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     [data.mockExams]
   );
 
+  const standardLgsMocks = useMemo(
+    () => sortedMocks.filter((exam) => getExamType(exam) === 'standard_lgs'),
+    [sortedMocks]
+  );
+
+  const branchCustomMocks = useMemo(
+    () => sortedMocks.filter((exam) => getExamType(exam) === 'branch_custom'),
+    [sortedMocks]
+  );
+
+  // Sync smart default after async Firestore hydration (never overrides user's explicit selection)
+  useEffect(() => {
+    if (userPickedChartTypeRef.current) return;
+    if (standardLgsMocks.length === 0 && branchCustomMocks.length > 0) {
+      setChartExamType('branch_custom');
+      setChartMetric('successPct');
+    } else if (standardLgsMocks.length > 0) {
+      setChartExamType('standard_lgs');
+      setChartMetric('net');
+    }
+  }, [standardLgsMocks.length, branchCustomMocks.length]);
+
+  const handleSelectChartExamType = (nextType: ChartExamTypeFilter) => {
+    userPickedChartTypeRef.current = true;
+    setChartExamType(nextType);
+    setChartMetric(nextType === 'standard_lgs' ? 'net' : 'successPct');
+    if (nextType !== 'branch_custom') {
+      setCustomBranchSubFilter('ALL');
+    }
+  };
+
+  // Standard branches that have >= 1 question in at least one Branş / Özel exam
+  const availableCustomBranches = useMemo(() => {
+    const present = new Set<MockBranch>();
+    for (const exam of branchCustomMocks) {
+      for (const b of exam.branches) {
+        const qCount = getMockBranchQuestionCount(b);
+        const entered = b.correct + b.wrong + b.blank;
+        if (qCount > 0 || entered > 0) {
+          present.add(b.branch);
+        }
+      }
+    }
+    return MOCK_BRANCHES.filter((branch) => present.has(branch));
+  }, [branchCustomMocks]);
+
+  useEffect(() => {
+    if (
+      customBranchSubFilter !== 'ALL' &&
+      !availableCustomBranches.includes(customBranchSubFilter)
+    ) {
+      setCustomBranchSubFilter('ALL');
+    }
+  }, [customBranchSubFilter, availableCustomBranches]);
+
+  const historyFilteredMocks = useMemo(() => {
+    const base =
+      historyExamTypeFilter === 'standard_lgs'
+        ? standardLgsMocks
+        : historyExamTypeFilter === 'branch_custom'
+          ? branchCustomMocks
+          : sortedMocks;
+    return [...base].reverse();
+  }, [historyExamTypeFilter, standardLgsMocks, branchCustomMocks, sortedMocks]);
+
   // Branch question sum & optional custom total consistency check
   const formBranchQuestionSum = useMemo(
     () => branches.reduce((s, b) => s + Math.max(0, b.questionCount ?? 0), 0),
@@ -341,6 +441,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       id: 'preview',
       name: name || 'Önizleme',
       date,
+      examType,
       totalQuestions: formEffectiveTotalQuestions > 0 ? formEffectiveTotalQuestions : undefined,
       durationMinutes: formDurationParsed,
       verbalDurationMinutes: formVerbalParsed,
@@ -353,6 +454,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   }, [
     name,
     date,
+    examType,
     formEffectiveTotalQuestions,
     formDurationParsed,
     formVerbalParsed,
@@ -362,58 +464,35 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     applyThreeWrongPenalty,
   ]);
 
-  // Overall Mock Comparison KPI Summary (only includes timed mocks in pace average!)
-  const mockKpiSummary = useMemo(() => {
-    if (sortedMocks.length === 0) return null;
-    let pctSum = 0;
-    let pctCount = 0;
-    let timedMinutes = 0;
-    let timedQuestions = 0;
-    let timedCount = 0;
+  // Filtered exams feeding the progression chart & linked top KPI summary
+  const chartFilteredMocks = useMemo(() => {
+    if (chartExamType === 'standard_lgs') return standardLgsMocks;
+    if (chartExamType === 'branch_custom') return branchCustomMocks;
+    return sortedMocks;
+  }, [chartExamType, standardLgsMocks, branchCustomMocks, sortedMocks]);
 
-    for (const exam of sortedMocks) {
-      const s = calculateMockSummary(exam);
-      if (s.successPct !== null) {
-        pctSum += s.successPct;
-        pctCount += 1;
-      }
-      if (s.durationMinutes !== null && s.durationMinutes > 0 && s.totalQuestions > 0) {
-        timedMinutes += s.durationMinutes;
-        timedQuestions += s.totalQuestions;
-        timedCount += 1;
-      }
-    }
-
-    const latestExam = sortedMocks[sortedMocks.length - 1];
-    const latestSummary = calculateMockSummary(latestExam);
-
-    return {
-      totalMocks: sortedMocks.length,
-      avgSuccessPct: pctCount > 0 ? Math.round((pctSum / pctCount) * 10) / 10 : null,
-      avgPaceMinPerQ:
-        timedQuestions > 0 && timedMinutes > 0
-          ? Math.round((timedMinutes / timedQuestions) * 100) / 100
-          : null,
-      timedCount,
-      latestExam,
-      latestSummary,
-    };
-  }, [sortedMocks]);
-
-  // 1. Net & Success (%) Progression Line Chart Data (variable question counts handled fairly!)
+  // 1. Net & Success (%) Progression Line Chart Data (strictly isolated by examType + optional custom branch sub-filter)
   const netProgressionData = useMemo<MockProgressionPoint[]>(() => {
     const points: MockProgressionPoint[] = [];
-    for (const exam of sortedMocks) {
+    const useBranchSlice =
+      chartExamType === 'branch_custom' && customBranchSubFilter !== 'ALL';
+
+    for (const exam of chartFilteredMocks) {
       const summary = calculateMockSummary(exam);
-      if (chartBranchFilter === 'Toplam') {
+      const resolvedType = getExamType(exam);
+
+      if (!useBranchSlice) {
         const val =
           chartMetric === 'successPct'
             ? summary.successPct ?? 0
             : summary.totalNet;
+        if (!Number.isFinite(val)) continue;
         points.push({
+          id: exam.id,
           label: formatTurkishShortDate(exam.date),
           examName: exam.name,
           dateFormatted: formatTurkishDate(exam.date),
+          examType: resolvedType,
           value: val,
           net: summary.totalNet,
           questionCount: summary.totalQuestions,
@@ -422,11 +501,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           paceMinPerQ: summary.avgPaceMinPerQ,
         });
       } else {
-        const b = exam.branches.find((row) => row.branch === chartBranchFilter);
+        const b = exam.branches.find((row) => row.branch === customBranchSubFilter);
         if (!b) continue;
         const qCount = getMockBranchQuestionCount(b);
         const entered = b.correct + b.wrong + b.blank;
-        // Skip branches with 0 questions so they never distort branch averages/charts
         if (qCount === 0 && entered === 0) continue;
         const denom = qCount > 0 ? qCount : entered;
         const bNet = calculateBranchNet(b, summary.applyThreeWrongPenalty);
@@ -437,11 +515,15 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             : null;
         const bPace =
           bDur !== null && denom > 0 ? Math.round((bDur / denom) * 100) / 100 : null;
+        const val = chartMetric === 'successPct' ? bPct ?? 0 : bNet;
+        if (!Number.isFinite(val)) continue;
         points.push({
+          id: exam.id,
           label: formatTurkishShortDate(exam.date),
           examName: exam.name,
           dateFormatted: formatTurkishDate(exam.date),
-          value: chartMetric === 'successPct' ? bPct ?? 0 : bNet,
+          examType: resolvedType,
+          value: val,
           net: bNet,
           questionCount: denom,
           successPct: bPct,
@@ -451,7 +533,115 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       }
     }
     return points;
-  }, [sortedMocks, chartBranchFilter, chartMetric]);
+  }, [chartFilteredMocks, chartExamType, customBranchSubFilter, chartMetric]);
+
+  // Dynamic Y-Axis Domain recalculated cleanly for metric & filtered data range
+  const chartYAxisDomain = useMemo<[number, number]>(() => {
+    if (chartMetric === 'successPct') {
+      return [0, 100];
+    }
+    if (netProgressionData.length === 0) {
+      return [0, STANDARD_LGS_TOTAL_QUESTIONS];
+    }
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (const pt of netProgressionData) {
+      if (pt.value < minVal) minVal = pt.value;
+      if (pt.value > maxVal) maxVal = pt.value;
+    }
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+      return [0, STANDARD_LGS_TOTAL_QUESTIONS];
+    }
+    const span = Math.max(1, maxVal - minVal);
+    const pad = Math.max(2, Math.ceil(span * 0.18));
+    const lower = minVal < 0 ? Math.floor(minVal - pad) : Math.max(0, Math.floor(minVal - pad));
+    const rawUpper = Math.ceil(maxVal + pad);
+    const upper = rawUpper > lower ? rawUpper : lower + 5;
+    return [lower, upper];
+  }, [chartMetric, netProgressionData]);
+
+  // Dynamic KPI & Reference Line stats strictly bound to the active chart filter
+  const chartSummaryStats = useMemo(() => {
+    const scopeLabel =
+      chartExamType === 'standard_lgs'
+        ? 'Standart LGS'
+        : chartExamType === 'branch_custom'
+          ? customBranchSubFilter === 'ALL'
+            ? 'Branş / Özel'
+            : `Branş / Özel · ${customBranchSubFilter}`
+          : 'Tüm Denemeler';
+
+    if (netProgressionData.length === 0) {
+      return {
+        scopeLabel,
+        count: 0,
+        timedCount: 0,
+        avgNet: null as number | null,
+        avgSuccessPct: null as number | null,
+        avgMetricValue: null as number | null,
+        avgPaceMinPerQ: null as number | null,
+        bestPoint: null as MockProgressionPoint | null,
+        latestPoint: null as MockProgressionPoint | null,
+        lastDelta: null as number | null,
+      };
+    }
+
+    let netSum = 0;
+    let pctSum = 0;
+    let pctCount = 0;
+    let timedMinutes = 0;
+    let timedQuestions = 0;
+    let timedCount = 0;
+    let bestPoint = netProgressionData[0];
+
+    for (const pt of netProgressionData) {
+      netSum += pt.net;
+      if (pt.successPct !== null) {
+        pctSum += pt.successPct;
+        pctCount += 1;
+      }
+      if (pt.durationMinutes !== null && pt.durationMinutes > 0 && pt.questionCount > 0) {
+        timedMinutes += pt.durationMinutes;
+        timedQuestions += pt.questionCount;
+        timedCount += 1;
+      }
+      if (pt.value > bestPoint.value) {
+        bestPoint = pt;
+      }
+    }
+
+    const avgNet = Math.round((netSum / netProgressionData.length) * 100) / 100;
+    const avgSuccessPct =
+      pctCount > 0 ? Math.round((pctSum / pctCount) * 10) / 10 : null;
+    const avgMetricValue = chartMetric === 'successPct' ? avgSuccessPct : avgNet;
+    const avgPaceMinPerQ =
+      timedQuestions > 0 && timedMinutes > 0
+        ? Math.round((timedMinutes / timedQuestions) * 100) / 100
+        : null;
+
+    const latestPoint = netProgressionData[netProgressionData.length - 1];
+    const prevPoint =
+      netProgressionData.length >= 2
+        ? netProgressionData[netProgressionData.length - 2]
+        : null;
+    const lastDelta =
+      prevPoint !== null
+        ? Math.round((latestPoint.value - prevPoint.value) * 100) / 100
+        : null;
+
+    return {
+      scopeLabel,
+      count: netProgressionData.length,
+      timedCount,
+      avgNet,
+      avgSuccessPct,
+      avgMetricValue,
+      avgPaceMinPerQ,
+      bestPoint,
+      latestPoint,
+      lastDelta,
+    };
+  }, [netProgressionData, chartExamType, customBranchSubFilter, chartMetric]);
 
   // 2. Pace (dk/soru) & Accuracy (%) by Subject (pace-eligible Study Logs & explicitly timed Mock Branches)
   const paceAccuracyData = useMemo(() => {
@@ -569,54 +759,79 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     field: 'questionCount' | 'correct' | 'wrong' | 'blank' | 'durationMinutes',
     value: string
   ) => {
-    setBranches((prev) =>
-      prev.map((row, i) => {
-        if (i !== idx) return row;
+    const nextBranches = branches.map((row, i) => {
+      if (i !== idx) return row;
 
-        if (field === 'durationMinutes') {
+      if (field === 'durationMinutes') {
+        return {
+          ...row,
+          durationMinutes: parseOptionalPositiveInt(value),
+        };
+      }
+
+      const num = parseNonNegativeInt(value);
+
+      if (field === 'questionCount') {
+        if (num === 0) {
           return {
             ...row,
-            durationMinutes: parseOptionalPositiveInt(value),
+            questionCount: 0,
+            correct: 0,
+            wrong: 0,
+            blank: 0,
+            durationMinutes: undefined,
           };
         }
+        const nextBlank = autoComputeBlank
+          ? Math.max(0, num - row.correct - row.wrong)
+          : row.blank;
+        return {
+          ...row,
+          questionCount: num,
+          blank: nextBlank,
+        };
+      }
 
-        const num = parseNonNegativeInt(value);
+      const q = Math.max(0, row.questionCount ?? 0);
+      if (field === 'correct') {
+        const nextBlank =
+          autoComputeBlank && q > 0 ? Math.max(0, q - num - row.wrong) : row.blank;
+        return { ...row, correct: num, blank: nextBlank };
+      }
+      if (field === 'wrong') {
+        const nextBlank =
+          autoComputeBlank && q > 0 ? Math.max(0, q - row.correct - num) : row.blank;
+        return { ...row, wrong: num, blank: nextBlank };
+      }
+      return { ...row, blank: num };
+    });
 
-        if (field === 'questionCount') {
-          if (num === 0) {
-            return {
-              ...row,
-              questionCount: 0,
-              correct: 0,
-              wrong: 0,
-              blank: 0,
-              durationMinutes: undefined,
-            };
-          }
-          const nextBlank = autoComputeBlank
-            ? Math.max(0, num - row.correct - row.wrong)
-            : row.blank;
-          return {
-            ...row,
-            questionCount: num,
-            blank: nextBlank,
-          };
-        }
+    setBranches(nextBranches);
 
-        const q = Math.max(0, row.questionCount ?? 0);
-        if (field === 'correct') {
-          const nextBlank =
-            autoComputeBlank && q > 0 ? Math.max(0, q - num - row.wrong) : row.blank;
-          return { ...row, correct: num, blank: nextBlank };
-        }
-        if (field === 'wrong') {
-          const nextBlank =
-            autoComputeBlank && q > 0 ? Math.max(0, q - row.correct - num) : row.blank;
-          return { ...row, wrong: num, blank: nextBlank };
-        }
-        return { ...row, blank: num };
-      })
-    );
+    if (
+      field === 'questionCount' &&
+      examType === 'standard_lgs' &&
+      !isStandardLgsBranchDistribution(
+        nextBranches,
+        parseOptionalPositiveInt(customTotalQuestionsDraft)
+      )
+    ) {
+      setExamType('branch_custom');
+      setAutoReclassifiedNotice(true);
+    }
+  };
+
+  const handleCustomTotalQuestionsChange = (value: string) => {
+    setCustomTotalQuestionsDraft(value);
+    const parsed = parseOptionalPositiveInt(value);
+    if (
+      examType === 'standard_lgs' &&
+      parsed !== undefined &&
+      parsed !== STANDARD_LGS_TOTAL_QUESTIONS
+    ) {
+      setExamType('branch_custom');
+      setAutoReclassifiedNotice(true);
+    }
   };
 
   const handleSaveMock = (e: React.FormEvent) => {
@@ -647,10 +862,16 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         ? (formVerbalParsed ?? 0) + (formNumericalParsed ?? 0)
         : undefined);
 
+    const finalExamType: MockExamType =
+      examType === 'standard_lgs' && isStandardLgsBranchDistribution(cleanedBranches, totalQ)
+        ? 'standard_lgs'
+        : 'branch_custom';
+
     const payload: MockExam = {
       id: editingMockId ?? `me-${Date.now()}`,
       name: name.trim(),
       date,
+      examType: finalExamType,
       ...(totalQ !== undefined ? { totalQuestions: totalQ } : {}),
       ...(resolvedDur !== undefined
         ? { durationMinutes: resolvedDur, totalDurationMinutes: resolvedDur }
@@ -770,46 +991,60 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
           </div>
 
           {/* Quick Preset Bar */}
-          <div className="p-3.5 rounded-xl bg-canvas border border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="text-xs font-semibold text-secondary">Deneme Şablonu</div>
-              <p className="text-xs text-muted">
-                Standart 90 soruluk LGS veya değişken sorulu Branş / Tarama denemesi seçin.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={applyStandardLgsPreset}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
-                  presetMode === 'standard-lgs'
-                    ? 'bg-accent text-accent-fg border-accent'
-                    : 'bg-surface border-subtle text-secondary hover:text-primary'
-                }`}
-              >
-                Standart LGS (90s · 155 dk)
-              </button>
-              <button
-                type="button"
-                onClick={applyCustomBranchPreset}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
-                  presetMode === 'custom'
-                    ? 'bg-accent text-accent-fg border-accent'
-                    : 'bg-surface border-subtle text-secondary hover:text-primary'
-                }`}
-              >
-                Branş / Özel
-              </button>
-              {presetMode === 'custom' && (
+          <div className="p-3.5 rounded-xl bg-canvas border border-subtle space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-secondary">Deneme Şablonu ve Türü</div>
+                <p className="text-xs text-muted">
+                  Standart 90 soruluk LGS veya değişken sorulu Branş / Özel deneme seçin.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleZeroAllBranchQuestions}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-surface text-secondary hover:text-primary whitespace-nowrap"
+                  onClick={applyStandardLgsPreset}
+                  className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
+                    examType === 'standard_lgs'
+                      ? 'bg-accent text-accent-fg border-accent'
+                      : 'bg-surface border-subtle text-secondary hover:text-primary'
+                  }`}
                 >
-                  Tüm Dersleri 0 Yap
+                  Standart LGS (90s · 155 dk)
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={applyCustomBranchPreset}
+                  className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
+                    examType === 'branch_custom'
+                      ? 'bg-accent text-accent-fg border-accent'
+                      : 'bg-surface border-subtle text-secondary hover:text-primary'
+                  }`}
+                >
+                  Branş / Özel
+                </button>
+                {examType === 'branch_custom' && (
+                  <button
+                    type="button"
+                    onClick={handleZeroAllBranchQuestions}
+                    className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-surface text-secondary hover:text-primary whitespace-nowrap"
+                  >
+                    Tüm Dersleri 0 Yap
+                  </button>
+                )}
+              </div>
             </div>
+            {autoReclassifiedNotice && (
+              <div
+                className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border border-subtle"
+                style={{
+                  backgroundColor: 'var(--info-soft)',
+                  color: 'var(--info)',
+                }}
+              >
+                <Info className="w-3.5 h-3.5 shrink-0" />
+                <span>Soru dağılımı değiştiği için Branş / Özel olarak sınıflandırıldı</span>
+              </div>
+            )}
           </div>
 
           {/* General Info Grid */}
@@ -869,7 +1104,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                   inputMode="numeric"
                   placeholder={String(formBranchQuestionSum)}
                   value={customTotalQuestionsDraft}
-                  onChange={(e) => setCustomTotalQuestionsDraft(e.target.value)}
+                  onChange={(e) => handleCustomTotalQuestionsChange(e.target.value)}
                   aria-label="Özel toplam soru sayısı"
                   className="w-20 min-h-[38px] px-2.5 py-1 text-right text-sm font-mono tabular-nums rounded-lg border border-subtle bg-surface text-primary"
                 />
@@ -1310,56 +1545,119 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         </form>
       )}
 
-      {/* Overall Mock Comparison Summary Strip */}
-      {mockKpiSummary && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl bg-surface border border-subtle p-4">
-            <div className="text-xs text-muted font-medium">Toplam Deneme</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
-              {mockKpiSummary.totalMocks}
-            </div>
-            <div className="text-xs text-muted mt-0.5">
-              {mockKpiSummary.timedCount} süreli kayıt
-            </div>
+      {/* Filter-Synced Mock Comparison Summary Strip */}
+      {sortedMocks.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+              {chartSummaryStats.scopeLabel} Özeti
+            </span>
+            {chartSummaryStats.avgPaceMinPerQ !== null && (
+              <span className="text-xs font-mono tabular-nums text-muted">
+                Ort. hız:{' '}
+                <strong className="text-secondary">
+                  {formatTRNumber(chartSummaryStats.avgPaceMinPerQ, 2)} dk/soru
+                </strong>{' '}
+                ({chartSummaryStats.timedCount} süreli)
+              </span>
+            )}
           </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl bg-surface border border-subtle p-4">
+              <div className="text-xs text-muted font-medium">Deneme Sayısı</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
+                {chartSummaryStats.count}
+              </div>
+              <div className="text-xs text-muted mt-0.5 truncate">
+                {chartSummaryStats.count > 0
+                  ? `${chartSummaryStats.timedCount} süreli · ${chartSummaryStats.scopeLabel}`
+                  : `${chartSummaryStats.scopeLabel} kaydı yok`}
+              </div>
+            </div>
 
-          <div className="rounded-xl bg-surface border border-subtle p-4">
-            <div className="text-xs text-muted font-medium">Ortalama Başarı (%)</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-accent mt-1">
-              {mockKpiSummary.avgSuccessPct !== null
-                ? `%${formatTRNumber(mockKpiSummary.avgSuccessPct, 1)}`
-                : '—'}
+            <div className="rounded-xl bg-surface border border-subtle p-4">
+              <div className="text-xs text-muted font-medium">
+                {chartMetric === 'successPct' ? 'Ortalama Başarı (%)' : 'Ortalama Net'}
+              </div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-accent mt-1">
+                {chartMetric === 'successPct'
+                  ? chartSummaryStats.avgSuccessPct !== null
+                    ? `%${formatTRNumber(chartSummaryStats.avgSuccessPct, 1)}`
+                    : '—'
+                  : chartSummaryStats.avgNet !== null
+                    ? formatTRNumber(chartSummaryStats.avgNet, 2)
+                    : '—'}
+              </div>
+              <div className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+                {chartSummaryStats.count === 0
+                  ? 'Karşılaştırma için kayıt gerekli'
+                  : chartMetric === 'successPct'
+                    ? chartSummaryStats.avgNet !== null
+                      ? `Ort. Net: ${formatTRNumber(chartSummaryStats.avgNet, 2)}`
+                      : '—'
+                    : chartSummaryStats.avgSuccessPct !== null
+                      ? `Ort. Başarı: %${formatTRNumber(chartSummaryStats.avgSuccessPct, 1)}`
+                      : '—'}
+              </div>
             </div>
-            <div className="text-xs text-muted mt-0.5">
-              Değişken soru sayılarına göre adil oran
-            </div>
-          </div>
 
-          <div className="rounded-xl bg-surface border border-subtle p-4">
-            <div className="text-xs text-muted font-medium">Ortalama Deneme Hızı</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
-              {mockKpiSummary.avgPaceMinPerQ !== null
-                ? `${formatTRNumber(mockKpiSummary.avgPaceMinPerQ, 2)}`
-                : '—'}
+            <div className="rounded-xl bg-surface border border-subtle p-4">
+              <div className="text-xs text-muted font-medium">En Yüksek Sonuç</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
+                {chartSummaryStats.bestPoint
+                  ? chartMetric === 'successPct'
+                    ? chartSummaryStats.bestPoint.successPct !== null
+                      ? `%${formatTRNumber(chartSummaryStats.bestPoint.successPct, 1)}`
+                      : '—'
+                    : formatTRNumber(chartSummaryStats.bestPoint.net, 2)
+                  : '—'}
+              </div>
+              <div className="text-xs text-muted mt-0.5 truncate">
+                {chartSummaryStats.bestPoint
+                  ? `${formatTRNumber(chartSummaryStats.bestPoint.net, 2)} / ${chartSummaryStats.bestPoint.questionCount}s · ${chartSummaryStats.bestPoint.examName}`
+                  : 'Henüz sonuç yok'}
+              </div>
             </div>
-            <div className="text-xs text-muted mt-0.5">
-              {mockKpiSummary.avgPaceMinPerQ !== null
-                ? `dk/soru (${mockKpiSummary.timedCount} süreli deneme)`
-                : 'Süre girilen deneme yok'}
-            </div>
-          </div>
 
-          <div className="rounded-xl bg-surface border border-subtle p-4">
-            <div className="text-xs text-muted font-medium">Son Deneme</div>
-            <div className="text-xl font-bold font-mono tabular-nums text-primary mt-1">
-              {formatTRNumber(mockKpiSummary.latestSummary.totalNet, 2)} /{' '}
-              {mockKpiSummary.latestSummary.totalQuestions}
-            </div>
-            <div className="text-xs text-muted mt-0.5 truncate">
-              {mockKpiSummary.latestSummary.successPct !== null
-                ? `%${formatTRNumber(mockKpiSummary.latestSummary.successPct, 1)} · `
-                : ''}
-              {mockKpiSummary.latestExam.name}
+            <div className="rounded-xl bg-surface border border-subtle p-4">
+              <div className="text-xs text-muted font-medium">Son Değişim</div>
+              <div
+                className="text-2xl font-bold font-mono tabular-nums mt-1"
+                style={{
+                  color:
+                    chartSummaryStats.lastDelta === null
+                      ? 'var(--text-primary)'
+                      : chartSummaryStats.lastDelta > 0
+                        ? 'var(--success)'
+                        : chartSummaryStats.lastDelta < 0
+                          ? 'var(--warning)'
+                          : 'var(--text-primary)',
+                }}
+              >
+                {chartSummaryStats.lastDelta !== null
+                  ? chartMetric === 'successPct'
+                    ? `${chartSummaryStats.lastDelta >= 0 ? '+' : ''}%${formatTRNumber(
+                        chartSummaryStats.lastDelta,
+                        1
+                      )}`
+                    : `${chartSummaryStats.lastDelta >= 0 ? '+' : ''}${formatTRNumber(
+                        chartSummaryStats.lastDelta,
+                        2
+                      )}`
+                  : chartSummaryStats.latestPoint
+                    ? chartMetric === 'successPct' &&
+                      chartSummaryStats.latestPoint.successPct !== null
+                      ? `%${formatTRNumber(chartSummaryStats.latestPoint.successPct, 1)}`
+                      : formatTRNumber(chartSummaryStats.latestPoint.net, 2)
+                    : '—'}
+              </div>
+              <div className="text-xs text-muted mt-0.5 truncate">
+                {chartSummaryStats.lastDelta !== null && chartSummaryStats.latestPoint
+                  ? `Son: ${formatTRNumber(chartSummaryStats.latestPoint.net, 2)} / ${chartSummaryStats.latestPoint.questionCount}s`
+                  : chartSummaryStats.latestPoint
+                    ? 'Değişim için 2. kayıt gerekli'
+                    : 'Henüz sonuç yok'}
+              </div>
             </div>
           </div>
         </div>
@@ -1367,129 +1665,333 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
 
       {/* Interactive Recharts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Chart 1: Mock Net & Success (%) Progression */}
-        <section className="lg:col-span-7 bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-primary">
-                Deneme {chartMetric === 'successPct' ? 'Başarı (%)' : 'Net'} Gelişimi
-              </h2>
-              <p className="text-sm text-muted mt-0.5">
-                Farklı soru sayılarındaki denemeleri adil kıyaslamak için Başarı (%) görünümünü
-                kullanabilirsiniz
-              </p>
+        {/* Chart 1: Mock Net & Success (%) Progression with Standart LGS / Branş-Özel Isolation */}
+        <section className="lg:col-span-7 bg-surface border border-subtle rounded-xl p-4 sm:p-6 space-y-4">
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold text-primary">
+                  Deneme Net Gelişimi
+                </h2>
+                <p className="text-xs sm:text-sm text-muted mt-0.5">
+                  Standart LGS ve Branş / Özel denemeleri ayrı ölçeklerde izleyin
+                </p>
+              </div>
+              {chartSummaryStats.avgMetricValue !== null && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas border border-subtle text-xs font-mono tabular-nums text-secondary self-start shrink-0">
+                  <span>Ort:</span>
+                  <strong className="text-accent">
+                    {chartMetric === 'successPct'
+                      ? `%${formatTRNumber(chartSummaryStats.avgMetricValue, 1)}`
+                      : `${formatTRNumber(chartSummaryStats.avgMetricValue, 2)} Net`}
+                  </strong>
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-canvas border border-subtle">
+
+            {/* Compact Segmented Filter Bar: Exam Type + Metric Switch */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Deneme türü filtresi"
+                className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-canvas border border-subtle max-w-full"
+              >
+                {(
+                  [
+                    {
+                      id: 'standard_lgs' as const,
+                      label: 'Standart LGS',
+                      count: standardLgsMocks.length,
+                    },
+                    {
+                      id: 'branch_custom' as const,
+                      label: 'Branş / Özel',
+                      count: branchCustomMocks.length,
+                    },
+                    {
+                      id: 'all' as const,
+                      label: 'Tümü',
+                      count: sortedMocks.length,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = chartExamType === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleSelectChartExamType(tab.id)}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-accent text-accent-fg shadow-xs'
+                          : 'text-secondary hover:text-primary hover:bg-surface-hover'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`text-[11px] font-mono tabular-nums ${
+                          active ? 'opacity-90' : 'text-muted'
+                        }`}
+                      >
+                        ({tab.count})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Grafik metriği"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-canvas border border-subtle"
+              >
                 <button
                   type="button"
+                  aria-pressed={chartMetric === 'net'}
                   onClick={() => setChartMetric('net')}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                     chartMetric === 'net'
-                      ? 'bg-accent text-accent-fg'
-                      : 'text-secondary hover:text-primary'
+                      ? 'bg-accent text-accent-fg shadow-xs'
+                      : 'text-secondary hover:text-primary hover:bg-surface-hover'
                   }`}
                 >
                   Net
                 </button>
                 <button
                   type="button"
+                  aria-pressed={chartMetric === 'successPct'}
                   onClick={() => setChartMetric('successPct')}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                     chartMetric === 'successPct'
-                      ? 'bg-accent text-accent-fg'
-                      : 'text-secondary hover:text-primary'
+                      ? 'bg-accent text-accent-fg shadow-xs'
+                      : 'text-secondary hover:text-primary hover:bg-surface-hover'
                   }`}
                 >
                   Başarı (%)
                 </button>
               </div>
-              <select
-                aria-label="Branş filtresi"
-                value={chartBranchFilter}
-                onChange={(e) =>
-                  setChartBranchFilter(e.target.value as 'Toplam' | MockBranch)
-                }
-                className="min-h-[36px] px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary"
-              >
-                <option value="Toplam">Genel Toplam</option>
-                {MOCK_BRANCHES.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
             </div>
+
+            {/* Subject Sub-Filter (Shown ONLY when Branş / Özel is selected) */}
+            {chartExamType === 'branch_custom' && branchCustomMocks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  aria-pressed={customBranchSubFilter === 'ALL'}
+                  onClick={() => setCustomBranchSubFilter('ALL')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    customBranchSubFilter === 'ALL'
+                      ? 'bg-accent text-accent-fg border-accent'
+                      : 'bg-canvas border-subtle text-secondary hover:text-primary'
+                  }`}
+                >
+                  Tüm Özel Denemeler
+                </button>
+                {availableCustomBranches.map((branch) => {
+                  const active = customBranchSubFilter === branch;
+                  return (
+                    <button
+                      key={branch}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setCustomBranchSubFilter(branch)}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-accent text-accent-fg border-accent'
+                          : 'bg-canvas border-subtle text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {branch}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {netProgressionData.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-base text-muted text-center px-4">
-              {sortedMocks.length === 0
-                ? 'Grafik için en az bir deneme kaydı ekleyin.'
-                : 'Seçili branş için soru içeren deneme kaydı bulunmuyor.'}
+            <div className="min-h-[256px] flex flex-col items-center justify-center gap-3 text-center px-4 py-6 rounded-xl bg-canvas border border-subtle">
+              <p className="text-sm sm:text-base text-muted max-w-md">
+                {sortedMocks.length === 0
+                  ? 'Grafik için en az bir deneme kaydı ekleyin.'
+                  : chartExamType === 'standard_lgs'
+                    ? 'Henüz Standart LGS deneme kaydı bulunmuyor.'
+                    : chartExamType === 'branch_custom'
+                      ? customBranchSubFilter !== 'ALL'
+                        ? `${customBranchSubFilter} için kayıtlı Branş / Özel deneme bulunmuyor.`
+                        : 'Henüz Branş / Özel deneme kaydı bulunmuyor.'
+                      : 'Gösterilecek deneme kaydı bulunmuyor.'}
+              </p>
+              {sortedMocks.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {chartExamType === 'standard_lgs' && branchCustomMocks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectChartExamType('branch_custom')}
+                      className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
+                    >
+                      Branş / Özel Denemelerine Geç ({branchCustomMocks.length})
+                    </button>
+                  )}
+                  {chartExamType === 'branch_custom' && customBranchSubFilter !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomBranchSubFilter('ALL')}
+                      className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
+                    >
+                      Tüm Özel Denemeleri Göster
+                    </button>
+                  )}
+                  {chartExamType === 'branch_custom' &&
+                    branchCustomMocks.length === 0 &&
+                    standardLgsMocks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectChartExamType('standard_lgs')}
+                        className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
+                      >
+                        Standart LGS Denemelerine Geç ({standardLgsMocks.length})
+                      </button>
+                    )}
+                </div>
+              )}
             </div>
           ) : (
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={netProgressionData}
-                  margin={{ top: 10, right: 16, left: -6, bottom: 0 }}
+            <div className="space-y-2.5">
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={netProgressionData}
+                    margin={{ top: 12, right: 18, left: -4, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                    <XAxis dataKey="label" stroke="var(--chart-axis)" fontSize={12} />
+                    <YAxis
+                      stroke="var(--chart-axis)"
+                      fontSize={12}
+                      domain={chartYAxisDomain}
+                      tickFormatter={(v) =>
+                        chartMetric === 'successPct'
+                          ? `${Math.round(Number(v))}%`
+                          : formatTRNumber(Number(v), 0)
+                      }
+                    />
+                    {chartSummaryStats.avgMetricValue !== null &&
+                      netProgressionData.length >= 2 && (
+                        <ReferenceLine
+                          y={chartSummaryStats.avgMetricValue}
+                          stroke="var(--text-muted)"
+                          strokeDasharray="4 4"
+                          strokeOpacity={0.75}
+                          label={{
+                            value:
+                              chartMetric === 'successPct'
+                                ? `Ort %${formatTRNumber(chartSummaryStats.avgMetricValue, 1)}`
+                                : `Ort ${formatTRNumber(chartSummaryStats.avgMetricValue, 2)}`,
+                            position: 'insideTopRight',
+                            fill: 'var(--text-muted)',
+                            fontSize: 11,
+                          }}
+                        />
+                      )}
+                    <Tooltip
+                      content={({ active, payload }) => {
+                        if (!active || !payload || !payload.length) return null;
+                        const pt = payload[0]?.payload as MockProgressionPoint | undefined;
+                        if (!pt) return null;
+                        const isStd = pt.examType === 'standard_lgs';
+                        return (
+                          <div className="rounded-lg border border-subtle bg-surface px-3 py-2.5 shadow-md text-xs space-y-1 max-w-[260px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-primary">{pt.examName}</span>
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap"
+                                style={
+                                  isStd
+                                    ? {
+                                        backgroundColor: 'var(--accent-soft)',
+                                        color: 'var(--accent-text)',
+                                      }
+                                    : {
+                                        backgroundColor: 'var(--info-soft)',
+                                        color: 'var(--info)',
+                                      }
+                                }
+                              >
+                                {isStd ? 'Standart LGS' : 'Branş / Özel'}
+                              </span>
+                            </div>
+                            <div className="text-muted font-mono">{pt.dateFormatted}</div>
+                            <div className="font-mono text-primary">
+                              Net:{' '}
+                              <strong className="text-accent">
+                                {formatTRNumber(pt.net, 2)}
+                              </strong>{' '}
+                              / {pt.questionCount} soru
+                            </div>
+                            <div className="font-mono text-primary">
+                              Başarı:{' '}
+                              <strong>
+                                {pt.successPct !== null
+                                  ? `%${formatTRNumber(pt.successPct, 1)}`
+                                  : '—'}
+                              </strong>
+                            </div>
+                            <div className="font-mono text-secondary">
+                              {pt.durationMinutes !== null
+                                ? `${pt.durationMinutes} dk${
+                                    pt.paceMinPerQ !== null
+                                      ? ` · ${formatTRNumber(pt.paceMinPerQ, 2)} dk/soru`
+                                      : ''
+                                  }`
+                                : 'Süre girilmedi'}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="value"
+                      name={
+                        chartMetric === 'successPct'
+                          ? `${chartSummaryStats.scopeLabel} Başarı (%)`
+                          : `${chartSummaryStats.scopeLabel} Net`
+                      }
+                      stroke="var(--accent)"
+                      strokeWidth={2.5}
+                      dot={{ r: 4, fill: 'var(--accent)' }}
+                      activeDot={{ r: 6 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+
+              {/* Calm advisory banner when user compares mixed exam types using raw Net */}
+              {chartExamType === 'all' && chartMetric === 'net' && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-subtle text-xs"
+                  style={{
+                    backgroundColor: 'var(--warning-soft)',
+                    color: 'var(--warning)',
+                  }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-                  <XAxis dataKey="label" stroke="var(--chart-axis)" fontSize={12} />
-                  <YAxis
-                    stroke="var(--chart-axis)"
-                    fontSize={12}
-                    domain={chartMetric === 'successPct' ? [0, 100] : ['auto', 'auto']}
-                    unit={chartMetric === 'successPct' ? '%' : ''}
-                  />
-                  <Tooltip
-                    content={({ active, payload }) => {
-                      if (!active || !payload || !payload.length) return null;
-                      const pt = payload[0]?.payload as MockProgressionPoint | undefined;
-                      if (!pt) return null;
-                      return (
-                        <div className="rounded-lg border border-subtle bg-surface px-3 py-2.5 shadow-md text-xs space-y-1">
-                          <div className="font-bold text-primary">{pt.examName}</div>
-                          <div className="text-muted font-mono">{pt.dateFormatted}</div>
-                          <div className="font-mono text-primary">
-                            Net:{' '}
-                            <strong className="text-accent">
-                              {formatTRNumber(pt.net, 2)}
-                            </strong>{' '}
-                            / {pt.questionCount} soru
-                            {pt.successPct !== null
-                              ? ` · %${formatTRNumber(pt.successPct, 1)}`
-                              : ''}
-                          </div>
-                          <div className="font-mono text-secondary">
-                            {pt.durationMinutes !== null
-                              ? `${pt.durationMinutes} dk${
-                                  pt.paceMinPerQ !== null
-                                    ? ` · ${formatTRNumber(pt.paceMinPerQ, 2)} dk/soru`
-                                    : ''
-                                }`
-                              : 'Süre girilmedi'}
-                          </div>
-                        </div>
-                      );
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="value"
-                    name={
-                      chartMetric === 'successPct'
-                        ? `${chartBranchFilter} Başarı (%)`
-                        : `${chartBranchFilter} Net`
-                    }
-                    stroke="var(--accent)"
-                    strokeWidth={2.5}
-                    dot={{ r: 4, fill: 'var(--accent)' }}
-                    activeDot={{ r: 6 }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      Farklı soru sayılarındaki denemeleri kıyaslarken Başarı (%) görünümü önerilir.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setChartMetric('successPct')}
+                    className="min-h-[34px] px-2.5 py-1 rounded-md font-semibold underline underline-offset-2 hover:opacity-80 whitespace-nowrap"
+                  >
+                    Başarı (%)'ye geç
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1761,22 +2263,87 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       />
 
       {/* Mock Exam History List */}
-      <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-primary">Kayıtlı Deneme Sınavları</h2>
-          <span className="text-sm font-mono tabular-nums text-muted">
-            {sortedMocks.length} deneme
-          </span>
+      <section className="bg-surface border border-subtle rounded-xl p-4 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-primary">Kayıtlı Deneme Sınavları</h2>
+            <span className="text-sm font-mono tabular-nums text-muted">
+              ({historyFilteredMocks.length})
+            </span>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Deneme geçmişi tür filtresi"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-canvas border border-subtle self-start sm:self-auto"
+          >
+            {(
+              [
+                { id: 'all' as const, label: 'Tümü', count: sortedMocks.length },
+                {
+                  id: 'standard_lgs' as const,
+                  label: 'Standart LGS',
+                  count: standardLgsMocks.length,
+                },
+                {
+                  id: 'branch_custom' as const,
+                  label: 'Branş / Özel',
+                  count: branchCustomMocks.length,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = historyExamTypeFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setHistoryExamTypeFilter(tab.id)}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-accent text-accent-fg shadow-xs'
+                      : 'text-secondary hover:text-primary hover:bg-surface-hover'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`text-[11px] font-mono tabular-nums ${
+                      active ? 'opacity-90' : 'text-muted'
+                    }`}
+                  >
+                    ({tab.count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {sortedMocks.length === 0 ? (
           <p className="py-6 text-base text-muted text-center">
             Henüz deneme sınavı kaydı eklenmemiş.
           </p>
+        ) : historyFilteredMocks.length === 0 ? (
+          <div className="py-8 flex flex-col items-center justify-center gap-3 text-center rounded-xl bg-canvas border border-subtle px-4">
+            <p className="text-sm sm:text-base text-muted">
+              {historyExamTypeFilter === 'standard_lgs'
+                ? 'Henüz Standart LGS deneme kaydı bulunmuyor.'
+                : 'Henüz Branş / Özel deneme kaydı bulunmuyor.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setHistoryExamTypeFilter('all')}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
+            >
+              Tüm Denemeleri Göster ({sortedMocks.length})
+            </button>
+          </div>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
-            {[...sortedMocks].reverse().map((exam) => {
+            {historyFilteredMocks.map((exam) => {
               const summary = calculateMockSummary(exam);
+              const resolvedType = getExamType(exam);
+              const isStandard = resolvedType === 'standard_lgs';
               const visibleBranches = exam.branches.filter(
                 (b) => getMockBranchQuestionCount(b) > 0 || b.correct + b.wrong + b.blank > 0
               );
@@ -1787,6 +2354,24 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-base font-bold text-primary">{exam.name}</span>
+                        <span
+                          className="px-2 py-0.5 rounded text-xs font-semibold font-mono tabular-nums whitespace-nowrap"
+                          style={
+                            isStandard
+                              ? {
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent-text)',
+                                }
+                              : {
+                                  backgroundColor: 'var(--info-soft)',
+                                  color: 'var(--info)',
+                                }
+                          }
+                        >
+                          {isStandard
+                            ? `Standart LGS · ${summary.totalQuestions}`
+                            : `Branş / Özel · ${summary.totalQuestions} soru`}
+                        </span>
                         {!summary.applyThreeWrongPenalty && (
                           <span
                             className="px-2 py-0.5 rounded text-xs font-medium"

@@ -27,7 +27,7 @@ import {
   Users,
 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
-import { AppData, NavTab, UserRole } from './types';
+import { AppData, NavTab, StudyType, Subject, UserRole } from './types';
 import {
   applyLocalMutationMeta,
   cloudStorageService,
@@ -59,6 +59,7 @@ import { ArsenalView } from './components/ArsenalView';
 import { AiCoachView } from './components/AiCoachView';
 import { SettingsView } from './components/SettingsView';
 import { PeriodSummaryModal } from './components/PeriodSummaryModal';
+import { FocusTimerOverlay, FocusTimerState } from './components/FocusTimerOverlay';
 
 type AppMode = 'loading' | 'login' | 'unauthorized' | 'onboarding' | 'cloud' | 'local';
 
@@ -92,6 +93,75 @@ export default function App() {
   const [qbAssignedNonce, setQbAssignedNonce] = useState(0);
   const [focusWrittenExamId, setFocusWrittenExamId] = useState<string | null>(null);
   const [focusWrittenExamNonce, setFocusWrittenExamNonce] = useState(0);
+
+  // In-memory Focus Timer state (never written to localStorage/Firestore on discard -> zero zombie lock)
+  const [focusTimer, setFocusTimer] = useState<FocusTimerState>({
+    seconds: 0,
+    running: false,
+    viewMode: 'closed',
+    subject: 'Matematik',
+    studyType: 'Test / Soru Çözümü',
+    topic: '',
+  });
+  const [transferredTimerDuration, setTransferredTimerDuration] = useState<{
+    minutes: number;
+    nonce: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!focusTimer.running) return;
+    const interval = window.setInterval(() => {
+      setFocusTimer((prev) =>
+        prev.running ? { ...prev, seconds: prev.seconds + 1 } : prev
+      );
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [focusTimer.running]);
+
+  const handleOpenFocusTimer = (ctx: {
+    subject: Subject;
+    studyType: StudyType;
+    topic: string;
+    startRunning?: boolean;
+  }) => {
+    setFocusTimer((prev) => ({
+      ...prev,
+      subject: ctx.subject,
+      studyType: ctx.studyType,
+      topic: ctx.topic,
+      running: ctx.startRunning ?? true,
+      viewMode: 'fullscreen',
+    }));
+  };
+
+  const handleDiscardFocusTimer = () => {
+    setFocusTimer((prev) => ({
+      ...prev,
+      seconds: 0,
+      running: false,
+      viewMode: 'closed',
+    }));
+  };
+
+  const handleResetFocusTimer = () => {
+    setFocusTimer((prev) => ({
+      ...prev,
+      seconds: 0,
+      running: false,
+    }));
+  };
+
+  const handleFinishFocusTimer = (minutes: number) => {
+    const safeMinutes = Math.max(1, Math.round(minutes));
+    setFocusTimer((prev) => ({
+      ...prev,
+      seconds: 0,
+      running: false,
+      viewMode: 'closed',
+    }));
+    setTransferredTimerDuration({ minutes: safeMinutes, nonce: Date.now() });
+    setActiveTab('study-log');
+  };
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [appMode, setAppMode] = useState<AppMode>('loading');
@@ -711,7 +781,19 @@ export default function App() {
             />
           )}
           {activeTab === 'study-log' && (
-            <StudyLogView data={effectiveData} onUpdateData={handleUpdateData} />
+            <StudyLogView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              focusTimer={focusTimer}
+              onOpenFocusTimer={handleOpenFocusTimer}
+              onPauseFocusTimer={() =>
+                setFocusTimer((prev) => ({ ...prev, running: false }))
+              }
+              onResetFocusTimer={handleResetFocusTimer}
+              onDiscardFocusTimer={handleDiscardFocusTimer}
+              onFinishFocusTimer={handleFinishFocusTimer}
+              transferredDuration={transferredTimerDuration}
+            />
           )}
           {activeTab === 'planner' && (
             <PlannerView
@@ -811,6 +893,25 @@ export default function App() {
         isOpen={periodSummaryOpen}
         data={effectiveData}
         onClose={() => setPeriodSummaryOpen(false)}
+      />
+
+      {/* Global Focus Mode Stopwatch Overlay & Minimized Floating Bar */}
+      <FocusTimerOverlay
+        timer={focusTimer}
+        onToggleRunning={() =>
+          setFocusTimer((prev) => ({ ...prev, running: !prev.running }))
+        }
+        onPause={() => setFocusTimer((prev) => ({ ...prev, running: false }))}
+        onResume={() => setFocusTimer((prev) => ({ ...prev, running: true }))}
+        onReset={handleResetFocusTimer}
+        onMinimize={() =>
+          setFocusTimer((prev) => ({ ...prev, viewMode: 'minimized' }))
+        }
+        onExpand={() =>
+          setFocusTimer((prev) => ({ ...prev, viewMode: 'fullscreen' }))
+        }
+        onDiscardAndClose={handleDiscardFocusTimer}
+        onSaveAndFinish={handleFinishFocusTimer}
       />
     </>
   );

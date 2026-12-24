@@ -7,7 +7,7 @@ import {
   Clock,
   Edit3,
   Info,
-  Pause,
+  LogOut,
   Play,
   Plus,
   RotateCcw,
@@ -46,10 +46,23 @@ import {
   WrongReviewQuickModal,
   WrongReviewQuickPrefill,
 } from './WrongReviewQuickModal';
+import { FocusTimerState, formatFocusTimer } from './FocusTimerOverlay';
 
 interface StudyLogViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  focusTimer: FocusTimerState;
+  onOpenFocusTimer: (ctx: {
+    subject: Subject;
+    studyType: StudyType;
+    topic: string;
+    startRunning?: boolean;
+  }) => void;
+  onPauseFocusTimer: () => void;
+  onResetFocusTimer: () => void;
+  onDiscardFocusTimer: () => void;
+  onFinishFocusTimer: (minutes: number) => void;
+  transferredDuration: { minutes: number; nonce: number } | null;
 }
 
 const STUDY_TYPES: StudyType[] = [
@@ -60,15 +73,28 @@ const STUDY_TYPES: StudyType[] = [
 
 type EntryTab = 'form' | 'ai-text' | 'reading';
 
-export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }) => {
+export const StudyLogView: React.FC<StudyLogViewProps> = ({
+  data,
+  onUpdateData,
+  focusTimer,
+  onOpenFocusTimer,
+  onPauseFocusTimer,
+  onResetFocusTimer,
+  onDiscardFocusTimer,
+  onFinishFocusTimer,
+  transferredDuration,
+}) => {
   const isCoach = data.role === 'coach';
   const [activeTab, setActiveTab] = useState<EntryTab>('form');
 
-  // Stopwatch state
-  const [timerSeconds, setTimerSeconds] = useState(0);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [focusModeOpen, setFocusModeOpen] = useState(false);
+  // Inline stopwatch card local prompt states
   const [shortTimerPrompt, setShortTimerPrompt] = useState(false);
+  const [inlineDiscardPrompt, setInlineDiscardPrompt] = useState(false);
+  const lastHandledTransferNonceRef = useRef<number>(0);
+
+  const timerSeconds = focusTimer.seconds;
+  const timerRunning = focusTimer.running;
+  const focusModeOpen = focusTimer.viewMode === 'fullscreen';
 
   // Manual study form state (supports both create and edit)
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -114,54 +140,58 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
   const [wrongPrefill, setWrongPrefill] = useState<WrongReviewQuickPrefill | null>(null);
   const [wrongFilter, setWrongFilter] = useState<'active' | 'done'>('active');
 
+  // Receive completed timer duration transferred from FocusTimerOverlay
   useEffect(() => {
-    if (!timerRunning) return;
-    const interval = window.setInterval(() => {
-      setTimerSeconds((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [timerRunning]);
-
-  useEffect(() => {
-    if (!focusModeOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [focusModeOpen]);
-
-  const formatTimer = (totalSec: number) => {
-    const hrs = Math.floor(totalSec / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    const secs = totalSec % 60;
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-  };
+    if (!transferredDuration) return;
+    if (transferredDuration.nonce === lastHandledTransferNonceRef.current) return;
+    lastHandledTransferNonceRef.current = transferredDuration.nonce;
+    setActiveTab('form');
+    setDurationMinutes(transferredDuration.minutes);
+    setShortTimerPrompt(false);
+    setInlineDiscardPrompt(false);
+    setFormFeedback(
+      `Kronometre tamamlandı: ${transferredDuration.minutes} dk süre alanına aktarıldı.`
+    );
+    window.setTimeout(() => setFormFeedback(null), 3500);
+  }, [transferredDuration]);
 
   const handleStartFocusTimer = () => {
     setShortTimerPrompt(false);
-    setTimerRunning(true);
-    setFocusModeOpen(true);
+    setInlineDiscardPrompt(false);
+    onOpenFocusTimer({
+      subject,
+      studyType,
+      topic,
+      startRunning: true,
+    });
   };
 
   const completeTimerTransfer = (mins: number) => {
-    setDurationMinutes(mins);
-    setTimerRunning(false);
-    setFocusModeOpen(false);
     setShortTimerPrompt(false);
-    setFormFeedback(`Kronometre tamamlandı: ${mins} dk süre alanına aktarıldı.`);
-    window.setTimeout(() => setFormFeedback(null), 3500);
+    setInlineDiscardPrompt(false);
+    onFinishFocusTimer(mins);
   };
 
   const handleFinishAndTransferTimer = () => {
+    setInlineDiscardPrompt(false);
     if (timerSeconds < 60) {
-      setTimerRunning(false);
+      onPauseFocusTimer();
       setShortTimerPrompt(true);
       return;
     }
     const mins = Math.max(1, Math.round(timerSeconds / 60));
     completeTimerTransfer(mins);
+  };
+
+  const handleInlineDiscardRequest = () => {
+    setShortTimerPrompt(false);
+    if (timerSeconds < 10) {
+      setInlineDiscardPrompt(false);
+      onDiscardFocusTimer();
+      return;
+    }
+    onPauseFocusTimer();
+    setInlineDiscardPrompt(true);
   };
 
   const toggleLessonLearned = (lesson: string) => {
@@ -383,8 +413,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
     }));
 
     resetFormState();
-    setTimerSeconds(0);
-    setTimerRunning(false);
+    onDiscardFocusTimer();
     setFormFeedback('Çalışma kaydı başarıyla eklendi.');
     window.setTimeout(() => setFormFeedback(null), 3500);
   };
@@ -998,21 +1027,36 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
           </form>
 
           {/* Built-in Stopwatch Card */}
-          <aside className="lg:col-span-4 bg-surface border border-subtle rounded-xl p-6 space-y-5">
+          <aside className="lg:col-span-4 bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
             <div>
               <div className="text-sm text-muted">Dahili Süre Ölçer &amp; Tam Ekran Odak</div>
               <h2 className="text-lg font-bold text-primary mt-0.5">Çalışma Kronometresi</h2>
               <p className="text-sm text-secondary mt-1 leading-relaxed">
-                Başlat dediğinde dikkat dağıtıcı tüm menüler gizlenir ve tam ekran Odak Modu açılır. Bitirdiğinde süre otomatik forma aktarılır.
+                Başlat dediğinde tam ekran Odak Modu açılır; dilediğinde küçültüp diğer sekmelere
+                geçebilir veya kaydetmeden çıkabilirsin.
               </p>
             </div>
 
-            <div className="py-6 text-center rounded-xl bg-canvas border border-subtle">
-              <div className="text-4xl sm:text-5xl font-bold font-mono tabular-nums tracking-tight text-primary">
-                {formatTimer(timerSeconds)}
+            <div className="py-6 px-3 text-center rounded-xl bg-canvas border border-subtle space-y-2.5">
+              <div className="text-5xl sm:text-6xl font-bold font-mono tabular-nums tracking-tight leading-none text-primary">
+                {formatFocusTimer(timerSeconds)}
               </div>
-              <div className="text-sm text-muted mt-1.5">
-                {timerRunning ? 'Odak Modu aktif' : timerSeconds > 0 ? 'Duraklatıldı' : 'Hazır'}
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-subtle text-xs sm:text-sm font-semibold text-secondary">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    timerRunning ? 'animate-pulse' : ''
+                  }`}
+                  style={{
+                    backgroundColor: timerRunning
+                      ? 'var(--success)'
+                      : timerSeconds > 0
+                        ? 'var(--warning)'
+                        : 'var(--text-muted)',
+                  }}
+                />
+                <span>
+                  {timerRunning ? 'Çalışıyor' : timerSeconds > 0 ? 'Duraklatıldı' : 'Hazır'}
+                </span>
               </div>
             </div>
 
@@ -1020,7 +1064,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
               <button
                 type="button"
                 onClick={handleStartFocusTimer}
-                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
+                className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
               >
                 <Play className="w-4 h-4" />
                 {timerSeconds > 0 ? 'Odak Moduna Dön' : 'Başlat'}
@@ -1028,12 +1072,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
               <button
                 type="button"
                 onClick={() => {
-                  setTimerRunning(false);
-                  setTimerSeconds(0);
                   setShortTimerPrompt(false);
+                  setInlineDiscardPrompt(false);
+                  onResetFocusTimer();
                 }}
                 aria-label="Kronometreyi sıfırla"
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors"
+                title="Sıfırla"
+                className="min-w-[46px] min-h-[46px] inline-flex items-center justify-center rounded-xl border border-subtle text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -1043,11 +1088,63 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
               type="button"
               disabled={timerSeconds === 0}
               onClick={handleFinishAndTransferTimer}
-              className="w-full min-h-[44px] py-2.5 text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover disabled:opacity-45 transition-colors"
+              className="w-full min-h-[46px] py-2.5 px-3 text-sm sm:text-base font-semibold rounded-xl border border-strong bg-canvas text-primary hover:bg-surface-hover disabled:opacity-45 transition-colors"
             >
-              Bitir &amp; Süreyi Forma Aktar (
+              Kaydet ve Bitir (
               {timerSeconds < 60 ? `${timerSeconds} sn` : `${Math.round(timerSeconds / 60)} dk`})
             </button>
+
+            {timerSeconds > 0 && (
+              <button
+                type="button"
+                onClick={handleInlineDiscardRequest}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2 px-3 text-sm font-medium rounded-xl border border-subtle text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+                Kaydetmeden Çık
+              </button>
+            )}
+
+            {inlineDiscardPrompt && !focusModeOpen && (
+              <div className="p-3.5 rounded-xl bg-canvas border border-strong text-sm space-y-2.5">
+                <p className="text-secondary leading-relaxed">
+                  Sayaçta{' '}
+                  <strong className="font-mono text-primary">
+                    {formatFocusTimer(timerSeconds)}
+                  </strong>{' '}
+                  geçti. Kaydetmeden çıkarsan hiçbir kayıt oluşturulmaz.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInlineDiscardPrompt(false)}
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover"
+                  >
+                    Devam Et
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlineDiscardPrompt(false);
+                      onDiscardFocusTimer();
+                    }}
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-subtle bg-surface hover:bg-surface-hover"
+                    style={{ color: 'var(--warning)' }}
+                  >
+                    Kaydetmeden Çık
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      completeTimerTransfer(Math.max(1, Math.round(timerSeconds / 60)))
+                    }
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent text-accent-fg"
+                  >
+                    Kaydet ve Bitir
+                  </button>
+                </div>
+              </div>
+            )}
 
             {shortTimerPrompt && !focusModeOpen && (
               <div
@@ -1059,25 +1156,33 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
                 }}
               >
                 <p className="leading-relaxed">
-                  Kronometrede henüz 1 dakikadan az süre ({timerSeconds} sn) geçti. En az 1 dk ölçüm yapman önerilir; 0 dk aktarılmaz.
+                  Kronometrede henüz 1 dakikadan az süre ({timerSeconds} sn) geçti. En az 1 dk
+                  ölçüm yapman önerilir; 0 dk aktarılmaz.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setShortTimerPrompt(false);
-                      setTimerRunning(true);
-                    }}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-current"
+                    onClick={handleStartFocusTimer}
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-current"
                   >
-                    Ölçüme Devam Et
+                    Devam Et
                   </button>
                   <button
                     type="button"
                     onClick={() => completeTimerTransfer(1)}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent text-accent-fg"
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent text-accent-fg"
                   >
                     1 dk Olarak Aktar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShortTimerPrompt(false);
+                      onDiscardFocusTimer();
+                    }}
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-subtle bg-surface text-secondary hover:text-primary"
+                  >
+                    Kaydetmeden Çık
                   </button>
                 </div>
               </div>
@@ -1632,107 +1737,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({ data, onUpdateData }
         )}
       </section>
 
-      {/* Full-Screen Focus Mode Stopwatch Overlay */}
-      {focusModeOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Odak Modu Kronometresi"
-          className="fixed inset-0 z-50 bg-canvas text-primary flex flex-col justify-between items-center px-6 py-10 sm:py-14 pt-[calc(2.5rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))]"
-        >
-          {/* Top: Subject & Topic */}
-          <div className="text-center max-w-2xl space-y-1.5">
-            <div className="text-sm sm:text-base font-medium text-muted">
-              Odak Modu · {studyType}
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-primary">
-              {subject}
-              {topic.trim() ? ` — ${topic.trim()}` : ''}
-            </h2>
-          </div>
-
-          {/* Center: Giant Theme-Adaptive Tabular Timer */}
-          <div className="flex flex-col items-center justify-center select-none space-y-4">
-            <div className="text-7xl sm:text-8xl md:text-9xl font-bold font-mono tabular-nums tracking-tight text-primary">
-              {formatTimer(timerSeconds)}
-            </div>
-            <div className="text-base text-secondary">
-              {timerRunning ? 'Süre işliyor' : 'Duraklatıldı'}
-            </div>
-
-            {shortTimerPrompt && (
-              <div
-                className="max-w-md p-4 rounded-xl border text-sm text-center space-y-3"
-                style={{
-                  backgroundColor: 'var(--warning-soft)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--warning)',
-                }}
-              >
-                <p>
-                  Henüz 1 dakikadan az süre ({timerSeconds} sn) geçti. En az 1 dk ölçüm yapman önerilir; 0 dk aktarılmaz.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShortTimerPrompt(false);
-                      setTimerRunning(true);
-                    }}
-                    className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-lg border border-current"
-                  >
-                    Devam Et
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => completeTimerTransfer(1)}
-                    className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-lg bg-accent text-accent-fg"
-                  >
-                    Yine de 1 dk Aktar
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Bottom: Only the 3 Essential Focus Controls */}
-          <div className="flex flex-wrap items-center justify-center gap-3 w-full max-w-xl">
-            <button
-              type="button"
-              onClick={() => {
-                setShortTimerPrompt(false);
-                setTimerRunning((r) => !r);
-              }}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-medium rounded-xl border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-            >
-              {timerRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-              {timerRunning ? 'Duraklat' : 'Devam Et'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setTimerRunning(false);
-                setTimerSeconds(0);
-                setShortTimerPrompt(false);
-              }}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-medium rounded-xl border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Sıfırla
-            </button>
-
-            <button
-              type="button"
-              onClick={handleFinishAndTransferTimer}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
-            >
-              <Check className="w-4 h-4" />
-              Bitir &amp; Süreyi Forma Aktar
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Full-Screen Focus Mode Overlay & Minimized Bar are rendered globally by FocusTimerOverlay in App.tsx */}
 
       <WrongReviewQuickModal
         isOpen={wrongModalOpen}

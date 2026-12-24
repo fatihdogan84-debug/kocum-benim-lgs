@@ -472,7 +472,11 @@ export function simulateDraftSevenDayLoads(params: {
       0
     );
 
-    const afterMinutes = beforeLoad.totalMinutes + addedMinutes;
+    const projectedTaskCount = beforeLoad.activeTaskCount + addedTestCount;
+    const projectedBreakMinutes =
+      projectedTaskCount > 1 ? (projectedTaskCount - 1) * 10 : 0;
+    const afterMinutes =
+      beforeLoad.studyMinutes + addedMinutes + projectedBreakMinutes;
     const afterCap = getDayCapacityLevel(afterMinutes, data.settings);
     const afterPctOfDailyTarget =
       beforeLoad.dailyTargetMinutes > 0

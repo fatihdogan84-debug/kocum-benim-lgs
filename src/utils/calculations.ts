@@ -1397,6 +1397,29 @@ export function getMonthDateRange(yearMonth: string): {
   };
 }
 
+export const TASK_BREAK_MINUTES = 10;
+
+/**
+ * Computes inter-task transition break minutes for a day's active planned tasks:
+ * 0 or 1 task -> 0 dk; N >= 2 tasks -> (N - 1) * 10 dk.
+ * Applies ONLY to Weekly Plan planned load/capacity — NEVER to actual study logs or pace stats.
+ */
+export function computeInterTaskBreakMinutes(activeTaskCount: number): number {
+  const safeCount = Math.max(0, Math.floor(Number(activeTaskCount) || 0));
+  return safeCount > 1 ? (safeCount - 1) * TASK_BREAK_MINUTES : 0;
+}
+
+/**
+ * Formats minutes in readable Turkish form: e.g. 45 -> "45 dk", 90 -> "1 sa 30 dk", 120 -> "2 sa".
+ */
+export function formatMinutesReadable(minutes: number): string {
+  const safe = Math.max(0, Math.round(Number.isFinite(minutes) ? minutes : 0));
+  if (safe < 60) return `${safe} dk`;
+  const hours = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return rem > 0 ? `${hours} sa ${rem} dk` : `${hours} sa`;
+}
+
 export type DayCapacityLevel = 'rahat' | 'dengeli' | 'yogun';
 
 export interface DayLoadTestMeta {
@@ -1408,13 +1431,17 @@ export interface DayLoadTestMeta {
 export interface DayLoadSummary {
   dateISO: string;
   dayKey: DayOfWeekKey;
+  activeTaskCount: number; // Total active (uncompleted) planned tasks: plannerTaskCount + qbTestCount
   plannerTaskCount: number; // Non-QB uncompleted planner tasks
   plannerMinutes: number; // Non-QB uncompleted planner tasks minutes (zero double-counting)
   untimedPlannerTaskCount: number; // Manual non-QB uncompleted tasks with no/0 estimatedMinutes
   qbTestCount: number; // Assigned Question Bank tests only (s === 'assigned')
   qbQuestionCount: number;
   qbEstMinutes: number;
-  totalMinutes: number;
+  studyMinutes: number; // Pure planned study duration (plannerMinutes + qbEstMinutes)
+  breakMinutes: number; // Inter-task breaks: activeTaskCount > 1 ? (activeTaskCount - 1) * 10 : 0
+  totalPlannedMinutes: number; // studyMinutes + breakMinutes
+  totalMinutes: number; // Backward-compatible alias equal to totalPlannedMinutes
   isRest: boolean; // Mola (Hafif Gün) flag — does not hide actual load
   capacityLevel: DayCapacityLevel;
   capacityLabel: 'Rahat' | 'Dengeli' | 'Yoğun';
@@ -1599,22 +1626,30 @@ export function getDayLoadSummary(
     }
   }
 
-  const totalMinutes = plannerMinutes + qbEstMinutes;
+  const activeTaskCount = plannerTaskCount + qbTestCount;
+  const studyMinutes = plannerMinutes + qbEstMinutes;
+  const breakMinutes = computeInterTaskBreakMinutes(activeTaskCount);
+  const totalPlannedMinutes = studyMinutes + breakMinutes;
+  const totalMinutes = totalPlannedMinutes;
   const dailyTargetMinutes = getDailyTargetMinutes(data.settings);
   const { level: capacityLevel, label: capacityLabel, thresholds } = getDayCapacityLevel(
-    totalMinutes,
+    totalPlannedMinutes,
     data.settings
   );
 
   return {
     dateISO,
     dayKey,
+    activeTaskCount,
     plannerTaskCount,
     plannerMinutes,
     untimedPlannerTaskCount,
     qbTestCount,
     qbQuestionCount,
     qbEstMinutes,
+    studyMinutes,
+    breakMinutes,
+    totalPlannedMinutes,
     totalMinutes,
     isRest,
     capacityLevel,

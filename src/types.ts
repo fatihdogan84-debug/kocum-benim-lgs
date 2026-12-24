@@ -89,6 +89,7 @@ export interface StudyLog {
   lessonLearned?: string;
   note?: string;
   sourceTestId?: string;
+  sourceTaskId?: string;
   createdBy: UserRole;
   createdAt: string;
   updatedAt?: string;
@@ -134,6 +135,12 @@ export interface PlannerTask {
   linkedStepId?: string;
   sourceTestId?: string;
   scheduledDate?: string; // Optional exact YYYY-MM-DD for synced Question Bank tests
+  note?: string;
+  completedDurationMinutes?: number;
+  completedCorrect?: number;
+  completedWrong?: number;
+  completedBlank?: number;
+  completedAt?: string; // YYYY-MM-DD
   createdBy: UserRole;
   updatedAt?: string;
 }

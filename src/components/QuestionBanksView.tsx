@@ -64,6 +64,7 @@ import {
   addDaysISO,
   DAY_SHORT_LABELS,
   DayCapacityLevel,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishShortDate,
   getCurrentWeekDays,
@@ -74,6 +75,7 @@ import {
   getTodayISO,
   SUBJECTS,
 } from '../utils/calculations';
+import { buildBookTimeMetricsMap } from '../services/questionBankAnalytics';
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import { QuestionBankImportModal } from './QuestionBankImportModal';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
@@ -358,6 +360,12 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     [books, archivedSet]
   );
 
+  // Per-book solve-time summary metrics (all-time, single-source, excludes solved_legacy & untimed from averages)
+  const bookTimeMetricsMap = useMemo(
+    () => buildBookTimeMetricsMap(data, books),
+    [data, books]
+  );
+
   // 5 Summary KPI metrics (computed across non-archived books)
   const kpiStats = useMemo(() => {
     let totalTests = 0;
@@ -457,6 +465,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
         qbTestCount: load.qbTestCount,
         qbQuestionCount: load.qbQuestionCount,
         qbEstMinutes: load.qbEstMinutes,
+        studyMinutes: load.studyMinutes,
+        breakMinutes: load.breakMinutes,
+        totalPlannedMinutes: load.totalPlannedMinutes,
         totalMinutes: load.totalMinutes,
         capacityLevel: load.capacityLevel,
         capacityLabel: load.capacityLabel,
@@ -1145,6 +1156,28 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                           %{bookPct}
                         </span>
                       </div>
+                      {(() => {
+                        const timeMetrics = bookTimeMetricsMap.get(book.id);
+                        if (!timeMetrics || timeMetrics.timedTests <= 0) return null;
+                        return (
+                          <div className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2 py-0.5 rounded-md bg-surface-muted/80 border border-subtle text-[11px] font-mono tabular-nums text-secondary">
+                            <Clock className="w-3 h-3 text-accent shrink-0" />
+                            <span>
+                              Top: {formatMinutesReadable(timeMetrics.totalDurationMinutes)}
+                            </span>
+                            {timeMetrics.avgMinPerQuestion !== null && (
+                              <span>
+                                · {formatTRNumber(timeMetrics.avgMinPerQuestion, 2)} dk/soru
+                              </span>
+                            )}
+                            {timeMetrics.avgMinutesPerTest !== null && (
+                              <span>
+                                · Ort: {formatTRNumber(timeMetrics.avgMinutesPerTest, 1)} dk/test
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </button>
 
@@ -2018,6 +2051,14 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                             {card.untimedPlannerTaskCount > 0
                               ? ` · +${card.untimedPlannerTaskCount} süresiz`
                               : ''}
+                          </div>
+                        )}
+                        {card.breakMinutes > 0 && (
+                          <div
+                            className="text-[10px] text-muted/90 truncate"
+                            title={`${Math.round(card.studyMinutes)} dk çalışma + ${card.breakMinutes} dk ara = ${Math.round(card.totalPlannedMinutes)} dk`}
+                          >
+                            {Math.round(card.studyMinutes)} dk + {card.breakMinutes} dk ara
                           </div>
                         )}
                       </div>

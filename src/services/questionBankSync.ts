@@ -435,9 +435,27 @@ export function syncSolveTestInAppData(
     [test.id]: stampedEntry,
   };
 
-  // Update linked PlannerTask to completed: true if present
+  // Update linked PlannerTask to completed: true + optional summary if present
   const nextTasks = prev.plannerTasks.map((t) =>
-    t.sourceTestId === test.id ? { ...t, completed: true } : t
+    t.sourceTestId === test.id
+      ? {
+          ...t,
+          completed: true,
+          completedAt: completedDate,
+          ...(typeof stampedEntry.dur === 'number' && stampedEntry.dur > 0
+            ? { completedDurationMinutes: Math.round(stampedEntry.dur) }
+            : {}),
+          ...(typeof stampedEntry.c === 'number'
+            ? { completedCorrect: Math.max(0, Math.round(stampedEntry.c)) }
+            : {}),
+          ...(typeof stampedEntry.w === 'number'
+            ? { completedWrong: Math.max(0, Math.round(stampedEntry.w)) }
+            : {}),
+          ...(typeof stampedEntry.b === 'number'
+            ? { completedBlank: Math.max(0, Math.round(stampedEntry.b)) }
+            : {}),
+        }
+      : t
   );
 
   // Guard: never create StudyLog for solved_legacy
@@ -572,3 +590,329 @@ export function addWrongReviewForTestInAppData(
     added: true,
   };
 }
+
+/**
+ * Removes a task ONLY from the Weekly Plan (`plannerTasks`), NEVER touching the `soruBankalari` catalog.
+ * - If the task is uncompleted and linked to `sourceTestId`, clears its plan assignment so the test
+ *   becomes `'unsolved'` (unassigned) again in Question Banks.
+ * - If the task is already completed (or its QB entry is solved/review_needed/solved_legacy),
+ *   strictly preserves its solved status, score, duration, and all `studyLogs` history while only
+ *   detaching the plan assignment date (`at`).
+ */
+export function syncRemovePlannerTaskFromPlanInAppData(
+  prev: AppData,
+  taskId: string
+): AppData {
+  const targetTask = prev.plannerTasks.find((t) => t.id === taskId);
+  if (!targetTask) return prev;
+
+  const nextTasks = prev.plannerTasks.filter((t) => t.id !== taskId);
+  if (!targetTask.sourceTestId) {
+    return {
+      ...prev,
+      plannerTasks: nextTasks,
+    };
+  }
+
+  const testId = targetTask.sourceTestId;
+  const existingEntry = prev.questionBankProgress?.[testId];
+  const now = Date.now();
+  const nextProgress: Record<string, QuestionBankProgressEntry> = {
+    ...(prev.questionBankProgress || {}),
+  };
+
+  const isSolvedProgress =
+    existingEntry?.s === 'solved' ||
+    existingEntry?.s === 'review_needed' ||
+    existingEntry?.s === 'solved_legacy';
+
+  if (targetTask.completed || isSolvedProgress) {
+    if (existingEntry) {
+      const { at: _removedAt, ...rest } = existingEntry;
+      nextProgress[testId] = {
+        ...rest,
+        u: now,
+      };
+    }
+    return {
+      ...prev,
+      questionBankProgress: nextProgress,
+      plannerTasks: nextTasks,
+      // studyLogs are strictly preserved!
+    };
+  }
+
+  // Uncompleted linked test: clear plan assignment back to 'unsolved' without deleting catalog definition
+  nextProgress[testId] = {
+    s: 'unsolved',
+    ...(existingEntry?.rc ? { rc: existingEntry.rc } : {}),
+    u: now,
+  };
+
+  return {
+    ...prev,
+    questionBankProgress: nextProgress,
+    plannerTasks: nextTasks,
+  };
+}
+
+/**
+ * Atomically restores a task previously removed from the Weekly Plan (Undo action),
+ * reinstating both the PlannerTask and its prior `questionBankProgress` entry if linked.
+ */
+export function syncRestoreRemovedPlannerTaskInAppData(
+  prev: AppData,
+  snapshot: {
+    task: PlannerTask;
+    previousIndex: number;
+    previousProgressEntry?: QuestionBankProgressEntry;
+  }
+): AppData {
+  const { task, previousIndex, previousProgressEntry } = snapshot;
+  if (prev.plannerTasks.some((t) => t.id === task.id)) {
+    return prev;
+  }
+
+  const nextTasks = [...prev.plannerTasks];
+  const insertAt = Math.min(Math.max(0, previousIndex), nextTasks.length);
+  nextTasks.splice(insertAt, 0, task);
+
+  if (!task.sourceTestId) {
+    return {
+      ...prev,
+      plannerTasks: nextTasks,
+    };
+  }
+
+  const now = Date.now();
+  const nextProgress: Record<string, QuestionBankProgressEntry> = {
+    ...(prev.questionBankProgress || {}),
+  };
+
+  if (previousProgressEntry) {
+    nextProgress[task.sourceTestId] = {
+      ...previousProgressEntry,
+      u: now,
+    };
+  } else if (!task.completed) {
+    nextProgress[task.sourceTestId] = {
+      s: 'assigned',
+      at: task.scheduledDate || getTodayISO(),
+      u: now,
+    };
+  }
+
+  return {
+    ...prev,
+    questionBankProgress: nextProgress,
+    plannerTasks: nextTasks,
+  };
+}
+
+export interface CompleteTaskWithResultParams {
+  taskId?: string;
+  sourceTestId?: string;
+  taskTitle: string;
+  subject: Subject;
+  questionCount?: number;
+  durationMinutes: number;
+  correct?: number;
+  wrong?: number;
+  blank?: number;
+  isNonQuestion?: boolean;
+  isWrittenExamPrep?: boolean;
+  testMeta?: QuestionBankTestMeta | null;
+  completedDate?: string;
+}
+
+/**
+ * Atomically completes a Planner task (or assigned Question Bank test) from the Focus Timer
+ * or Student completion flow inside a single AppData mutation (single `_rev + runTransaction`):
+ * 1) Marks PlannerTask completed + stamps duration & D/Y/B summary.
+ * 2) Syncs `questionBankProgress[sourceTestId]` when linked.
+ * 3) Upserts EXACTLY ONE `StudyLog` (via `sourceTestId` or `sourceTaskId`) with zero double-counting.
+ */
+export function syncCompleteTaskWithResultInAppData(
+  prev: AppData,
+  params: CompleteTaskWithResultParams
+): AppData {
+  const completedDate = params.completedDate || getTodayISO();
+  const safeDuration = Math.max(1, Math.round(params.durationMinutes));
+  const now = Date.now();
+  const nowISO = new Date().toISOString();
+
+  // Case 1: Linked Question Bank test -> route through single-source syncSolveTestInAppData
+  if (params.sourceTestId) {
+    const testId = params.sourceTestId;
+    const existingEntry = prev.questionBankProgress?.[testId];
+    const matchedTask = params.taskId
+      ? prev.plannerTasks.find((t) => t.id === params.taskId)
+      : prev.plannerTasks.find((t) => t.sourceTestId === testId);
+
+    const effectiveQuestionCount = Math.max(
+      1,
+      params.testMeta?.test.questionCount ||
+        params.questionCount ||
+        matchedTask?.targetQuestions ||
+        Math.max(1, (params.correct || 0) + (params.wrong || 0) + (params.blank || 0))
+    );
+
+    const safeCorrect = Math.max(0, Math.round(params.correct ?? 0));
+    const safeWrong = Math.max(0, Math.round(params.wrong ?? 0));
+    const safeBlank = Math.max(
+      0,
+      typeof params.blank === 'number'
+        ? Math.round(params.blank)
+        : Math.max(0, effectiveQuestionCount - (safeCorrect + safeWrong))
+    );
+
+    const meta: QuestionBankTestMeta = params.testMeta || {
+      book: {
+        id: testId.includes('-U') ? testId.slice(0, testId.indexOf('-U')) : 'linked-book',
+        name: params.subject,
+        lesson: params.subject,
+        grade: 7,
+        level: 'Orta',
+        units: [],
+        updatedAt: nowISO,
+      },
+      unitName: '',
+      test: {
+        id: testId,
+        name: params.taskTitle,
+        questionCount: effectiveQuestionCount,
+      },
+    };
+
+    const entry: QuestionBankProgressEntry = {
+      s: 'solved',
+      cd: completedDate,
+      dur: safeDuration,
+      c: safeCorrect,
+      w: safeWrong,
+      b: safeBlank,
+      ...(existingEntry?.at ? { at: existingEntry.at } : {}),
+      ...(existingEntry?.rc ? { rc: existingEntry.rc } : {}),
+      u: now,
+    };
+
+    const solvedState = syncSolveTestInAppData(prev, meta, entry);
+    // Ensure specific taskId is also marked completed even if task lacked sourceTestId link
+    if (params.taskId) {
+      return {
+        ...solvedState,
+        plannerTasks: solvedState.plannerTasks.map((t) =>
+          t.id === params.taskId
+            ? {
+                ...t,
+                completed: true,
+                completedAt: completedDate,
+                completedDurationMinutes: safeDuration,
+                completedCorrect: safeCorrect,
+                completedWrong: safeWrong,
+                completedBlank: safeBlank,
+              }
+            : t
+        ),
+      };
+    }
+    return solvedState;
+  }
+
+  // Case 2: Free PlannerTask (not linked to a Question Bank test)
+  const matchedTask = params.taskId
+    ? prev.plannerTasks.find((t) => t.id === params.taskId)
+    : undefined;
+  const isNonQuestion = Boolean(params.isNonQuestion);
+  const safeCorrect = isNonQuestion ? 0 : Math.max(0, Math.round(params.correct ?? 0));
+  const safeWrong = isNonQuestion ? 0 : Math.max(0, Math.round(params.wrong ?? 0));
+  const declaredQ = Math.max(0, Math.round(params.questionCount ?? matchedTask?.targetQuestions ?? 0));
+  const safeBlank = isNonQuestion
+    ? 0
+    : Math.max(
+        0,
+        typeof params.blank === 'number'
+          ? Math.round(params.blank)
+          : declaredQ > 0
+            ? Math.max(0, declaredQ - (safeCorrect + safeWrong))
+            : 0
+      );
+  const totalQuestions = isNonQuestion
+    ? 0
+    : Math.max(declaredQ, safeCorrect + safeWrong + safeBlank);
+
+  const studyType = isNonQuestion
+    ? params.isWrittenExamPrep || matchedTask?.isWrittenExamPrep
+      ? 'Yazılı Hazırlık / Açık Uçlu'
+      : 'Konu Tekrarı'
+    : 'Test / Soru Çözümü';
+
+  const nextTasks = params.taskId
+    ? prev.plannerTasks.map((t) =>
+        t.id === params.taskId
+          ? {
+              ...t,
+              completed: true,
+              completedAt: completedDate,
+              completedDurationMinutes: safeDuration,
+              ...(isNonQuestion
+                ? {}
+                : {
+                    completedCorrect: safeCorrect,
+                    completedWrong: safeWrong,
+                    completedBlank: safeBlank,
+                  }),
+            }
+          : t
+      )
+    : prev.plannerTasks;
+
+  // Upsert EXACTLY ONE StudyLog via sourceTaskId (zero double-counting)
+  let nextStudyLogs = [...prev.studyLogs];
+  const existingLogIdx = params.taskId
+    ? nextStudyLogs.findIndex((l) => l.sourceTaskId === params.taskId)
+    : -1;
+
+  if (existingLogIdx !== -1) {
+    const existingLog = nextStudyLogs[existingLogIdx];
+    nextStudyLogs[existingLogIdx] = {
+      ...existingLog,
+      date: completedDate,
+      studyType,
+      subject: params.subject,
+      topic: params.taskTitle,
+      durationMinutes: safeDuration,
+      totalQuestions,
+      correct: safeCorrect,
+      wrong: safeWrong,
+      blank: safeBlank,
+      sourceTaskId: params.taskId,
+    };
+  } else {
+    const newLog: StudyLog = {
+      id: `sl-pt-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      date: completedDate,
+      studyType,
+      subject: params.subject,
+      topic: params.taskTitle,
+      durationMinutes: safeDuration,
+      totalQuestions,
+      correct: safeCorrect,
+      wrong: safeWrong,
+      blank: safeBlank,
+      errorCauses: [],
+      lessonsLearned: [],
+      ...(params.taskId ? { sourceTaskId: params.taskId } : {}),
+      createdBy: prev.role,
+      createdAt: nowISO,
+    };
+    nextStudyLogs = [newLog, ...nextStudyLogs];
+  }
+
+  return {
+    ...prev,
+    plannerTasks: nextTasks,
+    studyLogs: nextStudyLogs,
+  };
+}
+

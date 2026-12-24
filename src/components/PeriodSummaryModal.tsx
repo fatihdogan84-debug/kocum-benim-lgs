@@ -1,18 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookMarked,
   CalendarRange,
   Check,
+  Clock,
   Copy,
   Printer,
   X,
 } from 'lucide-react';
-import { AppData, ErrorRootCause } from '../types';
+import { AppData, ErrorRootCause, QuestionBankBook } from '../types';
 import {
   addDaysISO,
   calculateMockSummary,
   calculateSubjectBreakdown,
   calculateWeeklyStreak,
   daysBetweenISO,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishDate,
   getActiveSeasonInfo,
@@ -22,20 +25,31 @@ import {
   getTodayISO,
   isPaceEligibleStudyLog,
 } from '../utils/calculations';
+import { getSubjectIdentity } from '../utils/subjectStyles';
+import {
+  applyBookMetaOverrides,
+  loadCachedCatalog,
+  loadHybridCatalog,
+} from '../services/questionBankService';
+import { computeQuestionBankTimeAnalysis } from '../services/questionBankAnalytics';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
 
 interface PeriodSummaryModalProps {
   isOpen: boolean;
   data: AppData;
+  isCloudMode?: boolean;
   onClose: () => void;
 }
 
 type PeriodMode = 'weekly' | 'monthly' | 'seasonal';
 type WeeklySubMode = 'last7' | 'calendar-week';
+type QbTimeScope = 'period' | 'all';
+type QbSortBy = 'duration' | 'pace' | 'progress';
 
 export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
   isOpen,
   data,
+  isCloudMode = false,
   onClose,
 }) => {
   const todayISO = getTodayISO();
@@ -53,6 +67,31 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
   const [customStart, setCustomStart] = useState<string>(() => addDaysISO(todayISO, -29));
   const [customEnd, setCustomEnd] = useState<string>(() => todayISO);
   const [copied, setCopied] = useState(false);
+  const [qbTimeScope, setQbTimeScope] = useState<QbTimeScope>('period');
+  const [qbSortBy, setQbSortBy] = useState<QbSortBy>('duration');
+  const [rawCatalogBooks, setRawCatalogBooks] = useState<QuestionBankBook[]>(() =>
+    loadCachedCatalog()
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    loadHybridCatalog(isCloudMode)
+      .then((res) => {
+        if (active) setRawCatalogBooks(res.books);
+      })
+      .catch(() => {
+        // Keep cached catalog gracefully
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isCloudMode]);
+
+  const effectiveCatalogBooks = useMemo(
+    () => rawCatalogBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),
+    [rawCatalogBooks, data.bookMetaOverrides]
+  );
 
   const periodRange = useMemo(() => {
     if (mode === 'weekly') {
@@ -229,6 +268,51 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
     };
   }, [data, periodRange, todayISO]);
 
+  const qbTimeAnalysis = useMemo(
+    () =>
+      computeQuestionBankTimeAnalysis({
+        books: effectiveCatalogBooks,
+        questionBankProgress: data.questionBankProgress,
+        studyLogs: data.studyLogs,
+        archivedBookIds: data.archivedBookIds,
+        ...(qbTimeScope === 'period'
+          ? { startISO: periodRange.startISO, endISO: periodRange.endISO }
+          : {}),
+      }),
+    [
+      effectiveCatalogBooks,
+      data.questionBankProgress,
+      data.studyLogs,
+      data.archivedBookIds,
+      qbTimeScope,
+      periodRange.startISO,
+      periodRange.endISO,
+    ]
+  );
+
+  const sortedQbBooks = useMemo(() => {
+    const list = [...qbTimeAnalysis.books];
+    list.sort((a, b) => {
+      if (qbSortBy === 'pace') {
+        if (a.avgMinPerQuestion !== null && b.avgMinPerQuestion !== null) {
+          return a.avgMinPerQuestion - b.avgMinPerQuestion;
+        }
+        if (a.avgMinPerQuestion !== null) return -1;
+        if (b.avgMinPerQuestion !== null) return 1;
+        return b.totalDurationMinutes - a.totalDurationMinutes;
+      }
+      if (qbSortBy === 'progress') {
+        if (b.progressPct !== a.progressPct) return b.progressPct - a.progressPct;
+        return b.totalDurationMinutes - a.totalDurationMinutes;
+      }
+      if (b.totalDurationMinutes !== a.totalDurationMinutes) {
+        return b.totalDurationMinutes - a.totalDurationMinutes;
+      }
+      return b.solvedTestsInScope - a.solvedTestsInScope;
+    });
+    return list;
+  }, [qbTimeAnalysis.books, qbSortBy]);
+
   if (!isOpen) return null;
 
   const buildPlainTextSummary = (): string => {
@@ -331,6 +415,31 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
             row.summary.totalNet,
             2
           )} / ${row.summary.totalQuestions} soru${pctStr}${deltaStr} · ${paceStr}`
+        );
+      }
+    }
+
+    if (sortedQbBooks.length > 0) {
+      lines.push('');
+      lines.push(
+        `SORU BANKASI ÇÖZÜM SÜRESİ ANALİZİ (${qbTimeScope === 'all' ? 'Tüm Zamanlar' : periodRange.label})`
+      );
+      lines.push(
+        `- Süreli Kapsam: ${qbTimeAnalysis.totalTimedTests} / ${qbTimeAnalysis.totalSolvedInScope} test · Toplam: ${formatMinutesReadable(qbTimeAnalysis.totalDurationMinutes)}`
+      );
+      for (const b of sortedQbBooks.slice(0, 10)) {
+        const paceStr =
+          b.avgMinPerQuestion !== null
+            ? `${formatTRNumber(b.avgMinPerQuestion, 2)} dk/soru`
+            : 'süreli veri yok';
+        const perTestStr =
+          b.avgMinutesPerTest !== null
+            ? `${formatTRNumber(b.avgMinutesPerTest, 1)} dk/test`
+            : '—';
+        lines.push(
+          `  • ${b.bookName} (${b.lesson}): ${b.bookSolvedTests}/${b.totalTests} test (süreli ${b.timedTests}), ${
+            b.totalDurationMinutes > 0 ? formatMinutesReadable(b.totalDurationMinutes) : '0 dk'
+          }, ${perTestStr}, ${paceStr}`
         );
       }
     }
@@ -619,6 +728,350 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
             subtitle="Seçili aralıktaki çalışma kayıtları ve süreli deneme branşlarının birleşik dağılımı"
             className="print-section"
           />
+
+          {/* Question Bank Solve-Time Analysis (Single-source, zero double-counting, excludes legacy/untimed from averages) */}
+          <section className="bg-surface border border-subtle rounded-xl p-5 space-y-4 print-section">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <BookMarked className="w-4 h-4 text-accent shrink-0" />
+                  <h3 className="text-base font-bold text-primary">
+                    Soru Bankası Çözüm Süresi Analizi
+                  </h3>
+                </div>
+                <p className="text-xs sm:text-sm text-muted mt-0.5">
+                  Süreli {qbTimeAnalysis.totalTimedTests} / Toplam çözülen{' '}
+                  {qbTimeAnalysis.totalSolvedInScope} test · Ortalamalar yalnızca süreli
+                  çözümlerden hesaplanır (önceden çözüldü ve süresiz kayıtlar hariç).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 no-print">
+                <div
+                  role="group"
+                  aria-label="Soru bankası analiz dönemi"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setQbTimeScope('period')}
+                    className={`px-2.5 py-1 min-h-[34px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      qbTimeScope === 'period'
+                        ? 'bg-surface text-primary shadow-xs'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    Seçili Dönem
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQbTimeScope('all')}
+                    className={`px-2.5 py-1 min-h-[34px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      qbTimeScope === 'all'
+                        ? 'bg-surface text-primary shadow-xs'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    Tüm Zamanlar
+                  </button>
+                </div>
+
+                {sortedQbBooks.length > 1 && (
+                  <select
+                    aria-label="Kitap sıralaması"
+                    value={qbSortBy}
+                    onChange={(e) => setQbSortBy(e.target.value as QbSortBy)}
+                    className="min-h-[36px] px-2.5 py-1 text-xs font-medium rounded-lg border border-subtle bg-canvas text-primary"
+                  >
+                    <option value="duration">En çok süre harcanan</option>
+                    <option value="pace">Ort. dk/soru (en hızlı)</option>
+                    <option value="progress">İlerleme %</option>
+                  </select>
+                )}
+              </div>
+            </div>
+
+            {sortedQbBooks.length === 0 ? (
+              <div className="py-6 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-2.5">
+                <div className="mx-auto w-10 h-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <p className="text-sm text-secondary max-w-md mx-auto">
+                  {qbTimeScope === 'period'
+                    ? 'Seçili dönemde süreli soru bankası testi kaydı bulunmuyor. Sayaçla görev çözdüğünde kitap bazlı süre analizi burada otomatik görünür.'
+                    : 'Henüz süreli soru bankası testi kaydı bulunmuyor. Sayaçla görev çözdüğünde kitap bazlı süre analizi burada otomatik görünür.'}
+                </p>
+                {qbTimeScope === 'period' && (
+                  <button
+                    type="button"
+                    onClick={() => setQbTimeScope('all')}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-accent bg-accent-soft text-accent text-xs font-semibold hover:opacity-90 no-print"
+                  >
+                    Tüm Zamanlar Görünümüne Geç
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* 4-Column Question Bank Time KPI Strip */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-xl bg-canvas border border-subtle p-3.5">
+                    <div className="text-xs text-muted">Toplam Süreli Kitap</div>
+                    <div className="mt-1 text-xl font-bold font-mono tabular-nums text-primary">
+                      {qbTimeAnalysis.timedBookCount}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
+                      {qbTimeAnalysis.totalTimedTests} süreli / {qbTimeAnalysis.totalSolvedInScope}{' '}
+                      çözülen test
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-canvas border border-subtle p-3.5">
+                    <div className="text-xs text-muted">Toplam Çözüm Süresi</div>
+                    <div className="mt-1 text-xl font-bold font-mono tabular-nums text-accent">
+                      {qbTimeAnalysis.totalDurationMinutes > 0
+                        ? formatMinutesReadable(qbTimeAnalysis.totalDurationMinutes)
+                        : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
+                      {qbTimeAnalysis.overallAvgMinPerQuestion !== null
+                        ? `Genel: ${formatTRNumber(qbTimeAnalysis.overallAvgMinPerQuestion, 2)} dk/soru`
+                        : 'Süreli veri bekleniyor'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-canvas border border-subtle p-3.5 min-w-0">
+                    <div className="text-xs text-muted">En Hızlı Kitap</div>
+                    <div
+                      className="mt-1 text-sm font-bold text-primary truncate"
+                      title={qbTimeAnalysis.fastestBook?.bookName || ''}
+                    >
+                      {qbTimeAnalysis.fastestBook?.bookName || '—'}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
+                      {qbTimeAnalysis.fastestBook?.avgMinPerQuestion !== null &&
+                      qbTimeAnalysis.fastestBook?.avgMinPerQuestion !== undefined
+                        ? `${formatTRNumber(qbTimeAnalysis.fastestBook.avgMinPerQuestion, 2)} dk/soru`
+                        : 'Süreli veri bekleniyor'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-canvas border border-subtle p-3.5 min-w-0">
+                    <div className="text-xs text-muted">En Çok Zaman Alan</div>
+                    <div
+                      className="mt-1 text-sm font-bold text-primary truncate"
+                      title={qbTimeAnalysis.mostTimeSpentBook?.bookName || ''}
+                    >
+                      {qbTimeAnalysis.mostTimeSpentBook?.bookName || '—'}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
+                      {qbTimeAnalysis.mostTimeSpentBook
+                        ? formatMinutesReadable(qbTimeAnalysis.mostTimeSpentBook.totalDurationMinutes)
+                        : 'Süreli veri bekleniyor'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Desktop Comparison Table */}
+                <div className="hidden md:block overflow-x-auto rounded-xl border border-subtle">
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="bg-surface-muted/70 text-muted border-b border-subtle">
+                        <th className="py-2.5 px-3 font-semibold">Soru Bankası</th>
+                        <th className="py-2.5 px-3 font-semibold">İlerleme</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Toplam Süre</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Ort. / Test</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">dk / Soru</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Doğruluk &amp; Net</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Tahmini Kalan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)] bg-canvas">
+                      {sortedQbBooks.map((book) => {
+                        const subj = getSubjectIdentity(book.lesson);
+                        const isComplete =
+                          book.totalTests > 0 && book.bookSolvedTests >= book.totalTests;
+                        return (
+                          <tr key={book.bookId} className="hover:bg-surface-hover/50">
+                            <td className="py-2.5 px-3 min-w-[200px]">
+                              <div className="font-semibold text-primary leading-snug">
+                                {book.bookName}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <span
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-semibold border"
+                                  style={{
+                                    backgroundColor: subj.bg,
+                                    color: subj.text,
+                                    borderColor: subj.border,
+                                  }}
+                                >
+                                  {book.lesson}
+                                </span>
+                                <span className="text-[11px] text-muted">
+                                  {book.grade}. Sınıf · {book.level}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap">
+                              <div className="text-xs font-semibold text-primary">
+                                {book.totalTests > 0
+                                  ? `${book.bookSolvedTests}/${book.totalTests} test`
+                                  : `${book.solvedTestsInScope} test`}
+                                {book.totalTests > 0 && (
+                                  <span className="text-muted ml-1">(%{book.progressPct})</span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-muted mt-0.5">
+                                {book.timedTests} süreli / {book.solvedTestsInScope} çözülen
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-primary whitespace-nowrap">
+                              {book.totalDurationMinutes > 0
+                                ? formatMinutesReadable(book.totalDurationMinutes)
+                                : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-secondary whitespace-nowrap">
+                              {book.avgMinutesPerTest !== null
+                                ? `${formatTRNumber(book.avgMinutesPerTest, 1)} dk`
+                                : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-accent whitespace-nowrap">
+                              {book.avgMinPerQuestion !== null
+                                ? formatTRNumber(book.avgMinPerQuestion, 2)
+                                : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                              {book.accuracyPct !== null ? (
+                                <div>
+                                  <div className="text-xs font-semibold text-primary">
+                                    %{formatTRNumber(book.accuracyPct, 1)}
+                                  </div>
+                                  {book.totalNet !== null && (
+                                    <div className="text-[11px] text-muted">
+                                      {formatTRNumber(book.totalNet, 2)} net
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-muted">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-xs">
+                              {isComplete ? (
+                                <span
+                                  className="font-semibold font-sans"
+                                  style={{ color: 'var(--success)' }}
+                                >
+                                  Tamamlandı
+                                </span>
+                              ) : book.estimatedRemainingMinutes !== null ? (
+                                <span className="text-primary font-semibold">
+                                  ~{formatMinutesReadable(book.estimatedRemainingMinutes)}
+                                </span>
+                              ) : (
+                                <span className="text-muted font-sans">Süreli veri bekleniyor</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Card Layout (Zero horizontal overflow) */}
+                <div className="md:hidden space-y-2.5">
+                  {sortedQbBooks.map((book) => {
+                    const subj = getSubjectIdentity(book.lesson);
+                    const isComplete =
+                      book.totalTests > 0 && book.bookSolvedTests >= book.totalTests;
+                    return (
+                      <div
+                        key={`mob-${book.bookId}`}
+                        className="rounded-xl border border-subtle bg-canvas p-3.5 space-y-2.5"
+                        style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border"
+                              style={{
+                                backgroundColor: subj.bg,
+                                color: subj.text,
+                                borderColor: subj.border,
+                              }}
+                            >
+                              {book.lesson}
+                            </span>
+                            <span className="text-[11px] font-mono tabular-nums text-muted">
+                              {book.grade}. Sınıf · {book.level}
+                            </span>
+                          </div>
+                          <div className="text-sm font-bold text-primary break-words">
+                            {book.bookName}
+                          </div>
+                          <div className="text-xs font-mono tabular-nums text-muted">
+                            {book.totalTests > 0
+                              ? `${book.bookSolvedTests}/${book.totalTests} test (%${book.progressPct})`
+                              : `${book.solvedTestsInScope} test`}{' '}
+                            · {book.timedTests} süreli
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-subtle text-xs font-mono tabular-nums">
+                          <div>
+                            <div className="text-[11px] font-sans text-muted">Toplam Süre</div>
+                            <div className="font-bold text-primary">
+                              {book.totalDurationMinutes > 0
+                                ? formatMinutesReadable(book.totalDurationMinutes)
+                                : '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-sans text-muted">Ort. dk / soru</div>
+                            <div className="font-bold text-accent">
+                              {book.avgMinPerQuestion !== null
+                                ? `${formatTRNumber(book.avgMinPerQuestion, 2)} dk/soru`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-sans text-muted">Ort. Süre / Test</div>
+                            <div className="font-semibold text-secondary">
+                              {book.avgMinutesPerTest !== null
+                                ? `${formatTRNumber(book.avgMinutesPerTest, 1)} dk`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-sans text-muted">Doğruluk &amp; Net</div>
+                            <div className="font-semibold text-primary">
+                              {book.accuracyPct !== null
+                                ? `%${formatTRNumber(book.accuracyPct, 1)}${
+                                    book.totalNet !== null
+                                      ? ` · ${formatTRNumber(book.totalNet, 1)} net`
+                                      : ''
+                                  }`
+                                : '—'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-subtle text-xs">
+                          <span className="text-muted">Tahmini Kalan</span>
+                          <span className="font-mono tabular-nums font-semibold text-primary">
+                            {isComplete
+                              ? 'Tamamlandı'
+                              : book.estimatedRemainingMinutes !== null
+                                ? `~${formatMinutesReadable(book.estimatedRemainingMinutes)}`
+                                : 'Süreli veri bekleniyor'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
 
           {/* 2-Column Grid: Written Exams + Mock Net Trend */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

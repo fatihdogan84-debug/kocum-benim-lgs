@@ -68,7 +68,12 @@ import { AiCoachView } from './components/AiCoachView';
 import { SettingsView } from './components/SettingsView';
 import { PeriodSummaryModal } from './components/PeriodSummaryModal';
 import { FocusTimerOverlay, FocusTimerState } from './components/FocusTimerOverlay';
+import {
+  TaskCompletionContext,
+  TaskCompletionPayload,
+} from './components/TaskCompletionModal';
 import { CelebrationEvent, MicroCelebration } from './components/MicroCelebration';
+import { syncCompleteTaskWithResultInAppData } from './services/questionBankSync';
 import {
   DeviceUiPrefs,
   getAvatarOption,
@@ -166,6 +171,7 @@ export default function App() {
     subject: 'Matematik',
     studyType: 'Test / Soru Çözümü',
     topic: '',
+    taskContext: null,
   });
   const [transferredTimerDuration, setTransferredTimerDuration] = useState<{
     minutes: number;
@@ -195,7 +201,22 @@ export default function App() {
       topic: ctx.topic,
       running: ctx.startRunning ?? true,
       viewMode: 'fullscreen',
+      taskContext: null,
     }));
+  };
+
+  const handleStartTaskTimer = (ctx: TaskCompletionContext) => {
+    setFocusTimer({
+      seconds: 0,
+      running: true,
+      viewMode: 'fullscreen',
+      subject: ctx.subject,
+      studyType: ctx.isWrittenExamPrep
+        ? 'Yazılı Hazırlık / Açık Uçlu'
+        : 'Test / Soru Çözümü',
+      topic: ctx.taskTitle,
+      taskContext: ctx,
+    });
   };
 
   const handleDiscardFocusTimer = () => {
@@ -204,6 +225,7 @@ export default function App() {
       seconds: 0,
       running: false,
       viewMode: 'closed',
+      taskContext: null,
     }));
   };
 
@@ -222,9 +244,40 @@ export default function App() {
       seconds: 0,
       running: false,
       viewMode: 'closed',
+      taskContext: null,
     }));
     setTransferredTimerDuration({ minutes: safeMinutes, nonce: Date.now() });
     setActiveTab('study-log');
+  };
+
+  const handleCompleteTaskFromTimer = (payload: TaskCompletionPayload) => {
+    handleUpdateData((prev) =>
+      syncCompleteTaskWithResultInAppData(prev, {
+        taskId: payload.context.taskId,
+        sourceTestId: payload.context.sourceTestId,
+        taskTitle: payload.context.taskTitle,
+        subject: payload.context.subject,
+        questionCount: payload.context.questionCount,
+        durationMinutes: payload.durationMinutes,
+        correct: payload.correct,
+        wrong: payload.wrong,
+        blank: payload.blank,
+        isNonQuestion: payload.isNonQuestion,
+        isWrittenExamPrep: payload.context.isWrittenExamPrep,
+        testMeta: payload.context.testMeta,
+      })
+    );
+    setFocusTimer((prev) => ({
+      ...prev,
+      seconds: 0,
+      running: false,
+      viewMode: 'closed',
+      taskContext: null,
+    }));
+    const subtitle = payload.isNonQuestion
+      ? `${payload.durationMinutes} dk çalışma kaydedildi`
+      : `${payload.durationMinutes} dk · ${payload.correct ?? 0}D / ${payload.wrong ?? 0}Y kaydedildi`;
+    handleCelebrate('Görev tamamlandı!', subtitle);
   };
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
@@ -1090,6 +1143,8 @@ export default function App() {
               }}
               onCelebrate={handleCelebrate}
               personalization={personalization}
+              onStartTaskTimer={handleStartTaskTimer}
+              onCompleteTaskDirect={handleCompleteTaskFromTimer}
             />
           )}
           {activeTab === 'study-log' && (
@@ -1126,6 +1181,8 @@ export default function App() {
                 setActiveTab('written-exams');
               }}
               onOpenMockExams={() => setActiveTab('mock-exams')}
+              onStartTaskTimer={handleStartTaskTimer}
+              onCompleteTaskDirect={handleCompleteTaskFromTimer}
             />
           )}
           {activeTab === 'question-banks' && (
@@ -1227,6 +1284,7 @@ export default function App() {
       <PeriodSummaryModal
         isOpen={periodSummaryOpen}
         data={effectiveData}
+        isCloudMode={appMode === 'cloud'}
         onClose={() => setPeriodSummaryOpen(false)}
       />
 
@@ -1247,6 +1305,7 @@ export default function App() {
         }
         onDiscardAndClose={handleDiscardFocusTimer}
         onSaveAndFinish={handleFinishFocusTimer}
+        onCompleteTaskWithResult={handleCompleteTaskFromTimer}
       />
 
       {/* Lightweight CSS/SVG Micro Celebration Overlay */}

@@ -21,6 +21,7 @@ import {
   Subject,
 } from '../types';
 import {
+  computeInterTaskBreakMinutes,
   DAYS_OF_WEEK,
   formatTurkishShortDate,
   getDayCapacityLevel,
@@ -353,7 +354,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     [selectedRows]
   );
 
-  // Target day load summary for Add Free or Add QB (shared single-source capacity math)
+  // Target day load summary for Add Free or Add QB (shared single-source capacity math + 10-min breaks)
   const activeDayLoadInfo = useMemo(() => {
     const iso = addTab === 'qb' ? qbTargetDateISO : freeTargetDateISO;
     if (!iso) return null;
@@ -363,15 +364,23 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       archivedSet,
       todayISO,
     });
-    const addedMinutes =
+    const addedCount = addTab === 'qb' ? selectedRows.length : 1;
+    const addedStudyMinutes =
       addTab === 'qb'
         ? selectedTotalMinutes
         : Math.max(0, Number(estimatedMinutes) || 0);
-    const projectedMinutes = Math.round(baseLoad.totalMinutes + addedMinutes);
+    const projectedBreakMinutes = computeInterTaskBreakMinutes(
+      baseLoad.activeTaskCount + addedCount
+    );
+    const projectedStudyMinutes = Math.round(baseLoad.studyMinutes + addedStudyMinutes);
+    const projectedMinutes = Math.round(projectedStudyMinutes + projectedBreakMinutes);
+    const addedMinutes = Math.max(0, projectedMinutes - Math.round(baseLoad.totalPlannedMinutes));
     const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
     return {
       baseLoad,
       projectedMinutes,
+      projectedStudyMinutes,
+      projectedBreakMinutes,
       projectedCap,
       addedMinutes,
     };
@@ -384,6 +393,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     testLookup,
     archivedSet,
     todayISO,
+    selectedRows.length,
     selectedTotalMinutes,
     estimatedMinutes,
   ]);
@@ -1324,9 +1334,11 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
             <div className="pt-3 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
               {isCoach ? (
                 confirmDelete ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium" style={{ color: 'var(--warning)' }}>
-                      Silinsin mi?
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium max-w-xs" style={{ color: 'var(--warning)' }}>
+                      {task.completed
+                        ? 'Tamamlanan görev plandan çıkarılır; soru bankası kaynağı ve geçmiş kayıtlar korunur.'
+                        : 'Plandan çıkarılsın mı? (Soru bankası kaynağı korunur)'}
                     </span>
                     <button
                       type="button"
@@ -1344,7 +1356,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                       className="min-h-[38px] px-3 py-1 rounded-lg border border-subtle bg-canvas text-xs font-semibold"
                       style={{ color: 'var(--warning)' }}
                     >
-                      Evet, Sil
+                      Plandan Çıkar
                     </button>
                   </div>
                 ) : (
@@ -1354,7 +1366,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                     className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-muted hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1.5"
                   >
                     <Trash2 className="w-4 h-4" />
-                    <span>Görevi Sil</span>
+                    <span>Plandan Çıkar</span>
                   </button>
                 )
               ) : (

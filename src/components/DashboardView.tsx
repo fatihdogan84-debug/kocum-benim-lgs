@@ -22,6 +22,7 @@ import {
   Layers,
   Lightbulb,
   MessageSquarePlus,
+  Play,
   Plus,
   Quote,
   RotateCcw,
@@ -39,6 +40,7 @@ import {
   DayOfWeekKey,
   MotivationQuote,
   NavTab,
+  PlannerTask,
   QuestionBankBook,
   QuestionBankProgressEntry,
 } from '../types';
@@ -52,6 +54,7 @@ import {
   formatTurkishShortDate,
   getActiveSeasonInfo,
   getBackupReminderStatus,
+  getDayLoadSummary,
   getDayOfWeekKey,
   getExamPrepProgress,
   getSubjectTargetPace,
@@ -72,9 +75,19 @@ import {
 import {
   buildTestLookup,
   QuestionBankTestMeta,
+  syncCompleteTaskWithResultInAppData,
   syncSolveTestInAppData,
 } from '../services/questionBankSync';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
+import {
+  StudentTaskDetailModal,
+  StudentTaskDetailTarget,
+} from './StudentTaskDetailModal';
+import {
+  TaskCompletionContext,
+  TaskCompletionModal,
+  TaskCompletionPayload,
+} from './TaskCompletionModal';
 import { getAvatarOption, PersonalizationPrefs } from '../utils/personalization';
 
 interface DashboardViewProps {
@@ -89,6 +102,8 @@ interface DashboardViewProps {
   onOpenReadingArchive?: () => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
   personalization?: PersonalizationPrefs;
+  onStartTaskTimer?: (ctx: TaskCompletionContext) => void;
+  onCompleteTaskDirect?: (payload: TaskCompletionPayload) => void;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -118,6 +133,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenReadingArchive,
   onCelebrate,
   personalization,
+  onStartTaskTimer,
+  onCompleteTaskDirect,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
@@ -134,6 +151,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     loadCachedCatalog()
   );
   const [solveTarget, setSolveTarget] = useState<QuestionBankTestMeta | null>(null);
+  const [studentDetailTarget, setStudentDetailTarget] =
+    useState<StudentTaskDetailTarget | null>(null);
+  const [manualCompleteContext, setManualCompleteContext] =
+    useState<TaskCompletionContext | null>(null);
   const [showStudentAnalytics, setShowStudentAnalytics] = useState(false);
 
   useEffect(() => {
@@ -155,10 +176,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [qbCatalogBooks, data.bookMetaOverrides]
   );
 
+  const testLookup = useMemo(() => buildTestLookup(effectiveQbBooks), [effectiveQbBooks]);
+  const archivedSet = useMemo(
+    () => new Set(data.archivedBookIds || []),
+    [data.archivedBookIds]
+  );
+
+  const todayLoad = useMemo(
+    () =>
+      getDayLoadSummary(data, todayISO, {
+        testLookup,
+        archivedSet,
+        todayISO,
+      }),
+    [data, todayISO, testLookup, archivedSet]
+  );
+
   const todayAssignedQb = useMemo(() => {
     const progress = data.questionBankProgress || {};
-    const archivedSet = new Set(data.archivedBookIds || []);
-    const lookup = buildTestLookup(effectiveQbBooks);
+    const lookup = testLookup;
     let testCount = 0;
     let remainingQuestions = 0;
     const assignedItems: Array<{
@@ -215,10 +251,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return { testCount, remainingQuestions, assignedItems };
   }, [
     data.questionBankProgress,
-    data.archivedBookIds,
+    archivedSet,
     data.plannerTasks,
     data.settings.paceTargets,
-    effectiveQbBooks,
+    testLookup,
     todayISO,
   ]);
 
@@ -542,25 +578,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     todayISO,
   ]);
 
-  const handleToggleTodayPlannerTask = (taskId: string) => {
-    const task = data.plannerTasks.find((t) => t.id === taskId);
-    if (!task) return;
-    const willComplete = !task.completed;
-    onUpdateData((prev) => ({
-      ...prev,
-      plannerTasks: prev.plannerTasks.map((t) =>
-        t.id === taskId ? { ...t, completed: !t.completed } : t
-      ),
-    }));
-    if (willComplete) {
-      const remainingAfter = todayPlanSummary.remainingCount - 1;
-      if (remainingAfter <= 0 && todayPlanSummary.totalCount > 0) {
-        onCelebrate?.('Bugünün tüm görevleri tamamlandı!', 'Harika bir tempo yakaladın.');
-      } else {
-        onCelebrate?.('Görev tamamlandı!', `${task.subject} · ${task.title}`);
-      }
-    }
+  const openStudentQbDetail = (item: {
+    testId: string;
+    meta: QuestionBankTestMeta;
+    estimatedMinutes: number;
+  }) => {
+    const linkedTask = data.plannerTasks.find((t) => t.sourceTestId === item.testId);
+    setStudentDetailTarget({
+      taskId: linkedTask?.id,
+      title: item.meta.test.name,
+      subject: item.meta.book.lesson,
+      completed: false,
+      sourceTestId: item.testId,
+      questionCount: item.meta.test.questionCount,
+      estimatedMinutes: linkedTask?.estimatedMinutes || item.estimatedMinutes,
+      assignedDayLabel: `Bugün (${formatTurkishShortDate(todayISO)})`,
+      bookName: item.meta.book.name,
+      unitName: item.meta.unitName,
+      testName: item.meta.test.name,
+      testMeta: item.meta,
+    });
   };
+
+  const openStudentPlannerTaskDetail = (task: PlannerTask) => {
+    const meta = task.sourceTestId ? testLookup.get(task.sourceTestId) || null : null;
+    const progressEntry = task.sourceTestId
+      ? data.questionBankProgress?.[task.sourceTestId]
+      : undefined;
+    const matchedLog = data.studyLogs.find(
+      (l) =>
+        (task.sourceTestId && l.sourceTestId === task.sourceTestId) ||
+        l.sourceTaskId === task.id
+    );
+
+    setStudentDetailTarget({
+      taskId: task.id,
+      title: task.title,
+      subject: task.subject,
+      completed: task.completed,
+      sourceTestId: task.sourceTestId,
+      questionCount: meta?.test.questionCount ?? task.targetQuestions,
+      estimatedMinutes: task.estimatedMinutes,
+      assignedDayLabel: `Bugün (${formatTurkishShortDate(todayISO)})`,
+      isWrittenExamPrep: task.isWrittenExamPrep,
+      note: task.note,
+      bookName: meta?.book.name,
+      unitName: meta?.unitName,
+      testName: meta?.test.name,
+      testMeta: meta,
+      completedDurationMinutes:
+        task.completedDurationMinutes ??
+        (typeof progressEntry?.dur === 'number' && progressEntry.dur > 0
+          ? Math.round(progressEntry.dur)
+          : undefined) ??
+        (matchedLog && matchedLog.durationMinutes > 0 ? matchedLog.durationMinutes : undefined),
+      completedCorrect:
+        task.completedCorrect ??
+        (typeof progressEntry?.c === 'number' ? progressEntry.c : undefined) ??
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.correct : undefined),
+      completedWrong:
+        task.completedWrong ??
+        (typeof progressEntry?.w === 'number' ? progressEntry.w : undefined) ??
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.wrong : undefined),
+      completedBlank:
+        task.completedBlank ??
+        (typeof progressEntry?.b === 'number' ? progressEntry.b : undefined) ??
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.blank : undefined),
+      completedAt: task.completedAt || progressEntry?.cd || matchedLog?.date,
+    });
+  };
+
+  const toCompletionContext = (target: StudentTaskDetailTarget): TaskCompletionContext => ({
+    taskId: target.taskId,
+    taskTitle: target.title,
+    subject: target.subject,
+    sourceTestId: target.sourceTestId,
+    questionCount: target.questionCount,
+    estimatedMinutes: target.estimatedMinutes,
+    assignedDay: target.assignedDayLabel,
+    isWrittenExamPrep: target.isWrittenExamPrep,
+    bookName: target.bookName,
+    unitName: target.unitName,
+    testName: target.testName,
+    testMeta: target.testMeta,
+  });
 
   const handleConfirmDashboardSolve = (testId: string, entry: QuestionBankProgressEntry) => {
     const meta = solveTarget;
@@ -985,14 +1086,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     : 'Bugün için atanmış görev veya test görünmüyor.'}
                 </p>
               </div>
-              {todayPlanSummary.totalCount > 0 && (
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-accent-soft text-accent font-mono tabular-nums text-sm font-bold shrink-0">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>
-                    {todayPlanSummary.completedCount}/{todayPlanSummary.totalCount} tamamlandı
-                  </span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {todayLoad.totalPlannedMinutes > 0 && (
+                  <div
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-muted text-secondary font-mono tabular-nums text-xs sm:text-sm font-semibold"
+                    title={
+                      todayLoad.breakMinutes > 0
+                        ? `${Math.round(todayLoad.studyMinutes)} dk çalışma + ${todayLoad.breakMinutes} dk ara`
+                        : `${Math.round(todayLoad.totalPlannedMinutes)} dk planlı çalışma`
+                    }
+                  >
+                    <Clock className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>{Math.round(todayLoad.totalPlannedMinutes)} dk</span>
+                    {todayLoad.breakMinutes > 0 && (
+                      <span className="text-[11px] text-muted hidden sm:inline">
+                        ({Math.round(todayLoad.studyMinutes)} + {todayLoad.breakMinutes} ara)
+                      </span>
+                    )}
+                  </div>
+                )}
+                {todayPlanSummary.totalCount > 0 && (
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-accent-soft text-accent font-mono tabular-nums text-sm font-bold shrink-0">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {todayPlanSummary.completedCount}/{todayPlanSummary.totalCount} tamamlandı
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
 
             {todayAssignedQb.assignedItems.length === 0 && todayPlanSummary.todayTasks.length === 0 ? (
@@ -1032,13 +1153,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {/* Assigned Question Bank tests for today */}
-                {todayAssignedQb.assignedItems.map(({ testId, meta, estimatedMinutes }) => {
+                {todayAssignedQb.assignedItems.map((item) => {
+                  const { testId, meta, estimatedMinutes } = item;
                   const subj = getSubjectIdentity(meta.book.lesson);
                   const SubjIcon = subj.icon;
                   return (
                     <div
                       key={`today-qb-${testId}`}
-                      className="rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-colors"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openStudentQbDetail(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openStudentQbDetail(item);
+                        }
+                      }}
+                      className="rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-colors cursor-pointer hover:border-strong"
                       style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
                     >
                       <div className="space-y-1.5 min-w-0">
@@ -1069,11 +1200,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setSolveTarget(meta)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openStudentQbDetail(item);
+                        }}
                         className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
                       >
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>Çözüldü İşaretle</span>
+                        <Play className="w-4 h-4 shrink-0" />
+                        <span>Görevi Başlat</span>
                       </button>
                     </div>
                   );
@@ -1086,8 +1220,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   return (
                     <div
                       key={`today-pt-${task.id}`}
-                      className={`rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-opacity ${
-                        task.completed ? 'opacity-70' : ''
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openStudentPlannerTaskDetail(task)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openStudentPlannerTaskDetail(task);
+                        }
+                      }}
+                      className={`rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer hover:border-strong ${
+                        task.completed ? 'opacity-75' : ''
                       }`}
                       style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
                     >
@@ -1131,7 +1274,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleToggleTodayPlannerTask(task.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openStudentPlannerTaskDetail(task);
+                        }}
                         className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
                           task.completed
                             ? 'border-subtle bg-surface text-secondary hover:bg-surface-hover'
@@ -1141,12 +1287,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {task.completed ? (
                           <>
                             <Check className="w-4 h-4 shrink-0" />
-                            <span>Tamamlandı</span>
+                            <span>Tamamlandı · Özet</span>
                           </>
                         ) : (
                           <>
-                            <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            <span>Tamamla</span>
+                            <Play className="w-4 h-4 shrink-0" />
+                            <span>Görevi Başlat</span>
                           </>
                         )}
                       </button>
@@ -2208,7 +2354,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {/* Direct Question Bank Solve Modal for Student Today Flow */}
+      {/* Direct Question Bank Solve Modal (fallback) */}
       <QuestionBankSolveModal
         isOpen={Boolean(solveTarget)}
         book={solveTarget?.book || null}
@@ -2219,6 +2365,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         }
         onClose={() => setSolveTarget(null)}
         onConfirm={handleConfirmDashboardSolve}
+      />
+
+      {/* Shared Student Task Detail Pop-up (Görevi Başlat -> Focus Timer, or Manual D/Y completion) */}
+      <StudentTaskDetailModal
+        isOpen={Boolean(studentDetailTarget)}
+        target={studentDetailTarget}
+        onClose={() => setStudentDetailTarget(null)}
+        onStartTaskWithTimer={(target) => {
+          setStudentDetailTarget(null);
+          onStartTaskTimer?.(toCompletionContext(target));
+        }}
+        onManualCompleteTask={(target) => {
+          setStudentDetailTarget(null);
+          setManualCompleteContext(toCompletionContext(target));
+        }}
+      />
+
+      {/* Student Manual Completion Modal (Mandatory D/Y entry) */}
+      <TaskCompletionModal
+        isOpen={Boolean(manualCompleteContext)}
+        context={manualCompleteContext}
+        fromTimer={false}
+        onCancel={() => setManualCompleteContext(null)}
+        onConfirm={(payload) => {
+          setManualCompleteContext(null);
+          if (onCompleteTaskDirect) {
+            onCompleteTaskDirect(payload);
+          } else {
+            onUpdateData((prev) =>
+              syncCompleteTaskWithResultInAppData(prev, {
+                taskId: payload.context.taskId,
+                sourceTestId: payload.context.sourceTestId,
+                taskTitle: payload.context.taskTitle,
+                subject: payload.context.subject,
+                questionCount: payload.context.questionCount,
+                durationMinutes: payload.durationMinutes,
+                correct: payload.correct,
+                wrong: payload.wrong,
+                blank: payload.blank,
+                isNonQuestion: payload.isNonQuestion,
+                isWrittenExamPrep: payload.context.isWrittenExamPrep,
+                testMeta: payload.context.testMeta,
+              })
+            );
+            onCelebrate?.('Görev tamamlandı!', payload.context.taskTitle);
+          }
+        }}
       />
 
       {/* 5-Second Undo Floating Toast for Coach Quick Deletions */}

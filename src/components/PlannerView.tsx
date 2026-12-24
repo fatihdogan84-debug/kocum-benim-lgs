@@ -18,7 +18,7 @@ import {
   List,
   Plus,
   RotateCcw,
-  Trash2,
+  X,
 } from 'lucide-react';
 import {
   AppData,
@@ -30,6 +30,7 @@ import {
 } from '../types';
 import {
   addDaysISO,
+  computeInterTaskBreakMinutes,
   DAYS_OF_WEEK,
   formatTurkishShortDate,
   getCurrentWeekDays,
@@ -37,6 +38,7 @@ import {
   getDayLoadSummary,
   getDayOfWeekKey,
   getTodayISO,
+  TASK_BREAK_MINUTES,
   toggleRestDayInAppData,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -52,12 +54,23 @@ import {
   findBestNextAvailableDate,
   QuestionBankTestMeta,
   syncAssignTestsInAppData,
-  syncClearOrLegacyTestsInAppData,
+  syncCompleteTaskWithResultInAppData,
+  syncRemovePlannerTaskFromPlanInAppData,
   syncRescheduleAssignedTestInAppData,
+  syncRestoreRemovedPlannerTaskInAppData,
   syncSolveTestInAppData,
 } from '../services/questionBankSync';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
 import { PlannerTaskModal } from './PlannerTaskModal';
+import {
+  StudentTaskDetailModal,
+  StudentTaskDetailTarget,
+} from './StudentTaskDetailModal';
+import {
+  TaskCompletionContext,
+  TaskCompletionModal,
+  TaskCompletionPayload,
+} from './TaskCompletionModal';
 
 interface PlannerViewProps {
   data: AppData;
@@ -69,6 +82,8 @@ interface PlannerViewProps {
   onChangeDesktopViewPreference?: (mode: PlannerDesktopViewMode) => void;
   onOpenWrittenExam?: (examId: string) => void;
   onOpenMockExams?: () => void;
+  onStartTaskTimer?: (ctx: TaskCompletionContext) => void;
+  onCompleteTaskDirect?: (payload: TaskCompletionPayload) => void;
 }
 
 interface MoveUndoRecord {
@@ -79,6 +94,13 @@ interface MoveUndoRecord {
   toDay: DayOfWeekKey | 'pool';
   message: string;
   warning?: string;
+}
+
+interface RemoveUndoRecord {
+  task: PlannerTask;
+  previousIndex: number;
+  previousProgressEntry?: QuestionBankProgressEntry;
+  message: string;
 }
 
 function getCapacityBarColor(level: 'rahat' | 'dengeli' | 'yogun'): string {
@@ -97,6 +119,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onChangeDesktopViewPreference,
   onOpenWrittenExam,
   onOpenMockExams,
+  onStartTaskTimer,
+  onCompleteTaskDirect,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -126,9 +150,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   );
   const [plannerNotice, setPlannerNotice] = useState<string | null>(null);
   const [moveUndo, setMoveUndo] = useState<MoveUndoRecord | null>(null);
+  const [removeUndo, setRemoveUndo] = useState<RemoveUndoRecord | null>(null);
+  const [pendingCompletedRemoveTask, setPendingCompletedRemoveTask] =
+    useState<PlannerTask | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const removeUndoTimerRef = useRef<number | null>(null);
 
-  // Modal state (Add or Detail/Edit/Move)
+  // Modal state (Add or Coach Detail/Edit/Move)
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'add' | 'detail'>('add');
   const [modalInitialDay, setModalInitialDay] = useState<DayOfWeekKey | 'pool'>(() =>
@@ -136,6 +164,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   );
   const [modalInitialTab, setModalInitialTab] = useState<'free' | 'qb'>('free');
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+
+  // Student-only Task Detail Pop-up & manual D/Y completion modal state
+  const [studentDetailTaskId, setStudentDetailTaskId] = useState<string | null>(null);
+  const [manualCompleteContext, setManualCompleteContext] =
+    useState<TaskCompletionContext | null>(null);
 
   // HTML5 Drag & Drop state (strictly Coach-only)
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -166,14 +199,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       if (undoTimerRef.current !== null) {
         window.clearTimeout(undoTimerRef.current);
       }
+      if (removeUndoTimerRef.current !== null) {
+        window.clearTimeout(removeUndoTimerRef.current);
+      }
     };
   }, []);
 
-  // Reset drag state if Coach locks PIN mid-session
+  // Reset drag & coach-only confirm state if Coach locks PIN mid-session
   useEffect(() => {
     if (!isCoach) {
       setDraggingTaskId(null);
       setDragOverDay(null);
+      setPendingCompletedRemoveTask(null);
     }
   }, [isCoach]);
 
@@ -192,6 +229,97 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     [detailTaskId, data.plannerTasks]
   );
 
+  const buildStudentTaskDetailTarget = (task: PlannerTask): StudentTaskDetailTarget => {
+    const meta = task.sourceTestId ? testLookup.get(task.sourceTestId) || null : null;
+    const progressEntry = task.sourceTestId
+      ? data.questionBankProgress?.[task.sourceTestId]
+      : undefined;
+    const matchedLog = data.studyLogs.find(
+      (l) =>
+        (task.sourceTestId && l.sourceTestId === task.sourceTestId) ||
+        l.sourceTaskId === task.id
+    );
+
+    const assignedDayLabel =
+      task.day === 'pool'
+        ? 'Görev Havuzu'
+        : task.scheduledDate
+          ? `${task.day} (${formatTurkishShortDate(task.scheduledDate)})`
+          : task.day;
+
+    const completedDurationMinutes =
+      task.completedDurationMinutes ??
+      (typeof progressEntry?.dur === 'number' && progressEntry.dur > 0
+        ? Math.round(progressEntry.dur)
+        : undefined) ??
+      (matchedLog && matchedLog.durationMinutes > 0 ? matchedLog.durationMinutes : undefined);
+
+    const completedCorrect =
+      task.completedCorrect ??
+      (typeof progressEntry?.c === 'number' ? progressEntry.c : undefined) ??
+      (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.correct : undefined);
+
+    const completedWrong =
+      task.completedWrong ??
+      (typeof progressEntry?.w === 'number' ? progressEntry.w : undefined) ??
+      (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.wrong : undefined);
+
+    const completedBlank =
+      task.completedBlank ??
+      (typeof progressEntry?.b === 'number' ? progressEntry.b : undefined) ??
+      (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.blank : undefined);
+
+    return {
+      taskId: task.id,
+      title: task.title,
+      subject: task.subject,
+      completed: task.completed,
+      sourceTestId: task.sourceTestId,
+      questionCount: meta?.test.questionCount ?? task.targetQuestions,
+      estimatedMinutes: task.estimatedMinutes,
+      assignedDayLabel,
+      isWrittenExamPrep: task.isWrittenExamPrep,
+      note: task.note,
+      bookName: meta?.book.name,
+      unitName: meta?.unitName,
+      testName: meta?.test.name,
+      testMeta: meta,
+      completedDurationMinutes,
+      completedCorrect,
+      completedWrong,
+      completedBlank,
+      completedAt: task.completedAt || progressEntry?.cd || matchedLog?.date,
+    };
+  };
+
+  const studentDetailTarget = useMemo<StudentTaskDetailTarget | null>(() => {
+    if (!studentDetailTaskId) return null;
+    const task = data.plannerTasks.find((t) => t.id === studentDetailTaskId);
+    if (!task) return null;
+    return buildStudentTaskDetailTarget(task);
+  }, [
+    studentDetailTaskId,
+    data.plannerTasks,
+    data.questionBankProgress,
+    data.studyLogs,
+    testLookup,
+  ]);
+
+  const toCompletionContext = (target: StudentTaskDetailTarget): TaskCompletionContext => ({
+    taskId: target.taskId,
+    taskTitle: target.title,
+    subject: target.subject,
+    sourceTestId: target.sourceTestId,
+    questionCount: target.questionCount,
+    estimatedMinutes: target.estimatedMinutes,
+    assignedDay: target.assignedDayLabel,
+    isWrittenExamPrep: target.isWrittenExamPrep,
+    bookName: target.bookName,
+    unitName: target.unitName,
+    testName: target.testName,
+    testMeta: target.testMeta,
+  });
+
   const showNotice = (msg: string, durationMs = 4200) => {
     setPlannerNotice(msg);
     window.setTimeout(() => {
@@ -203,10 +331,23 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
     }
+    setRemoveUndo(null);
     setMoveUndo(record);
     undoTimerRef.current = window.setTimeout(() => {
       setMoveUndo(null);
       undoTimerRef.current = null;
+    }, 5500);
+  };
+
+  const showRemoveUndoToast = (record: RemoveUndoRecord) => {
+    if (removeUndoTimerRef.current !== null) {
+      window.clearTimeout(removeUndoTimerRef.current);
+    }
+    setMoveUndo(null);
+    setRemoveUndo(record);
+    removeUndoTimerRef.current = window.setTimeout(() => {
+      setRemoveUndo(null);
+      removeUndoTimerRef.current = null;
     }, 5500);
   };
 
@@ -321,6 +462,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   };
 
   const openDetailModal = (task: PlannerTask) => {
+    if (!isCoach) {
+      setStudentDetailTaskId(task.id);
+      return;
+    }
     setModalMode('detail');
     setDetailTaskId(task.id);
     setModalOpen(true);
@@ -455,6 +600,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     const task = data.plannerTasks.find((t) => t.id === id);
     if (!task) return;
 
+    // Student mode: never silently mark complete without D/Y entry; open Student Task Detail Pop-up
+    if (!isCoach) {
+      setStudentDetailTaskId(task.id);
+      return;
+    }
+
     if (task.sourceTestId) {
       const meta = resolveTaskTestMeta(task);
       if (!task.completed && meta) {
@@ -462,7 +613,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         return;
       }
       if (task.completed) {
-        if (!isCoach) return;
         const targetISO =
           task.scheduledDate ||
           data.questionBankProgress?.[task.sourceTestId]?.at ||
@@ -553,7 +703,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         ? data.questionBankProgress?.[currentTask.sourceTestId]?.at
         : undefined);
 
-    // Non-blocking capacity/Mola advisory for the destination day
+    // Non-blocking capacity/Mola advisory for the destination day (including 10-min transition break)
     let moveWarning: string | undefined;
     if (nextDay !== 'pool' && targetISO) {
       const destLoad = getDayLoadSummary(data, targetISO, {
@@ -563,9 +713,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         excludeTestId: currentTask.sourceTestId,
         todayISO,
       });
-      const projectedMinutes = Math.round(
-        destLoad.totalMinutes + Math.max(0, currentTask.estimatedMinutes || 0)
-      );
+      const projectedStudy =
+        destLoad.studyMinutes + Math.max(0, currentTask.estimatedMinutes || 0);
+      const projectedBreak = computeInterTaskBreakMinutes(destLoad.activeTaskCount + 1);
+      const projectedMinutes = Math.round(projectedStudy + projectedBreak);
       const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
       if (destLoad.isRest) {
         moveWarning = `${nextDay} Mola (Hafif Gün) olarak işaretli.`;
@@ -691,20 +842,60 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     );
   };
 
+  /**
+   * Coach-only removal strictly from the Weekly Plan (`plannerTasks`).
+   * NEVER deletes books/tests from `soruBankalari`, preserves solved history & studyLogs for completed tasks,
+   * and provides a 5.5s atomic Undo toast.
+   */
+  const executeRemoveTaskFromPlan = (task: PlannerTask) => {
+    if (!isCoach) return;
+    const previousIndex = data.plannerTasks.findIndex((t) => t.id === task.id);
+    if (previousIndex === -1) return;
+    const previousProgressEntry = task.sourceTestId
+      ? data.questionBankProgress?.[task.sourceTestId]
+      : undefined;
+
+    onUpdateData((prev) => syncRemovePlannerTaskFromPlanInAppData(prev, task.id));
+    showRemoveUndoToast({
+      task,
+      previousIndex,
+      previousProgressEntry,
+      message: 'Görev plandan çıkarıldı',
+    });
+  };
+
+  const handleRequestRemoveTask = (task: PlannerTask) => {
+    if (!isCoach) return;
+    if (task.completed) {
+      setPendingCompletedRemoveTask(task);
+      return;
+    }
+    executeRemoveTaskFromPlan(task);
+  };
+
+  const handleUndoLastRemove = () => {
+    if (!isCoach || !removeUndo) return;
+    const undo = removeUndo;
+    setRemoveUndo(null);
+    if (removeUndoTimerRef.current !== null) {
+      window.clearTimeout(removeUndoTimerRef.current);
+      removeUndoTimerRef.current = null;
+    }
+    onUpdateData((prev) =>
+      syncRestoreRemovedPlannerTaskInAppData(prev, {
+        task: undo.task,
+        previousIndex: undo.previousIndex,
+        previousProgressEntry: undo.previousProgressEntry,
+      })
+    );
+    showNotice('Görev plana geri alındı.');
+  };
+
   const handleDeleteTask = (id: string) => {
     if (!isCoach) return;
     const task = data.plannerTasks.find((t) => t.id === id);
-    if (task?.sourceTestId) {
-      onUpdateData((prev) =>
-        syncClearOrLegacyTestsInAppData(prev, [task.sourceTestId!], 'unsolved')
-      );
-      return;
-    }
-
-    onUpdateData((prev) => ({
-      ...prev,
-      plannerTasks: prev.plannerTasks.filter((t) => t.id !== id),
-    }));
+    if (!task) return;
+    executeRemoveTaskFromPlan(task);
   };
 
   const handleToggleRestDay = (day: DayOfWeekKey) => {
@@ -833,6 +1024,43 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Remove Undo Toast (5.5s, Coach-only atomic undo) */}
+      {removeUndo && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-xl border text-sm font-medium flex flex-wrap items-center justify-between gap-3 shadow-xs"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--accent)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="font-semibold text-primary">{removeUndo.message}</span>
+            <span className="text-xs text-muted truncate max-w-[260px]">
+              · {removeUndo.task.title}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndoLastRemove}
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-accent-soft text-accent text-xs sm:text-sm font-bold hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Geri Al</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRemoveUndo(null)}
+              className="text-xs text-muted hover:text-primary underline"
+            >
+              Kapat
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Move Undo Toast (5.5s, Coach-only atomic undo) */}
       {moveUndo && (
@@ -1019,20 +1247,29 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             </div>
                           )}
 
-                          {/* Shared single-source capacity mini bar */}
+                          {/* Shared single-source capacity mini bar (study + 10-min inter-task breaks) */}
                           {load && (
                             <div
                               className="space-y-1"
-                              title={`Günlük yük: ${Math.round(load.totalMinutes)} / ${load.dailyTargetMinutes} dk (${load.capacityLabel})`}
+                              title={
+                                load.breakMinutes > 0
+                                  ? `Günlük yük: ${Math.round(load.totalPlannedMinutes)} / ${load.dailyTargetMinutes} dk (${Math.round(load.studyMinutes)} dk + ${load.breakMinutes} dk ara · ${load.capacityLabel})`
+                                  : `Günlük yük: ${Math.round(load.totalPlannedMinutes)} / ${load.dailyTargetMinutes} dk (${load.capacityLabel})`
+                              }
                             >
                               <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-muted">
                                 <span>
-                                  {Math.round(load.totalMinutes)} / {load.dailyTargetMinutes} dk
+                                  {Math.round(load.totalPlannedMinutes)} / {load.dailyTargetMinutes} dk
                                 </span>
                                 <span className="font-sans font-semibold" style={{ color: barColor }}>
                                   {load.capacityLabel}
                                 </span>
                               </div>
+                              {load.breakMinutes > 0 && (
+                                <div className="text-[10px] font-mono tabular-nums text-muted/85 leading-tight truncate">
+                                  {Math.round(load.studyMinutes)} dk + {load.breakMinutes} dk ara
+                                </div>
+                              )}
                               <div className="h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
                                 <div
                                   className="h-full rounded-full transition-all duration-200"
@@ -1090,14 +1327,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           </div>
                         )}
 
-                        {/* Task Cards List */}
+                        {/* Task Cards List + passive 10-min inter-task dividers */}
                         <div className="space-y-1.5 flex-1">
                           {dayTasks.length === 0 ? (
                             <div className="py-4 px-1 text-center text-[11px] text-muted">
                               {load?.isRest ? 'Dinlenme' : 'Görev yok'}
                             </div>
                           ) : (
-                            dayTasks.map((task) => {
+                            dayTasks.map((task, taskIdx) => {
                               const subj = getSubjectIdentity(task.subject);
                               const meta = task.sourceTestId
                                 ? testLookup.get(task.sourceTestId) || null
@@ -1107,96 +1344,132 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               const isDragging = draggingTaskId === task.id;
 
                               return (
-                                <div
-                                  key={task.id}
-                                  draggable={canDrag}
-                                  onDragStart={(e) => handleCardDragStart(e, task)}
-                                  onDragEnd={handleCardDragEnd}
-                                  onClick={() => openDetailModal(task)}
-                                  title={task.title}
-                                  role="button"
-                                  tabIndex={0}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                      e.preventDefault();
-                                      openDetailModal(task);
-                                    }
-                                  }}
-                                  className={`group rounded-lg border border-subtle bg-surface p-2 space-y-1.5 transition-all select-none cursor-pointer hover:border-strong ${
-                                    isDragging ? 'opacity-40 scale-[0.98]' : ''
-                                  } ${task.completed ? 'opacity-65' : ''}`}
-                                  style={{
-                                    borderLeftWidth: '4px',
-                                    borderLeftColor: subj.accent,
-                                  }}
-                                >
-                                  <div className="flex items-start gap-1 min-w-0">
-                                    {canDrag && (
-                                      <GripVertical
-                                        className="w-3.5 h-3.5 text-muted/70 group-hover:text-secondary shrink-0 mt-0.5 cursor-grab active:cursor-grabbing"
-                                        aria-hidden="true"
-                                      />
-                                    )}
+                                <React.Fragment key={task.id}>
+                                  <div
+                                    draggable={canDrag}
+                                    onDragStart={(e) => handleCardDragStart(e, task)}
+                                    onDragEnd={handleCardDragEnd}
+                                    onClick={() => openDetailModal(task)}
+                                    title={task.title}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        openDetailModal(task);
+                                      }
+                                    }}
+                                    className={`group rounded-lg border border-subtle bg-surface p-2 space-y-1.5 transition-all select-none cursor-pointer hover:border-strong ${
+                                      isDragging ? 'opacity-40 scale-[0.98]' : ''
+                                    } ${task.completed ? 'opacity-65' : ''}`}
+                                    style={{
+                                      borderLeftWidth: '4px',
+                                      borderLeftColor: subj.accent,
+                                    }}
+                                  >
+                                    <div className="flex items-start gap-1 min-w-0">
+                                      {canDrag && (
+                                        <GripVertical
+                                          className="w-3.5 h-3.5 text-muted/70 group-hover:text-secondary shrink-0 mt-0.5 cursor-grab active:cursor-grabbing"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      <div
+                                        className={`text-xs font-semibold leading-snug line-clamp-2 break-words flex-1 min-w-0 ${
+                                          task.completed
+                                            ? 'line-through text-muted'
+                                            : 'text-primary'
+                                        }`}
+                                      >
+                                        {compactTitle}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-1 pt-0.5">
+                                      <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-muted min-w-0 truncate">
+                                        {task.sourceTestId && (
+                                          <BookMarked
+                                            className="w-3 h-3 text-accent shrink-0"
+                                            aria-label="Soru Bankası"
+                                          />
+                                        )}
+                                        <span className="truncate">
+                                          {task.targetQuestions ? `${task.targetQuestions}s` : ''}
+                                          {task.targetQuestions && task.estimatedMinutes ? ' · ' : ''}
+                                          {task.estimatedMinutes ? `~${task.estimatedMinutes}dk` : ''}
+                                          {!task.targetQuestions && !task.estimatedMinutes
+                                            ? task.subject
+                                            : ''}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        {isCoach && (
+                                          <button
+                                            type="button"
+                                            draggable={false}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleRequestRemoveTask(task);
+                                            }}
+                                            title="Plandan Çıkar"
+                                            aria-label="Plandan Çıkar"
+                                            className="min-w-[36px] min-h-[36px] -my-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors shrink-0"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          draggable={false}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleToggleTask(task.id);
+                                          }}
+                                          aria-label={
+                                            task.completed
+                                              ? isCoach
+                                                ? 'Tamamlandı işaretini kaldır'
+                                                : 'Tamamlandı özeti'
+                                              : 'Görevi başlat veya tamamla'
+                                          }
+                                          title={
+                                            task.completed
+                                              ? 'Tamamlandı'
+                                              : !isCoach
+                                                ? 'Görevi Aç / Başlat'
+                                                : task.sourceTestId
+                                                  ? 'Çözüldü işaretle'
+                                                  : 'Tamamla'
+                                          }
+                                          className="min-w-[32px] min-h-[32px] -my-1 inline-flex items-center justify-center rounded-md hover:bg-surface-hover shrink-0"
+                                        >
+                                          {task.completed ? (
+                                            <CheckCircle2
+                                              className="w-4 h-4"
+                                              style={{ color: 'var(--success)' }}
+                                            />
+                                          ) : (
+                                            <Circle className="w-4 h-4 text-muted hover:text-accent" />
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {taskIdx < dayTasks.length - 1 && (
                                     <div
-                                      className={`text-xs font-semibold leading-snug line-clamp-2 break-words flex-1 min-w-0 ${
-                                        task.completed
-                                          ? 'line-through text-muted'
-                                          : 'text-primary'
-                                      }`}
+                                      className="flex items-center gap-1.5 py-0.5 px-1 select-none pointer-events-none"
+                                      aria-hidden="true"
                                     >
-                                      {compactTitle}
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center justify-between gap-1 pt-0.5">
-                                    <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-muted min-w-0 truncate">
-                                      {task.sourceTestId && (
-                                        <BookMarked
-                                          className="w-3 h-3 text-accent shrink-0"
-                                          aria-label="Soru Bankası"
-                                        />
-                                      )}
-                                      <span className="truncate">
-                                        {task.targetQuestions ? `${task.targetQuestions}s` : ''}
-                                        {task.targetQuestions && task.estimatedMinutes ? ' · ' : ''}
-                                        {task.estimatedMinutes ? `~${task.estimatedMinutes}dk` : ''}
-                                        {!task.targetQuestions && !task.estimatedMinutes
-                                          ? task.subject
-                                          : ''}
+                                      <span className="h-px flex-1 bg-subtle" />
+                                      <span className="text-[10px] font-mono tabular-nums text-muted/85 whitespace-nowrap">
+                                        {TASK_BREAK_MINUTES} dk ara
                                       </span>
+                                      <span className="h-px flex-1 bg-subtle" />
                                     </div>
-
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleToggleTask(task.id);
-                                      }}
-                                      aria-label={
-                                        task.completed
-                                          ? 'Tamamlandı işaretini kaldır'
-                                          : 'Görevi tamamla'
-                                      }
-                                      title={
-                                        task.completed
-                                          ? 'Tamamlandı'
-                                          : task.sourceTestId
-                                            ? 'Çözüldü işaretle'
-                                            : 'Tamamla'
-                                      }
-                                      className="p-0.5 rounded hover:bg-surface-hover shrink-0"
-                                    >
-                                      {task.completed ? (
-                                        <CheckCircle2
-                                          className="w-4 h-4"
-                                          style={{ color: 'var(--success)' }}
-                                        />
-                                      ) : (
-                                        <Circle className="w-4 h-4 text-muted hover:text-accent" />
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
+                                  )}
+                                </React.Fragment>
                               );
                             })
                           )}
@@ -1293,6 +1566,21 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             ~{task.estimatedMinutes}dk
                           </span>
                         ) : null}
+                        {isCoach && (
+                          <button
+                            type="button"
+                            draggable={false}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRequestRemoveTask(task);
+                            }}
+                            title="Plandan Çıkar"
+                            aria-label="Plandan Çıkar"
+                            className="min-w-[32px] min-h-[32px] -mr-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -1394,7 +1682,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               color: getCapacityBarColor(load.capacityLevel),
                             }}
                           >
-                            {Math.round(load.totalMinutes)} / {load.dailyTargetMinutes} dk ·{' '}
+                            {Math.round(load.totalPlannedMinutes)} / {load.dailyTargetMinutes} dk ·{' '}
                             {load.capacityLabel}
                           </span>
                         )}
@@ -1402,7 +1690,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       <p className="text-sm text-muted mt-0.5">
                         {load?.isRest
                           ? 'Bu gün Mola (Hafif Gün) olarak işaretli — dilersen hafif tempo görev ekleyebilirsin.'
-                          : `${activeDayTasks.length} planlı görev`}
+                          : load && load.breakMinutes > 0
+                            ? `${activeDayTasks.length} planlı görev · ${Math.round(load.studyMinutes)} dk çalışma + ${load.breakMinutes} dk ara`
+                            : `${activeDayTasks.length} planlı görev`}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1510,133 +1800,158 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {activeDayTasks.map((task) => {
+                {activeDayTasks.map((task, taskIdx) => {
                   const subj = getSubjectIdentity(task.subject);
                   const SubjIcon = subj.icon;
                   return (
-                    <div
-                      key={task.id}
-                      className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
-                    >
-                      <div className="flex items-start gap-3 flex-1 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleTask(task.id)}
-                          aria-label={task.completed ? 'Tamamlandı' : 'Görevi tamamla'}
-                          className="mt-0.5 shrink-0"
-                        >
-                          {task.completed ? (
-                            <CheckCircle2
-                              className="w-5 h-5"
-                              style={{ color: 'var(--success)' }}
-                            />
-                          ) : (
-                            <Circle className="w-5 h-5 text-muted hover:text-accent" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(task)}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <div
-                            className={`text-base font-medium break-words ${
-                              task.completed ? 'line-through text-muted' : 'text-primary'
-                            }`}
+                    <React.Fragment key={task.id}>
+                      <div
+                        className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                      >
+                        <div className="flex items-start gap-3 flex-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTask(task.id)}
+                            aria-label={task.completed ? 'Tamamlandı' : 'Görevi başlat veya tamamla'}
+                            className="mt-0.5 shrink-0"
                           >
-                            {task.title}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
-                            <span
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
-                              style={{
-                                backgroundColor: subj.bg,
-                                color: subj.text,
-                                borderColor: subj.border,
-                              }}
+                            {task.completed ? (
+                              <CheckCircle2
+                                className="w-5 h-5"
+                                style={{ color: 'var(--success)' }}
+                              />
+                            ) : (
+                              <Circle className="w-5 h-5 text-muted hover:text-accent" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDetailModal(task)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div
+                              className={`text-base font-medium break-words ${
+                                task.completed ? 'line-through text-muted' : 'text-primary'
+                              }`}
                             >
-                              <SubjIcon className="w-3 h-3 shrink-0" />
-                              <span>{task.subject}</span>
-                            </span>
-                            {task.sourceTestId && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
-                                <BookMarked className="w-3 h-3 shrink-0" />
-                                <span>Soru Bankası</span>
-                                {task.scheduledDate && (
-                                  <span className="font-mono opacity-80">
-                                    · {formatTurkishShortDate(task.scheduledDate)}
-                                  </span>
-                                )}
+                              {task.title}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                                style={{
+                                  backgroundColor: subj.bg,
+                                  color: subj.text,
+                                  borderColor: subj.border,
+                                }}
+                              >
+                                <SubjIcon className="w-3 h-3 shrink-0" />
+                                <span>{task.subject}</span>
                               </span>
-                            )}
-                            {task.estimatedMinutes && (
-                              <>
-                                <span>·</span>
-                                <span className="font-mono tabular-nums">
-                                  {task.estimatedMinutes} dk
+                              {task.sourceTestId && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                                  <BookMarked className="w-3 h-3 shrink-0" />
+                                  <span>Soru Bankası</span>
+                                  {task.scheduledDate && (
+                                    <span className="font-mono opacity-80">
+                                      · {formatTurkishShortDate(task.scheduledDate)}
+                                    </span>
+                                  )}
                                 </span>
-                              </>
-                            )}
-                            {task.targetQuestions && (
-                              <>
-                                <span>·</span>
-                                <span className="font-mono tabular-nums">
-                                  {task.targetQuestions} soru
-                                </span>
-                              </>
-                            )}
-                            {task.isWrittenExamPrep && (
-                              <>
-                                <span>·</span>
-                                <span
-                                  className="font-semibold"
-                                  style={{ color: 'var(--warning)' }}
-                                >
-                                  Yazılı Hazırlık
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </button>
-                      </div>
+                              )}
+                              {task.estimatedMinutes && (
+                                <>
+                                  <span>·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {task.estimatedMinutes} dk
+                                  </span>
+                                </>
+                              )}
+                              {task.targetQuestions && (
+                                <>
+                                  <span>·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {task.targetQuestions} soru
+                                  </span>
+                                </>
+                              )}
+                              {task.isWrittenExamPrep && (
+                                <>
+                                  <span>·</span>
+                                  <span
+                                    className="font-semibold"
+                                    style={{ color: 'var(--warning)' }}
+                                  >
+                                    Yazılı Hazırlık
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </button>
+                        </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
-                        {isCoach && task.sourceTestId && !task.completed && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                          {isCoach && task.sourceTestId && !task.completed && (
+                            <button
+                              type="button"
+                              onClick={() => handleSmartRescheduleTask(task)}
+                              title="Önce mola dışı en uygun ertesi güne, tüm normal günler yoğunsa hafif/mola gününe kaydır"
+                              className="min-h-[40px] px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
+                              <span>Ertesi Boş Güne Kaydır</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            onClick={() => handleSmartRescheduleTask(task)}
-                            title="Önce mola dışı en uygun ertesi güne, tüm normal günler yoğunsa hafif/mola gününe kaydır"
-                            className="min-h-[40px] px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
+                            onClick={() => openDetailModal(task)}
+                            aria-label={isCoach ? 'Görev detayı ve taşıma' : 'Görevi aç'}
+                            title={isCoach ? 'Detay / Düzenle / Taşı' : 'Görev Detayı / Başlat'}
+                            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-medium text-secondary hover:text-primary hover:bg-surface-hover gap-1"
                           >
-                            <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
-                            <span>Ertesi Boş Güne Kaydır</span>
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>
+                              {isCoach
+                                ? 'Taşı / Düzenle'
+                                : task.completed
+                                  ? 'Özet'
+                                  : 'Başlat / Detay'}
+                            </span>
                           </button>
-                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(task)}
-                          aria-label="Görev detayı ve taşıma"
-                          title={isCoach ? 'Detay / Düzenle / Taşı' : 'Görev Detayı'}
-                          className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-medium text-secondary hover:text-primary hover:bg-surface-hover gap-1"
+                          {isCoach && (
+                            <button
+                              type="button"
+                              draggable={false}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRequestRemoveTask(task);
+                              }}
+                              title="Plandan Çıkar"
+                              aria-label="Plandan Çıkar"
+                              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1.5 rounded-md border border-subtle bg-surface text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {taskIdx < activeDayTasks.length - 1 && (
+                        <div
+                          className="flex items-center gap-2.5 px-3 py-0.5 select-none pointer-events-none"
+                          aria-hidden="true"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>{isCoach ? 'Taşı / Düzenle' : 'Detay'}</span>
-                        </button>
-
-                        {isCoach && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTask(task.id)}
-                            aria-label="Görevi sil"
-                            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                          <span className="h-px flex-1 bg-subtle" />
+                          <span className="text-[11px] font-mono tabular-nums text-muted whitespace-nowrap">
+                            — {TASK_BREAK_MINUTES} dk ara —
+                          </span>
+                          <span className="h-px flex-1 bg-subtle" />
+                        </div>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>
@@ -1721,11 +2036,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDeleteTask(task.id)}
-                                aria-label="Havuzdan sil"
-                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center p-1 text-muted hover:text-primary"
+                                onClick={() => handleRequestRemoveTask(task)}
+                                title="Plandan Çıkar"
+                                aria-label="Plandan Çıkar"
+                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center p-1 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <X className="w-4 h-4" />
                               </button>
                             </div>
                           )}
@@ -1737,7 +2053,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               )}
             </section>
 
-            {/* Compact 7-day load summary (shared single-source capacity math) */}
+            {/* Compact 7-day load summary (shared single-source capacity math + 10-min breaks) */}
             <section className="bg-surface border border-subtle rounded-xl p-5">
               <h3 className="text-base font-bold text-primary mb-3">Haftalık Yoğunluk Özeti</h3>
               <div className="divide-y divide-[var(--border-subtle)]">
@@ -1756,12 +2072,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         {day}
                         {load?.isRest && <Coffee className="w-4 h-4 text-accent" />}
                       </span>
-                      <span className="font-mono tabular-nums text-xs text-muted">
+                      <span className="font-mono tabular-nums text-xs text-muted text-right">
                         {load?.isRest && dayCount === 0
                           ? 'Mola (Hafif Gün)'
-                          : `${dayCount} görev · ${Math.round(load?.totalMinutes || 0)}/${
+                          : `${dayCount} görev · ${Math.round(load?.totalPlannedMinutes || 0)}/${
                               load?.dailyTargetMinutes || 68
-                            } dk`}
+                            } dk${
+                              load && load.breakMinutes > 0
+                                ? ` (+${load.breakMinutes} ara)`
+                                : ''
+                            }`}
                       </span>
                     </button>
                   );
@@ -1893,7 +2213,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onDeleteTask={handleDeleteTask}
       />
 
-      {/* Solve Modal triggered when completing a Question Bank linked task from Weekly Planner */}
+      {/* Solve Modal triggered when Coach marks a Question Bank linked task solved */}
       <QuestionBankSolveModal
         isOpen={Boolean(solveTarget)}
         book={solveTarget?.book || null}
@@ -1905,6 +2225,115 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onClose={() => setSolveTarget(null)}
         onConfirm={handleConfirmLinkedSolve}
       />
+
+      {/* Student Task Detail Pop-up (Görevi Başlat -> Focus Timer, or Manual D/Y completion) */}
+      <StudentTaskDetailModal
+        isOpen={Boolean(studentDetailTarget)}
+        target={studentDetailTarget}
+        onClose={() => setStudentDetailTaskId(null)}
+        onStartTaskWithTimer={(target) => {
+          setStudentDetailTaskId(null);
+          onStartTaskTimer?.(toCompletionContext(target));
+        }}
+        onManualCompleteTask={(target) => {
+          setStudentDetailTaskId(null);
+          setManualCompleteContext(toCompletionContext(target));
+        }}
+      />
+
+      {/* Student Manual Completion Modal (Mandatory D/Y entry when completing without timer) */}
+      <TaskCompletionModal
+        isOpen={Boolean(manualCompleteContext)}
+        context={manualCompleteContext}
+        fromTimer={false}
+        onCancel={() => setManualCompleteContext(null)}
+        onConfirm={(payload) => {
+          setManualCompleteContext(null);
+          if (onCompleteTaskDirect) {
+            onCompleteTaskDirect(payload);
+          } else {
+            onUpdateData((prev) =>
+              syncCompleteTaskWithResultInAppData(prev, {
+                taskId: payload.context.taskId,
+                sourceTestId: payload.context.sourceTestId,
+                taskTitle: payload.context.taskTitle,
+                subject: payload.context.subject,
+                questionCount: payload.context.questionCount,
+                durationMinutes: payload.durationMinutes,
+                correct: payload.correct,
+                wrong: payload.wrong,
+                blank: payload.blank,
+                isNonQuestion: payload.isNonQuestion,
+                isWrittenExamPrep: payload.context.isWrittenExamPrep,
+                testMeta: payload.context.testMeta,
+              })
+            );
+            onCelebrate?.('Görev tamamlandı!', payload.context.taskTitle);
+          }
+        }}
+      />
+
+      {/* Coach Confirmation Modal for Removing an Already-Completed Task from Plan */}
+      {isCoach && pendingCompletedRemoveTask && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tamamlanan görevi plandan çıkar"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingCompletedRemoveTask(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-surface border border-subtle p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--warning-soft)',
+                  color: 'var(--warning)',
+                }}
+              >
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-primary">
+                  Tamamlanan görevi plandan çıkar?
+                </h3>
+                <p className="text-sm text-secondary mt-1.5 leading-relaxed">
+                  Bu görev tamamlandı görünüyor. Plandan çıkarsanız bile soru bankası kaynağı ve
+                  geçmiş çözüm/çalışma kayıtları korunur.
+                </p>
+              </div>
+            </div>
+
+            <div className="px-3.5 py-2.5 rounded-xl bg-canvas border border-subtle text-xs sm:text-sm font-medium text-primary break-words">
+              {pendingCompletedRemoveTask.title}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingCompletedRemoveTask(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-subtle text-sm font-medium text-secondary hover:bg-surface-hover"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingCompletedRemoveTask;
+                  setPendingCompletedRemoveTask(null);
+                  executeRemoveTaskFromPlan(target);
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold border border-subtle bg-canvas hover:bg-surface-hover"
+                style={{ color: 'var(--warning)' }}
+              >
+                Plandan Çıkar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

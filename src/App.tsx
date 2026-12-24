@@ -720,6 +720,7 @@ export default function App() {
               onUpdateData={handleUpdateData}
               isCloudMode={appMode === 'cloud'}
               focusAssignedNonce={qbAssignedNonce}
+              onNavigate={setActiveTab}
             />
           )}
           {activeTab === 'written-exams' && (
@@ -736,6 +737,8 @@ export default function App() {
               data={effectiveData}
               onUpdateData={handleUpdateData}
               onNavigate={setActiveTab}
+              isCloudMode={appMode === 'cloud'}
+              onRequestCoachUnlock={() => handleRoleSwitch('coach')}
             />
           )}
           {activeTab === 'settings' && (

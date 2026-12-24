@@ -33,6 +33,7 @@ import {
 import {
   AppData,
   DayOfWeekKey,
+  NavTab,
   QuestionBankBook,
   QuestionBankLevel,
   QuestionBankProgressEntry,
@@ -75,12 +76,14 @@ import {
 } from '../utils/calculations';
 import { QuestionBankImportModal } from './QuestionBankImportModal';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
+import { QuestionBankAIPlannerModal } from './QuestionBankAIPlannerModal';
 
 interface QuestionBanksViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   isCloudMode: boolean;
   focusAssignedNonce?: number;
+  onNavigate?: (tab: NavTab) => void;
 }
 
 type DayStripRangeMode = 'rolling7' | 'currentWeek';
@@ -111,6 +114,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   onUpdateData,
   isCloudMode,
   focusAssignedNonce = 0,
+  onNavigate,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -125,6 +129,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   // Coach modes & modals
   const [quickSetupMode, setQuickSetupMode] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [aiPlannerOpen, setAiPlannerOpen] = useState(false);
   const [editingBookId, setEditingBookId] = useState<string | null>(null);
   const [deleteConfirmBookId, setDeleteConfirmBookId] = useState<string | null>(null);
   const [deletingBookId, setDeletingBookId] = useState<string | null>(null);
@@ -175,6 +180,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     if (!isCoach) {
       setQuickSetupMode(false);
       setImportOpen(false);
+      setAiPlannerOpen(false);
       setEditingBookId(null);
       setDeleteConfirmBookId(null);
       setRestAssignToast(null);
@@ -1596,6 +1602,15 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             <>
               <button
                 type="button"
+                onClick={() => setAiPlannerOpen(true)}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-accent-soft text-accent border border-accent/40 text-xs sm:text-sm font-semibold hover:opacity-95 inline-flex items-center gap-2"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>YZ Ödev Öner</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setQuickSetupMode((v) => !v);
                   setRestAssignToast(null);
@@ -2344,6 +2359,29 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             }
             setCatalogNotice(
               `${count} kitap başarıyla kataloğa kaydedildi.`
+            );
+          }}
+        />
+      )}
+
+      {/* AI Weekly Test Distribution Planner Modal (Coach PIN protected only) */}
+      {isCoach && (
+        <QuestionBankAIPlannerModal
+          isOpen={aiPlannerOpen}
+          onClose={() => setAiPlannerOpen(false)}
+          data={data}
+          books={books}
+          catalogLoading={catalogLoading}
+          onUpdateData={onUpdateData}
+          onNavigate={onNavigate}
+          initialWindowMode={dayRangeMode}
+          initialStartDate={dayStripCards[0]?.dateISO || todayISO}
+          onAssignedSuccess={(count, mins) => {
+            setCatalogNotice(
+              `YZ taslağından onaylanan ${count} test (${formatTRNumber(
+                mins,
+                0
+              )} dk) Soru Bankaları ve Haftalık Plan'a atandı.`
             );
           }}
         />

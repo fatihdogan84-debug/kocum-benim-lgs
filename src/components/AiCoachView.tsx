@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookMarked,
   BookmarkPlus,
   CalendarCheck2,
   Check,
   Copy,
   FileText,
   KeyRound,
+  Lock,
   MessageCircle,
   Send,
   ShieldCheck,
@@ -21,6 +23,7 @@ import {
   CoachObservation,
   NavTab,
   PlannerTask,
+  QuestionBankBook,
   WrittenExamStep,
 } from '../types';
 import {
@@ -30,16 +33,24 @@ import {
 } from '../utils/calculations';
 import { isStandalonePWA } from '../utils/pinSecurity';
 import { aiService } from '../services/aiService';
+import {
+  applyBookMetaOverrides,
+  loadCachedCatalog,
+  loadHybridCatalog,
+} from '../services/questionBankService';
 import { loadLocalAiCoachState, saveLocalAiCoachState } from '../services/storageService';
 import { SimpleMarkdown } from './SimpleMarkdown';
+import { QuestionBankAIPlannerPanel } from './QuestionBankAIPlannerModal';
 
 interface AiCoachViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   onNavigate: (tab: NavTab) => void;
+  isCloudMode?: boolean;
+  onRequestCoachUnlock?: () => void;
 }
 
-type CoachPanelTab = 'report' | 'weekly-plan' | 'exam-strategist' | 'chat';
+type CoachPanelTab = 'report' | 'weekly-plan' | 'exam-strategist' | 'chat' | 'qb-planner';
 
 function cleanMarkdownSnippet(raw: string, maxLen = 520): string {
   const cleaned = raw
@@ -57,10 +68,45 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
   data,
   onUpdateData,
   onNavigate,
+  isCloudMode = false,
+  onRequestCoachUnlock,
 }) => {
+  const isCoach = data.role === 'coach';
   const hasApiKey = aiService.hasApiKey();
   const standalonePwa = isStandalonePWA();
   const [activeTab, setActiveTab] = useState<CoachPanelTab>('report');
+
+  // Hybrid Question Bank catalog loaded on demand when 5th tool tab is opened
+  const [rawQbBooks, setRawQbBooks] = useState<QuestionBankBook[]>(() => loadCachedCatalog());
+  const [qbCatalogLoaded, setQbCatalogLoaded] = useState(false);
+  const [qbCatalogLoading, setQbCatalogLoading] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'qb-planner' || qbCatalogLoaded) return;
+    let cancelled = false;
+    setQbCatalogLoading(true);
+    loadHybridCatalog(isCloudMode)
+      .then((res) => {
+        if (!cancelled) {
+          setRawQbBooks(res.books);
+          setQbCatalogLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setQbCatalogLoaded(true);
+      })
+      .finally(() => {
+        if (!cancelled) setQbCatalogLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, qbCatalogLoaded, isCloudMode]);
+
+  const qbBooks = useMemo(
+    () => rawQbBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),
+    [rawQbBooks, data.bookMetaOverrides]
+  );
 
   // Local browser-only AI Coach state (never synced to Firestore)
   const [initialLocal] = useState(() => {
@@ -399,8 +445,8 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
         </div>
       )}
 
-      {/* 4-Task Navigation Tabs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 5-Task Navigation Tabs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
         {(
           [
             {
@@ -408,24 +454,35 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
               title: 'Haftalık Strateji & Hız Raporu',
               desc: 'Son 7–14 günün hız ve hata analizi',
               icon: FileText,
+              coachOnly: false,
             },
             {
               id: 'weekly-plan',
               title: 'Gelecek Hafta Program Taslağı',
               desc: 'Sınav haftasına ve dinlenme gününe duyarlı',
               icon: CalendarCheck2,
+              coachOnly: false,
             },
             {
               id: 'exam-strategist',
               title: 'Yazılı Hazırlık Stratejisti',
               desc: 'MEB açık uçlu formatına uygun gün gün plan',
               icon: Sparkles,
+              coachOnly: false,
             },
             {
               id: 'chat',
               title: 'Koçla Danış',
               desc: 'İstatistik ve takvimi bilen soru-cevap',
               icon: MessageCircle,
+              coachOnly: false,
+            },
+            {
+              id: 'qb-planner',
+              title: 'Haftalık Test Dağıtım Önerici',
+              desc: 'Soru bankalarından 7 güne akıllı test taslağı',
+              icon: BookMarked,
+              coachOnly: true,
             },
           ] as const
         ).map((tab) => {
@@ -445,9 +502,17 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
                   : 'bg-surface border-subtle text-secondary hover:bg-surface-hover'
               }`}
             >
-              <Icon
-                className={`w-4 h-4 mb-2 ${active ? 'text-accent' : 'text-muted'}`}
-              />
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <Icon
+                  className={`w-4 h-4 ${active ? 'text-accent' : 'text-muted'}`}
+                />
+                {tab.coachOnly && !isCoach && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-muted text-[10px] font-medium text-muted">
+                    <Lock className="w-2.5 h-2.5" />
+                    <span>Koç</span>
+                  </span>
+                )}
+              </div>
               <div className="text-base font-bold text-primary leading-snug">{tab.title}</div>
               <div className="text-sm text-muted mt-1">{tab.desc}</div>
             </button>
@@ -868,6 +933,20 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
               Gönder
             </button>
           </form>
+        </section>
+      )}
+
+      {/* PANEL 5: Question Bank AI Weekly Test Distribution Planner (Coach PIN Protected) */}
+      {activeTab === 'qb-planner' && (
+        <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6">
+          <QuestionBankAIPlannerPanel
+            data={data}
+            books={qbBooks}
+            catalogLoading={qbCatalogLoading}
+            onUpdateData={onUpdateData}
+            onNavigate={onNavigate}
+            onRequestCoachUnlock={onRequestCoachUnlock}
+          />
         </section>
       )}
     </div>

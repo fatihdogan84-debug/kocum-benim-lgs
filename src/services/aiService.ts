@@ -570,4 +570,140 @@ ${(existingTitles || []).join(', ')}`,
       throw normalizeGeminiError(error);
     }
   },
+
+  async suggestQuestionBankDistribution(payload: {
+    days: Array<{
+      date: string;
+      gunAdi: string;
+      isRestDay: boolean;
+      currentMinutes: number;
+      untimedTaskCount: number;
+      currentLevel: string;
+      targetCeilingMin: number;
+    }>;
+    candidates: Array<{
+      testId: string;
+      ders: string;
+      kitap: string;
+      unite: string;
+      test: string;
+      soruSayisi: number;
+      estMin: number;
+      durum: 'unsolved' | 'review_needed';
+      seviye: string;
+    }>;
+    preferences: {
+      targetIntensity: 'rahat' | 'dengeli';
+      restDayPolicy: 'skip' | 'max1_light';
+      maxNewTestsPerDay: number;
+      parentNote?: string;
+    };
+    context: {
+      recentErrorCausesBySubject: Record<string, Record<string, number>>;
+      upcomingExams14d: Array<{ ders: string; kalanGun: number }>;
+      openWrongReviewsBySubject: Record<string, number>;
+    };
+  }): Promise<{
+    summary: string;
+    warnings: string[];
+    assignments: Array<{ testId: string; date: string; reason: string }>;
+  }> {
+    if (!payload.candidates.length) {
+      throw new Error('Dağıtılacak uygun aday test bulunamadı.');
+    }
+    try {
+      const ai = getBrowserAiClient();
+      const restRule =
+        payload.preferences.restDayPolicy === 'skip'
+          ? 'isRestDay: true (Mola / Hafif Gün) olan günlere yeni test koyma.'
+          : 'isRestDay: true (Mola / Hafif Gün) olan günlere en fazla 1 hafif (kısa süreli) test koyabilirsin.';
+
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        store: false,
+        system_instruction: `${COACH_BASE_RULES}
+Görevin: Verilen dar aday listesindeki soru bankası testlerini, verilen 7 günlük pencereye dengeli biçimde dağıtmak ve YALNIZCA geçerli JSON döndürmek.
+KESİN KURALLAR:
+1. YALNIZCA verilen "candidates" dizisindeki gerçek "testId" değerlerini kullan. Asla yeni veya uydurma testId üretme.
+2. Aynı "testId" değerini asla birden fazla kez önerme.
+3. YALNIZCA verilen 7 günlük "days" dizisindeki "date" (YYYY-MM-DD) tarihlerini kullan.
+4. Her gün için "currentMinutes + yeni testlerin estMin toplamı" değerini mümkün olduğunca o günün "targetCeilingMin" sınırının altında tut ve "maxNewTestsPerDay" (${payload.preferences.maxNewTestsPerDay}) ek test sınırını aşma.
+5. ${restRule}
+6. "durum: review_needed" testlerine, yaklaşan 14 gün içi okul yazılılarına ("upcomingExams14d"), sık hata kök nedeni görülen derslere ve açık yanlış tekrarı olan derslere dengeli öncelik ver; aynı güne hep aynı dersi yığma.
+7. Her öneri için en fazla 1 cümlelik kısa, somut Türkçe "reason" yaz. "summary" alanı 2–3 cümlelik kısa Türkçe özet olsun.`,
+        input: JSON.stringify(payload),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              warnings: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+              assignments: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    testId: { type: 'string' },
+                    date: { type: 'string' },
+                    reason: { type: 'string' },
+                  },
+                  required: ['testId', 'date', 'reason'],
+                },
+              },
+            },
+            required: ['summary', 'warnings', 'assignments'],
+          },
+        },
+      });
+
+      const rawText = (interaction.output_text || '').trim();
+      if (!rawText) {
+        throw new Error('PARSE_INVALID_JSON');
+      }
+
+      let parsed: unknown;
+      try {
+        const cleaned = rawText
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/```$/i, '')
+          .trim();
+        parsed = JSON.parse(cleaned);
+      } catch {
+        throw new Error('PARSE_INVALID_JSON');
+      }
+
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('PARSE_INVALID_JSON');
+      }
+
+      const obj = parsed as Record<string, unknown>;
+      const summary = typeof obj.summary === 'string' ? obj.summary.trim() : '';
+      const warnings = Array.isArray(obj.warnings)
+        ? obj.warnings.filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+        : [];
+      const assignments = Array.isArray(obj.assignments)
+        ? obj.assignments
+            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+            .map((item) => ({
+              testId: typeof item.testId === 'string' ? item.testId.trim() : '',
+              date: typeof item.date === 'string' ? item.date.trim() : '',
+              reason: typeof item.reason === 'string' ? item.reason.trim() : '',
+            }))
+        : [];
+
+      return { summary, warnings, assignments };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'PARSE_INVALID_JSON') {
+        throw new Error(
+          'Yapay zeka geçerli bir JSON dağıtım taslağı döndürmedi. Lütfen "Yeniden Öner" ile tekrar deneyin.'
+        );
+      }
+      throw normalizeGeminiError(error);
+    }
+  },
 };

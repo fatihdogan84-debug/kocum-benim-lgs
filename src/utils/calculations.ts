@@ -13,6 +13,7 @@ import {
   Season,
   StudyLog,
   Subject,
+  TieredExamPriority,
   WrongReview,
   WrittenExam,
 } from '../types';
@@ -985,16 +986,20 @@ export function buildAnonymizedCoachContext(data: AppData) {
     .filter((e) => e.actualGrade === null || e.actualGrade === undefined)
     .filter((e) => daysBetweenISO(todayISO, e.date) >= -1)
     .sort((a, b) => a.date.localeCompare(b.date))
-    .map((e) => ({
-      id: e.id,
-      subject: e.subject,
-      examName: e.examName,
-      date: e.date,
-      daysRemaining: daysBetweenISO(todayISO, e.date),
-      priority: e.priority,
-      topics: e.topics,
-      prepCompletionPct: getExamPrepProgress(e),
-    }));
+    .map((e) => {
+      const tiered = computeTieredExamPriority(e, data.mockExams, todayISO);
+      return {
+        id: e.id,
+        subject: e.subject,
+        examName: e.examName,
+        date: e.date,
+        daysRemaining: tiered.daysLeft,
+        priority: tiered.level,
+        savedPriority: e.priority,
+        topics: e.topics,
+        prepCompletionPct: tiered.prepPct,
+      };
+    });
 
   const recentMocks = [...data.mockExams]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -1618,5 +1623,146 @@ export function getDayLoadSummary(
     thresholds,
   };
 }
+
+export interface TieredExamPriorityResult {
+  level: TieredExamPriority;
+  rank: 0 | 1 | 2 | 3; // 0=Normal, 1=Orta, 2=Yüksek, 3=Kritik
+  daysLeft: number;
+  prepPct: number;
+  incompleteSteps: number;
+  totalSteps: number;
+  mockBranchAvgPct: number | null;
+  reason: string;
+  badgeStyle: { bg: string; text: string; border: string };
+}
+
+const TIERED_PRIORITY_STYLES: Record<
+  TieredExamPriority,
+  { bg: string; text: string; border: string }
+> = {
+  Kritik: {
+    bg: 'rgba(220, 38, 38, 0.14)',
+    text: '#dc2626',
+    border: 'rgba(220, 38, 38, 0.34)',
+  },
+  Yüksek: {
+    bg: 'rgba(234, 88, 12, 0.14)',
+    text: '#ea580c',
+    border: 'rgba(234, 88, 12, 0.32)',
+  },
+  Orta: {
+    bg: 'rgba(37, 99, 235, 0.13)',
+    text: '#2563eb',
+    border: 'rgba(37, 99, 235, 0.28)',
+  },
+  Normal: {
+    bg: 'rgba(100, 116, 139, 0.13)',
+    text: '#64748b',
+    border: 'rgba(100, 116, 139, 0.28)',
+  },
+};
+
+function mapSubjectToMockBranch(subject: Subject): MockBranch | null {
+  if (subject === 'Sosyal Bilgiler / İnkılap') return 'İnkılap / Sosyal';
+  if (
+    subject === 'Türkçe' ||
+    subject === 'Matematik' ||
+    subject === 'Fen Bilimleri' ||
+    subject === 'Din Kültürü' ||
+    subject === 'İngilizce'
+  ) {
+    return subject;
+  }
+  return null;
+}
+
+/**
+ * Computes tiered written exam priority (Kritik / Yüksek / Orta / Normal)
+ * using remaining days, incomplete preparation step ratio, and recent related mock branch performance.
+ */
+export function computeTieredExamPriority(
+  exam: WrittenExam,
+  mockExams: MockExam[] = [],
+  todayISO = getTodayISO()
+): TieredExamPriorityResult {
+  const daysLeft = daysBetweenISO(todayISO, exam.date);
+  const totalSteps = exam.steps.length;
+  const completedSteps = exam.steps.filter((s) => s.completed).length;
+  const incompleteSteps = totalSteps - completedSteps;
+  const prepPct = getExamPrepProgress(exam);
+
+  // 1) Base rank strictly from remaining days
+  let rank: number;
+  if (daysLeft <= 3) rank = 3; // Kritik
+  else if (daysLeft <= 7) rank = 2; // Yüksek
+  else if (daysLeft <= 14) rank = 1; // Orta
+  else rank = 0; // Normal
+
+  // 2) Related recent mock branch performance (last 3 mocks containing this branch)
+  let mockBranchAvgPct: number | null = null;
+  const mockBranch = mapSubjectToMockBranch(exam.subject);
+  if (mockBranch && mockExams.length > 0) {
+    const recentSorted = [...mockExams].sort((a, b) => b.date.localeCompare(a.date));
+    const branchPcts: number[] = [];
+    for (const m of recentSorted) {
+      if (branchPcts.length >= 3) break;
+      const b = m.branches.find((row) => row.branch === mockBranch);
+      if (!b) continue;
+      const qCount = getMockBranchQuestionCount(b);
+      const entered = b.correct + b.wrong + b.blank;
+      if (qCount === 0 && entered === 0) continue;
+      const denom = qCount > 0 ? qCount : entered;
+      const net = calculateBranchNet(b, m.applyThreeWrongPenalty ?? true);
+      if (denom > 0) {
+        branchPcts.push((net / denom) * 100);
+      }
+    }
+    if (branchPcts.length > 0) {
+      mockBranchAvgPct =
+        Math.round((branchPcts.reduce((a, b) => a + b, 0) / branchPcts.length) * 10) / 10;
+    }
+  }
+
+  const reasons: string[] = [];
+  if (daysLeft <= 0) reasons.push('Bugün / geçti');
+  else reasons.push(`${daysLeft} gün kaldı`);
+
+  // 3) Escalate by at most 1 when prep is behind or related mock branch is weak within 14 days
+  let escalated = false;
+  if (daysLeft <= 10 && prepPct < 40 && (totalSteps === 0 || incompleteSteps > 0)) {
+    rank = Math.min(3, rank + 1);
+    escalated = true;
+    reasons.push(totalSteps === 0 ? 'hazırlık adımı yok' : `hazırlık %${prepPct}`);
+  } else if (totalSteps > 0) {
+    reasons.push(`hazırlık %${prepPct}`);
+  }
+
+  if (!escalated && daysLeft <= 14 && mockBranchAvgPct !== null && mockBranchAvgPct < 60) {
+    rank = Math.min(3, rank + 1);
+    reasons.push(`son deneme ort. %${formatTRNumber(mockBranchAvgPct, 0)}`);
+  }
+
+  // Soften slight over-escalation if exam is > 3 days away and prep is almost complete (>= 85%)
+  if (daysLeft >= 4 && totalSteps > 0 && prepPct >= 85 && rank > 1) {
+    rank = Math.max(1, rank - 1);
+  }
+
+  const clampedRank = Math.max(0, Math.min(3, rank)) as 0 | 1 | 2 | 3;
+  const levels: TieredExamPriority[] = ['Normal', 'Orta', 'Yüksek', 'Kritik'];
+  const level = levels[clampedRank];
+
+  return {
+    level,
+    rank: clampedRank,
+    daysLeft,
+    prepPct,
+    incompleteSteps,
+    totalSteps,
+    mockBranchAvgPct,
+    reason: reasons.join(' · '),
+    badgeStyle: TIERED_PRIORITY_STYLES[level],
+  };
+}
+
 
 

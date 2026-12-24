@@ -60,6 +60,7 @@ import { AiCoachView } from './components/AiCoachView';
 import { SettingsView } from './components/SettingsView';
 import { PeriodSummaryModal } from './components/PeriodSummaryModal';
 import { FocusTimerOverlay, FocusTimerState } from './components/FocusTimerOverlay';
+import { CelebrationEvent, MicroCelebration } from './components/MicroCelebration';
 
 type AppMode = 'loading' | 'login' | 'unauthorized' | 'onboarding' | 'cloud' | 'local';
 
@@ -93,6 +94,11 @@ export default function App() {
   const [qbAssignedNonce, setQbAssignedNonce] = useState(0);
   const [focusWrittenExamId, setFocusWrittenExamId] = useState<string | null>(null);
   const [focusWrittenExamNonce, setFocusWrittenExamNonce] = useState(0);
+  const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
+
+  const handleCelebrate = (message: string, subtitle?: string) => {
+    setCelebration({ id: Date.now() + Math.random(), message, subtitle });
+  };
 
   // In-memory Focus Timer state (never written to localStorage/Firestore on discard -> zero zombie lock)
   const [focusTimer, setFocusTimer] = useState<FocusTimerState>({
@@ -778,6 +784,7 @@ export default function App() {
                 setFocusWrittenExamNonce((n) => n + 1);
                 setActiveTab('written-exams');
               }}
+              onCelebrate={handleCelebrate}
             />
           )}
           {activeTab === 'study-log' && (
@@ -801,6 +808,7 @@ export default function App() {
               onUpdateData={handleUpdateData}
               onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
               isCloudMode={appMode === 'cloud'}
+              onCelebrate={handleCelebrate}
             />
           )}
           {activeTab === 'question-banks' && (
@@ -810,6 +818,7 @@ export default function App() {
               isCloudMode={appMode === 'cloud'}
               focusAssignedNonce={qbAssignedNonce}
               onNavigate={setActiveTab}
+              onCelebrate={handleCelebrate}
             />
           )}
           {activeTab === 'written-exams' && (
@@ -824,7 +833,11 @@ export default function App() {
             <MockExamsView data={effectiveData} onUpdateData={handleUpdateData} />
           )}
           {activeTab === 'arsenal' && (
-            <ArsenalView data={effectiveData} onUpdateData={handleUpdateData} />
+            <ArsenalView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              onCelebrate={handleCelebrate}
+            />
           )}
           {activeTab === 'ai-coach' && (
             <AiCoachView
@@ -912,6 +925,12 @@ export default function App() {
         }
         onDiscardAndClose={handleDiscardFocusTimer}
         onSaveAndFinish={handleFinishFocusTimer}
+      />
+
+      {/* Lightweight CSS/SVG Micro Celebration Overlay */}
+      <MicroCelebration
+        event={celebration}
+        onDone={() => setCelebration(null)}
       />
     </>
   );

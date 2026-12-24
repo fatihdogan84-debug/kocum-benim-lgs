@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookMarked,
+  CalendarPlus,
   CalendarRange,
   CheckCircle2,
   Circle,
   Coffee,
+  Inbox,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -22,11 +24,11 @@ import {
   DAYS_OF_WEEK,
   formatTurkishShortDate,
   getCurrentWeekDays,
-  getSubjectBadgeStyle,
   getTodayISO,
   SUBJECTS,
   toggleRestDayInAppData,
 } from '../utils/calculations';
+import { getSubjectIdentity } from '../utils/subjectStyles';
 import {
   applyBookMetaOverrides,
   loadCachedCatalog,
@@ -47,6 +49,7 @@ interface PlannerViewProps {
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   onOpenPeriodSummary?: () => void;
   isCloudMode?: boolean;
+  onCelebrate?: (message: string, subtitle?: string) => void;
 }
 
 export const PlannerView: React.FC<PlannerViewProps> = ({
@@ -54,8 +57,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onUpdateData,
   onOpenPeriodSummary,
   isCloudMode = false,
+  onCelebrate,
 }) => {
   const isCoach = data.role === 'coach';
+  const taskTitleInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedDay, setSelectedDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState<Subject>('Matematik');
@@ -201,12 +206,23 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       }
     }
 
+    const willComplete = !task.completed;
     onUpdateData((prev) => ({
       ...prev,
       plannerTasks: prev.plannerTasks.map((t) =>
         t.id === id ? { ...t, completed: !t.completed } : t
       ),
     }));
+    if (willComplete) {
+      const sameDayRemaining = data.plannerTasks.filter(
+        (t) => t.day === task.day && t.id !== task.id && !t.completed
+      ).length;
+      if (sameDayRemaining === 0 && task.day !== 'pool') {
+        onCelebrate?.(`${task.day} gününün tüm görevleri tamamlandı!`, 'Müthiş bir istikrar!');
+      } else {
+        onCelebrate?.('Görev tamamlandı!', `${task.subject} · ${task.title}`);
+      }
+    }
   };
 
   const handleConfirmLinkedSolve = (testId: string, entry: QuestionBankProgressEntry) => {
@@ -214,6 +230,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     if (!meta || meta.test.id !== testId) return;
     onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
     setPlannerNotice(`"${meta.test.name}" çözüldü olarak kaydedildi ve çalışma geçmişine işlendi.`);
+    onCelebrate?.('Test çözüldü ve kayda işlendi!', `${meta.book.lesson} · ${meta.test.name}`);
     window.setTimeout(() => setPlannerNotice(null), 4000);
   };
 
@@ -458,6 +475,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         <div className="text-base font-bold text-primary">Yeni Görev Ekle</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
           <input
+            ref={taskTitleInputRef}
             type="text"
             required
             value={title}
@@ -606,19 +624,42 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
           {/* Task list for selected day */}
           {activeDayTasks.length === 0 ? (
-            <div className="py-8 text-center">
-              <p className="text-base text-secondary">
+            <div className="py-8 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
+              <div className="mx-auto w-11 h-11 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+                {selectedDay !== 'pool' && data.weeklyRestDayKeys.includes(selectedDay) ? (
+                  <Coffee className="w-5 h-5" />
+                ) : (
+                  <CalendarPlus className="w-5 h-5" />
+                )}
+              </div>
+              <p className="text-sm sm:text-base text-secondary max-w-md mx-auto">
                 {selectedDay !== 'pool' && data.weeklyRestDayKeys.includes(selectedDay)
-                  ? 'Mola (Hafif Gün). Zihnini dinlendir; dilersen hafif tempo test veya kitap okuma ekleyebilirsin.'
-                  : 'Bu güne atanmış görev henüz yok. Yukarıdan ekle veya Görev Havuzundan aktar.'}
+                  ? 'Mola (Hafif Gün). Zihnini dinlendir; dilersen hafif tempo bir test veya kitap okuma ekleyebilirsin.'
+                  : `${selectedDay} günü henüz boş. Hemen yeni bir çalışma adımı ekleyerek ritmini oluşturabilirsin.`}
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedDay !== 'pool') setTargetDay(selectedDay);
+                  taskTitleInputRef.current?.focus();
+                  taskTitleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Bu Güne Görev Ekle</span>
+              </button>
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-subtle)]">
-              {activeDayTasks.map((task) => (
+            <div className="space-y-2.5">
+              {activeDayTasks.map((task) => {
+                const subj = getSubjectIdentity(task.subject);
+                const SubjIcon = subj.icon;
+                return (
                 <div
                   key={task.id}
-                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
                 >
                   <button
                     type="button"
@@ -642,21 +683,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         {task.title}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
-                        {(() => {
-                          const badge = getSubjectBadgeStyle(task.subject);
-                          return (
-                            <span
-                              className="px-2 py-0.5 rounded-md font-semibold text-xs border"
-                              style={{
-                                backgroundColor: badge.bg,
-                                color: badge.text,
-                                borderColor: badge.border,
-                              }}
-                            >
-                              {task.subject}
-                            </span>
-                          );
-                        })()}
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                          style={{
+                            backgroundColor: subj.bg,
+                            color: subj.text,
+                            borderColor: subj.border,
+                          }}
+                        >
+                          <SubjIcon className="w-3 h-3 shrink-0" />
+                          <span>{task.subject}</span>
+                        </span>
                         {task.sourceTestId && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
                             <BookMarked className="w-3 h-3 shrink-0" />
@@ -739,7 +776,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     )}
                   </div>
                 </div>
-              ))}
+              );
+              })}
             </div>
           )}
         </section>
@@ -760,31 +798,46 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             </div>
 
             {poolTasks.length === 0 ? (
-              <p className="py-5 text-sm text-muted text-center">
-                Görev havuzunda bekleyen madde yok.
-              </p>
+              <div className="py-5 text-center space-y-2.5">
+                <div className="mx-auto w-9 h-9 rounded-xl bg-surface-muted text-muted flex items-center justify-center">
+                  <Inbox className="w-4 h-4" />
+                </div>
+                <p className="text-sm text-secondary">
+                  Görev havuzun temiz — sonra planlamak istediğin görevleri buraya biriktirebilirsin.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetDay('pool');
+                    taskTitleInputRef.current?.focus();
+                    taskTitleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover transition-colors"
+                >
+                  Havuz Görevi Ekle
+                </button>
+              </div>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)] mt-2">
-                {poolTasks.map((task) => (
+                {poolTasks.map((task) => {
+                  const subj = getSubjectIdentity(task.subject);
+                  const SubjIcon = subj.icon;
+                  return (
                   <div key={task.id} className="py-3 space-y-2">
                     <div className="text-base font-medium text-primary">{task.title}</div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {(() => {
-                          const badge = getSubjectBadgeStyle(task.subject);
-                          return (
-                            <span
-                              className="px-2 py-0.5 rounded-md font-semibold text-xs border"
-                              style={{
-                                backgroundColor: badge.bg,
-                                color: badge.text,
-                                borderColor: badge.border,
-                              }}
-                            >
-                              {task.subject}
-                            </span>
-                          );
-                        })()}
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                          style={{
+                            backgroundColor: subj.bg,
+                            color: subj.text,
+                            borderColor: subj.border,
+                          }}
+                        >
+                          <SubjIcon className="w-3 h-3 shrink-0" />
+                          <span>{task.subject}</span>
+                        </span>
                         {task.isWrittenExamPrep && (
                           <span className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>
                             · Yazılı Hazırlık
@@ -820,7 +873,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

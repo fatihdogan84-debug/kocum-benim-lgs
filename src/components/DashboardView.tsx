@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   BookMarked,
   BookOpen,
   Calendar,
   CalendarRange,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
+  Clock,
   Coffee,
   Compass,
   Download,
@@ -35,6 +39,8 @@ import {
   DayOfWeekKey,
   MotivationQuote,
   NavTab,
+  QuestionBankBook,
+  QuestionBankProgressEntry,
 } from '../types';
 import {
   addDaysISO,
@@ -48,18 +54,27 @@ import {
   getBackupReminderStatus,
   getDayOfWeekKey,
   getExamPrepProgress,
-  getSubjectBadgeStyle,
+  getSubjectTargetPace,
   getTodayISO,
   isPaceEligibleStudyLog,
   toggleRestDayInAppData,
 } from '../utils/calculations';
+import { getSubjectIdentity } from '../utils/subjectStyles';
 import { getDailyQuoteIndex, MOTIVATION_QUOTES } from '../data/motivationQuotes';
 import { aiService } from '../services/aiService';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
 import { WrongReviewItemRow } from './WrongReviewQuickModal';
-import { loadCachedCatalog, loadHybridCatalog } from '../services/questionBankService';
-import { buildTestLookup } from '../services/questionBankSync';
-import { QuestionBankBook } from '../types';
+import {
+  applyBookMetaOverrides,
+  loadCachedCatalog,
+  loadHybridCatalog,
+} from '../services/questionBankService';
+import {
+  buildTestLookup,
+  QuestionBankTestMeta,
+  syncSolveTestInAppData,
+} from '../services/questionBankSync';
+import { QuestionBankSolveModal } from './QuestionBankSolveModal';
 
 interface DashboardViewProps {
   data: AppData;
@@ -70,6 +85,7 @@ interface DashboardViewProps {
   isCloudMode?: boolean;
   onOpenAssignedQuestionBanks?: () => void;
   onOpenWrittenExam?: (examId: string) => void;
+  onCelebrate?: (message: string, subtitle?: string) => void;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -96,6 +112,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isCloudMode = false,
   onOpenAssignedQuestionBanks,
   onOpenWrittenExam,
+  onCelebrate,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
@@ -103,6 +120,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [qbCatalogBooks, setQbCatalogBooks] = useState<QuestionBankBook[]>(() =>
     loadCachedCatalog()
   );
+  const [solveTarget, setSolveTarget] = useState<QuestionBankTestMeta | null>(null);
+  const [showStudentAnalytics, setShowStudentAnalytics] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -118,12 +137,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [isCloudMode]);
 
+  const effectiveQbBooks = useMemo(
+    () => qbCatalogBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),
+    [qbCatalogBooks, data.bookMetaOverrides]
+  );
+
   const todayAssignedQb = useMemo(() => {
     const progress = data.questionBankProgress || {};
     const archivedSet = new Set(data.archivedBookIds || []);
-    const lookup = buildTestLookup(qbCatalogBooks);
+    const lookup = buildTestLookup(effectiveQbBooks);
     let testCount = 0;
     let remainingQuestions = 0;
+    const assignedItems: Array<{
+      testId: string;
+      meta: QuestionBankTestMeta;
+      estimatedMinutes: number;
+    }> = [];
 
     for (const [testId, entry] of Object.entries(progress)) {
       if (entry.s !== 'assigned' || entry.at !== todayISO) continue;
@@ -132,16 +161,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         if (archivedSet.has(meta.book.id)) continue;
         testCount += 1;
         remainingQuestions += meta.test.questionCount;
+        const pace = getSubjectTargetPace(meta.book.lesson, data.settings.paceTargets);
+        assignedItems.push({
+          testId,
+          meta,
+          estimatedMinutes: Math.max(5, Math.round(meta.test.questionCount * pace)),
+        });
       } else {
         const linkedTask = data.plannerTasks.find(
           (t) => t.sourceTestId === testId && !t.completed
         );
+        const qCount = linkedTask?.targetQuestions || 10;
+        const subj = linkedTask?.subject || 'Matematik';
+        const pace = getSubjectTargetPace(subj, data.settings.paceTargets);
         testCount += 1;
         remainingQuestions += linkedTask?.targetQuestions || 0;
+        assignedItems.push({
+          testId,
+          meta: {
+            book: {
+              id: 'linked-book',
+              name: subj,
+              lesson: subj,
+              grade: 7,
+              level: 'Orta',
+              units: [],
+              updatedAt: new Date().toISOString(),
+            },
+            unitName: '',
+            test: {
+              id: testId,
+              name: linkedTask?.title || 'Atanan Test',
+              questionCount: Math.max(1, qCount),
+            },
+          },
+          estimatedMinutes: linkedTask?.estimatedMinutes || Math.max(5, Math.round(qCount * pace)),
+        });
       }
     }
-    return { testCount, remainingQuestions };
-  }, [data.questionBankProgress, data.archivedBookIds, data.plannerTasks, qbCatalogBooks, todayISO]);
+    return { testCount, remainingQuestions, assignedItems };
+  }, [
+    data.questionBankProgress,
+    data.archivedBookIds,
+    data.plannerTasks,
+    data.settings.paceTargets,
+    effectiveQbBooks,
+    todayISO,
+  ]);
 
   const [showAllSeasons, setShowAllSeasons] = useState(false);
   const [newFocusText, setNewFocusText] = useState('');
@@ -379,6 +445,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleToggleFocus = (id: string) => {
+    const target = todayCheckIn.focusItems.find((f) => f.id === id);
+    const willComplete = target ? !target.completed : false;
     onUpdateData((prev) => {
       const current = prev.dailyCheckIns[todayISO] ?? {
         date: todayISO,
@@ -398,6 +466,100 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         },
       };
     });
+    if (willComplete && target) {
+      const remaining = todayCheckIn.focusItems.filter((f) => f.id !== id && !f.completed).length;
+      if (remaining === 0 && todayCheckIn.focusItems.length > 0) {
+        onCelebrate?.('Günün tüm ana odakları tamamlandı!', 'Süper disiplin — kendine küçük bir mola verebilirsin.');
+      } else {
+        onCelebrate?.('Harika! Odak maddesi tamamlandı.', target.text);
+      }
+    }
+  };
+
+  // Student "Bugün" daily items (deduplicating QB tasks already rendered as rich test cards)
+  const todayPlanSummary = useMemo(() => {
+    const assignedTestIds = new Set(todayAssignedQb.assignedItems.map((i) => i.testId));
+    const todayTasks = data.plannerTasks.filter((task) => {
+      const isToday = task.scheduledDate
+        ? task.scheduledDate === todayISO
+        : task.day === todayDayKey;
+      if (!isToday) return false;
+      if (task.sourceTestId && assignedTestIds.has(task.sourceTestId)) return false;
+      return true;
+    });
+    const pendingTasks = todayTasks.filter((t) => !t.completed);
+    const completedTasks = todayTasks.filter((t) => t.completed);
+
+    // Count QB tests solved today for completion progress
+    const solvedTodayQbCount = Object.values(data.questionBankProgress || {}).filter(
+      (entry) => entry.s === 'solved' && entry.at === todayISO
+    ).length;
+
+    const remainingCount = pendingTasks.length + todayAssignedQb.assignedItems.length;
+    const completedCount = completedTasks.length + solvedTodayQbCount;
+    const totalCount = remainingCount + completedCount;
+
+    const todayReadingPages = data.readingLogs
+      .filter((r) => r.date === todayISO)
+      .reduce((sum, r) => sum + r.pages, 0);
+    const dailyReadingTarget = Math.max(
+      10,
+      Math.round((data.settings.weeklyGoals.readingPages || 140) / 7)
+    );
+    const readingPct = Math.min(100, Math.round((todayReadingPages / dailyReadingTarget) * 100));
+
+    return {
+      todayTasks,
+      pendingTasks,
+      completedTasks,
+      remainingCount,
+      completedCount,
+      totalCount,
+      todayReadingPages,
+      dailyReadingTarget,
+      readingPct,
+    };
+  }, [
+    data.plannerTasks,
+    data.questionBankProgress,
+    data.readingLogs,
+    data.settings.weeklyGoals.readingPages,
+    todayAssignedQb.assignedItems,
+    todayDayKey,
+    todayISO,
+  ]);
+
+  const handleToggleTodayPlannerTask = (taskId: string) => {
+    const task = data.plannerTasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const willComplete = !task.completed;
+    onUpdateData((prev) => ({
+      ...prev,
+      plannerTasks: prev.plannerTasks.map((t) =>
+        t.id === taskId ? { ...t, completed: !t.completed } : t
+      ),
+    }));
+    if (willComplete) {
+      const remainingAfter = todayPlanSummary.remainingCount - 1;
+      if (remainingAfter <= 0 && todayPlanSummary.totalCount > 0) {
+        onCelebrate?.('Bugünün tüm görevleri tamamlandı!', 'Harika bir tempo yakaladın.');
+      } else {
+        onCelebrate?.('Görev tamamlandı!', `${task.subject} · ${task.title}`);
+      }
+    }
+  };
+
+  const handleConfirmDashboardSolve = (testId: string, entry: QuestionBankProgressEntry) => {
+    const meta = solveTarget;
+    if (!meta || meta.test.id !== testId) return;
+    onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
+    setSolveTarget(null);
+    const remainingAfter = todayPlanSummary.remainingCount - 1;
+    if (remainingAfter <= 0 && todayPlanSummary.totalCount > 0) {
+      onCelebrate?.('Bugünün tüm test ve görevleri bitti!', `${meta.test.name} kaydedildi.`);
+    } else {
+      onCelebrate?.('Test tamamlandı!', `${meta.book.lesson} · ${meta.test.name}`);
+    }
   };
 
   const handleAddFocus = (e: React.FormEvent) => {
@@ -553,83 +715,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const targetPercentile = data.settings.visionBoard.targetPercentile || '%0,5';
   const cardOrder = data.settings.dashboardCardOrder ?? 'motivation-first';
 
-  return (
+  const weeklyKpiAndSeasonSection = (
     <div className="space-y-6">
-      {/* Role contextual welcome & primary quick action */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-sm text-muted">
-            {formatTurkishDate(todayISO)} ·{' '}
-            {isCoach ? 'Ebeveyn / Koç Değerlendirme Paneli' : 'Öğrenci Günlük Odak Paneli'}
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
-            {isCoach
-              ? 'Strateji, Hız ve İstikrar Özeti'
-              : 'Bugünün Odağı ve Sezon İlerlemesi'}
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {onOpenPeriodSummary && (
-            <button
-              type="button"
-              onClick={onOpenPeriodSummary}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
-            >
-              <CalendarRange className="w-4 h-4 text-accent" />
-              Dönem Özeti
-            </button>
-          )}
-          {isCoach ? (
-            <>
-              <button
-                type="button"
-                onClick={onQuickExport}
-                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4" />
-                JSON Yedek Al
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('planner')}
-                className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
-              >
-                Programı Düzenle
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onNavigate('study-log')}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              Hızlı Çalışma Kaydı
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Subtle Backup Reminder (when records exist and backup is missing or >= 7 days old) */}
-      {backupStatus.shouldRemind && (
-        <div className="px-4 py-2.5 rounded-xl bg-surface border border-subtle flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span className="text-secondary">
-            {backupStatus.daysSinceBackup === null
-              ? 'Son yedek: Henüz alınmadı — kayıtlarını korumak için tek tıkla JSON yedeği alabilirsin.'
-              : `Son yedek: ${backupStatus.daysSinceBackup} gün önce — yeni kayıtların için güncel yedek alabilirsin.`}
-          </span>
-          <button
-            type="button"
-            onClick={onQuickExport}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-accent bg-accent-soft text-accent text-xs sm:text-sm font-semibold hover:opacity-90 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Yedek Al
-          </button>
-        </div>
-      )}
-
       {/* 4-Column Weekly KPI Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-surface border border-subtle rounded-xl p-5">
@@ -757,6 +844,323 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </section>
       )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Role contextual welcome & primary quick action */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-muted">
+            {formatTurkishDate(todayISO)} ·{' '}
+            {isCoach ? 'Ebeveyn / Koç Değerlendirme Paneli' : 'Öğrenci Günlük Odak Paneli'}
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
+            {isCoach
+              ? 'Strateji, Hız ve İstikrar Özeti'
+              : 'Bugün Seni Bekleyenler'}
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenPeriodSummary && isCoach && (
+            <button
+              type="button"
+              onClick={onOpenPeriodSummary}
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+            >
+              <CalendarRange className="w-4 h-4 text-accent" />
+              Dönem Özeti
+            </button>
+          )}
+          {isCoach ? (
+            <>
+              <button
+                type="button"
+                onClick={onQuickExport}
+                className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                JSON Yedek Al
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('planner')}
+                className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+              >
+                Programı Düzenle
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate('study-log')}
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Hızlı Çalışma Kaydı
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Subtle Backup Reminder (Coach/Parent mode only) */}
+      {isCoach && backupStatus.shouldRemind && (
+        <div className="px-4 py-2.5 rounded-xl bg-surface border border-subtle flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-secondary">
+            {backupStatus.daysSinceBackup === null
+              ? 'Son yedek: Henüz alınmadı — kayıtlarını korumak için tek tıkla JSON yedeği alabilirsin.'
+              : `Son yedek: ${backupStatus.daysSinceBackup} gün önce — yeni kayıtların için güncel yedek alabilirsin.`}
+          </span>
+          <button
+            type="button"
+            onClick={onQuickExport}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-accent bg-accent-soft text-accent text-xs sm:text-sm font-semibold hover:opacity-90 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Yedek Al
+          </button>
+        </div>
+      )}
+
+      {/* STUDENT MODE TOP HERO: "Bugün Seni Bekleyenler" + "Günün Okuma Hedefi" */}
+      {!isCoach && (
+        <div className="space-y-4">
+          <section className="bg-surface border border-subtle rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-accent shrink-0" />
+                  <h2 className="text-xl font-bold text-primary">Bugünün Görev &amp; Test Akışı</h2>
+                </div>
+                <p className="text-sm text-muted mt-0.5">
+                  {todayPlanSummary.remainingCount > 0
+                    ? `Bugün için seni bekleyen ${todayPlanSummary.remainingCount} adım var — adım adım bitir!`
+                    : todayPlanSummary.completedCount > 0
+                    ? 'Bugünün tüm görev ve testlerini tamamladın — harika iş!'
+                    : 'Bugün için atanmış görev veya test görünmüyor.'}
+                </p>
+              </div>
+              {todayPlanSummary.totalCount > 0 && (
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-accent-soft text-accent font-mono tabular-nums text-sm font-bold shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {todayPlanSummary.completedCount}/{todayPlanSummary.totalCount} tamamlandı
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {todayAssignedQb.assignedItems.length === 0 && todayPlanSummary.todayTasks.length === 0 ? (
+              <div className="py-7 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
+                <div className="mx-auto w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div className="space-y-1 max-w-md mx-auto">
+                  <div className="text-base font-bold text-primary">
+                    Bugün için planlı görev veya atanan test yok
+                  </div>
+                  <p className="text-sm text-secondary">
+                    İstersen Haftalık Planına göz atabilir, Soru Bankalarından bir test seçebilir ya da serbest çalışma kaydı girebilirsin.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('planner')}
+                    className="min-h-[42px] px-4 py-2 rounded-xl border border-subtle bg-surface text-sm font-semibold text-primary hover:bg-surface-hover transition-colors"
+                  >
+                    Haftalık Plana Bak
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAssignedQuestionBanks
+                        ? onOpenAssignedQuestionBanks()
+                        : onNavigate('question-banks')
+                    }
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
+                  >
+                    Soru Bankalarına Git
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Assigned Question Bank tests for today */}
+                {todayAssignedQb.assignedItems.map(({ testId, meta, estimatedMinutes }) => {
+                  const subj = getSubjectIdentity(meta.book.lesson);
+                  const SubjIcon = subj.icon;
+                  return (
+                    <div
+                      key={`today-qb-${testId}`}
+                      className="rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-colors"
+                      style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                            style={{
+                              backgroundColor: subj.bg,
+                              color: subj.text,
+                              borderColor: subj.border,
+                            }}
+                          >
+                            <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{meta.book.lesson}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
+                            <Clock className="w-3.5 h-3.5" />
+                            ~{estimatedMinutes} dk · {meta.test.questionCount} soru
+                          </span>
+                        </div>
+                        <div className="text-base font-bold text-primary leading-snug">
+                          {meta.test.name}
+                        </div>
+                        <div className="text-xs text-muted truncate">
+                          {meta.book.name}
+                          {meta.unitName ? ` · ${meta.unitName}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSolveTarget(meta)}
+                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>Çözüldü İşaretle</span>
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {/* Today's Planner tasks */}
+                {todayPlanSummary.todayTasks.map((task) => {
+                  const subj = getSubjectIdentity(task.subject);
+                  const SubjIcon = subj.icon;
+                  return (
+                    <div
+                      key={`today-pt-${task.id}`}
+                      className={`rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-opacity ${
+                        task.completed ? 'opacity-70' : ''
+                      }`}
+                      style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                            style={{
+                              backgroundColor: subj.bg,
+                              color: subj.text,
+                              borderColor: subj.border,
+                            }}
+                          >
+                            <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{task.subject}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
+                            {task.estimatedMinutes ? (
+                              <>
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>{task.estimatedMinutes} dk</span>
+                              </>
+                            ) : null}
+                            {task.targetQuestions ? (
+                              <span>· {task.targetQuestions} soru</span>
+                            ) : null}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-base font-bold leading-snug ${
+                            task.completed ? 'line-through text-muted' : 'text-primary'
+                          }`}
+                        >
+                          {task.title}
+                        </div>
+                        {task.isWrittenExamPrep && (
+                          <div className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>
+                            Yazılı Hazırlık Görevi
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTodayPlannerTask(task.id)}
+                        className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
+                          task.completed
+                            ? 'border-subtle bg-surface text-secondary hover:bg-surface-hover'
+                            : 'border-accent bg-accent-soft text-accent hover:bg-accent hover:text-accent-fg'
+                        }`}
+                      >
+                        {task.completed ? (
+                          <>
+                            <Check className="w-4 h-4 shrink-0" />
+                            <span>Tamamlandı</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>Tamamla</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Daily Reading Goal Compact Card */}
+          <section className="bg-surface border border-subtle rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0 flex-1">
+              <div className="w-11 h-11 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-primary">Günün Okuma Hedefi</h3>
+                  <span className="text-sm font-mono tabular-nums font-bold text-accent">
+                    {todayPlanSummary.todayReadingPages} / {todayPlanSummary.dailyReadingTarget} sayfa
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${todayPlanSummary.readingPct}%`,
+                      backgroundColor:
+                        todayPlanSummary.readingPct >= 100 ? 'var(--success)' : 'var(--accent)',
+                    }}
+                  />
+                </div>
+                <p className="text-xs text-muted">
+                  {todayPlanSummary.readingPct >= 100
+                    ? 'Bugünün okuma hedefine ulaştın — zihnin paragraf hızına hazır!'
+                    : `Günlük hedefe ${Math.max(
+                        0,
+                        todayPlanSummary.dailyReadingTarget - todayPlanSummary.todayReadingPages
+                      )} sayfa kaldı.`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('study-log')}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-subtle bg-canvas text-sm font-semibold text-primary hover:bg-surface-hover transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4 text-accent" />
+              <span>Okuma Ekle</span>
+            </button>
+          </section>
+        </div>
+      )}
+
+      {/* COACH MODE: Weekly KPI Strip & Active Season directly visible */}
+      {isCoach && weeklyKpiAndSeasonSection}
 
       {/* Main 2-Column Workspace Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -974,22 +1378,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="p-3.5 rounded-xl bg-canvas border border-subtle flex flex-wrap items-center justify-between gap-2 text-sm">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="text-xs font-medium text-muted">En yakın yazılı:</span>
-                      <span
-                        className="px-2 py-0.5 rounded-md text-xs font-semibold border"
-                        style={{
-                          backgroundColor: getSubjectBadgeStyle(
-                            nextUpcomingExamBeyond14d.exam.subject
-                          ).bg,
-                          color: getSubjectBadgeStyle(
-                            nextUpcomingExamBeyond14d.exam.subject
-                          ).text,
-                          borderColor: getSubjectBadgeStyle(
-                            nextUpcomingExamBeyond14d.exam.subject
-                          ).border,
-                        }}
-                      >
-                        {nextUpcomingExamBeyond14d.exam.subject}
-                      </span>
+                      {(() => {
+                        const subj = getSubjectIdentity(nextUpcomingExamBeyond14d.exam.subject);
+                        const SubjIcon = subj.icon;
+                        return (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border"
+                            style={{
+                              backgroundColor: subj.bg,
+                              color: subj.text,
+                              borderColor: subj.border,
+                            }}
+                          >
+                            <SubjIcon className="w-3 h-3 shrink-0" />
+                            <span>{nextUpcomingExamBeyond14d.exam.subject}</span>
+                          </span>
+                        );
+                      })()}
                       <span className="font-semibold text-primary truncate">
                         {nextUpcomingExamBeyond14d.exam.examName}
                       </span>
@@ -1028,14 +1433,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="py-4 text-center">
-                    <p className="text-base text-secondary">
-                      Önümüzdeki 14 gün içinde kayıtlı okul yazılısı bulunmuyor.
+                  <div className="py-5 text-center space-y-2.5">
+                    <div className="mx-auto w-10 h-10 rounded-xl bg-surface-muted text-muted flex items-center justify-center">
+                      <Calendar className="w-5 h-5" />
+                    </div>
+                    <p className="text-sm sm:text-base text-secondary">
+                      Önümüzdeki 14 gün içinde kayıtlı okul yazılısı görünmüyor — kafan rahat!
                     </p>
                     <button
                       type="button"
                       onClick={() => onNavigate('written-exams')}
-                      className="mt-3 px-4 py-2 min-h-[40px] text-sm font-medium rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
+                      className="px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg border border-subtle text-primary hover:bg-surface-hover transition-colors"
                     >
                       Yazılı Takvimine Ekle
                     </button>
@@ -1045,7 +1453,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               <div className="mt-4 divide-y divide-[var(--border-subtle)]">
                 {upcomingExams14d.map(({ exam, daysLeft, progress }) => {
-                  const subjBadge = getSubjectBadgeStyle(exam.subject);
+                  const subjBadge = getSubjectIdentity(exam.subject);
+                  const SubjIcon = subjBadge.icon;
                   const hasStrategyNote = Boolean(exam.strategyNote?.trim());
                   const urgencyStyle: React.CSSProperties =
                     daysLeft === 0
@@ -1064,14 +1473,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
-                              className="px-2 py-0.5 rounded-md text-xs font-semibold border"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border"
                               style={{
                                 backgroundColor: subjBadge.bg,
                                 color: subjBadge.text,
                                 borderColor: subjBadge.border,
                               }}
                             >
-                              {exam.subject}
+                              <SubjIcon className="w-3 h-3 shrink-0" />
+                              <span>{exam.subject}</span>
                             </span>
                             <span className="text-base font-semibold text-primary">
                               {exam.examName}
@@ -1126,13 +1536,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </section>
 
-          {/* Compact Subject Pace & Volume Breakdown */}
-          <SubjectBreakdownCard
-            data={data}
-            defaultRange="7d"
-            compact
-            title="Ders Bazlı Hız & Hacim Kırılımı"
-          />
+          {/* Compact Subject Pace & Volume Breakdown (Directly visible in Coach Mode; inside collapsible in Student Mode) */}
+          {isCoach && (
+            <SubjectBreakdownCard
+              data={data}
+              defaultRange="7d"
+              compact
+              title="Ders Bazlı Hız & Hacim Kırılımı"
+            />
+          )}
 
           {/* Coach Observation Notes (Prominent in Coach Mode, Readable in Student Mode) */}
           {(isCoach || data.coachObservations.length > 0) && (
@@ -1698,6 +2110,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         </div>
       </div>
+
+      {/* STUDENT MODE COLLAPSIBLE: Heavy Weekly Analytics, Season Roadmap & Subject Breakdown */}
+      {!isCoach && (
+        <section className="bg-surface border border-subtle rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowStudentAnalytics((v) => !v)}
+            className="w-full min-h-[52px] px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-hover transition-colors"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BarChart3 className="w-5 h-5 text-accent shrink-0" />
+              <div className="min-w-0">
+                <div className="text-base font-bold text-primary">
+                  İstatistiklerim &amp; Sezon Detayı
+                </div>
+                <div className="text-xs text-muted truncate">
+                  Son 7 gün: {weeklyMetrics.totalMinutes} dk · {weeklyMetrics.totalQuestions} soru ·{' '}
+                  {seasonInfo ? `${seasonInfo.season.name} (%${seasonInfo.progressPct})` : 'Sezon özeti'}
+                </div>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-accent whitespace-nowrap shrink-0">
+              <span>{showStudentAnalytics ? 'Gizle' : 'Detayları Gör'}</span>
+              {showStudentAnalytics ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </span>
+          </button>
+
+          {showStudentAnalytics && (
+            <div className="p-4 sm:p-6 pt-2 border-t border-subtle space-y-6 bg-canvas/40">
+              {weeklyKpiAndSeasonSection}
+              <SubjectBreakdownCard
+                data={data}
+                defaultRange="7d"
+                compact
+                title="Ders Bazlı Hız & Hacim Kırılımı"
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Direct Question Bank Solve Modal for Student Today Flow */}
+      <QuestionBankSolveModal
+        isOpen={Boolean(solveTarget)}
+        book={solveTarget?.book || null}
+        unitName={solveTarget?.unitName || ''}
+        test={solveTarget?.test || null}
+        existingEntry={
+          solveTarget ? data.questionBankProgress?.[solveTarget.test.id] : undefined
+        }
+        onClose={() => setSolveTarget(null)}
+        onConfirm={handleConfirmDashboardSolve}
+      />
 
       {/* 5-Second Undo Floating Toast for Coach Quick Deletions */}
       {undoToast && (

@@ -1,18 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock,
   Edit3,
   Eye,
+  HelpCircle,
+  LayoutGrid,
+  List,
   Plus,
   RotateCcw,
+  RotateCw,
   Search,
   Sparkles,
   Trash2,
+  Trophy,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   AppData,
@@ -30,11 +38,66 @@ import {
   getDayOfWeekKey,
   getTodayISO,
 } from '../utils/calculations';
+import { getSubjectIdentity } from '../utils/subjectStyles';
 import { aiService } from '../services/aiService';
 
 interface ArsenalViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  onCelebrate?: (message: string, subtitle?: string) => void;
+}
+
+type ArsenalViewMode = 'cards' | 'list';
+type LocalPracticeMark = 'known' | 'review';
+
+interface MiniQuizQuestion {
+  card: ArsenalCard;
+  options: Array<{ text: string; isCorrect: boolean }>;
+}
+
+const LOCAL_PRACTICE_STORAGE_KEY = 'kocum_benim_arsenal_local_practice_v1';
+const MINI_QUIZ_COUNT = 5;
+
+function loadLocalPracticeMarks(): Record<string, LocalPracticeMark> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PRACTICE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Record<string, LocalPracticeMark>;
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalPracticeMarks(marks: Record<string, LocalPracticeMark>) {
+  try {
+    window.localStorage.setItem(LOCAL_PRACTICE_STORAGE_KEY, JSON.stringify(marks));
+  } catch {
+    // Ignore storage quota or private mode errors safely
+  }
+}
+
+function getCategorySubjectKey(category: ArsenalCategory): string {
+  if (category === 'ingilizce') return 'İngilizce';
+  if (category === 'almanca') return 'Almanca';
+  if (category === 'mat-fen') return 'Matematik';
+  return 'Türkçe';
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function formatQuizSeconds(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 const ALL_STATUSES: ArsenalCardStatus[] = [
@@ -77,11 +140,60 @@ function statusStyle(status: ArsenalCardStatus): React.CSSProperties {
   return { backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' };
 }
 
-export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) => {
+export const ArsenalView: React.FC<ArsenalViewProps> = ({
+  data,
+  onUpdateData,
+  onCelebrate,
+}) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
   const todayDayKey = getDayOfWeekKey(todayISO);
   const bonusCategory = BONUS_CATEGORY_BY_DAY[todayDayKey];
+
+  // View mode: default Flip Cards ("Kart Modu (Çevirmeli)") vs open list ("Liste Modu (Açık)")
+  const [viewMode, setViewMode] = useState<ArsenalViewMode>('cards');
+  const [flippedMap, setFlippedMap] = useState<Record<string, boolean>>({});
+  const [localPractice, setLocalPractice] = useState<Record<string, LocalPracticeMark>>(() =>
+    loadLocalPracticeMarks()
+  );
+
+  // 5-Question Mini Quiz (100% client-side, zero API)
+  const [quizOpen, setQuizOpen] = useState(false);
+  const [quizScopeLabel, setQuizScopeLabel] = useState('');
+  const [quizQuestions, setQuizQuestions] = useState<MiniQuizQuestion[]>([]);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizSelectedIdx, setQuizSelectedIdx] = useState<number | null>(null);
+  const [quizAnswers, setQuizAnswers] = useState<
+    Array<{ card: ArsenalCard; isCorrect: boolean }>
+  >([]);
+  const [quizFinished, setQuizFinished] = useState(false);
+  const [quizElapsedSec, setQuizElapsedSec] = useState(0);
+  const [quizShowTimer, setQuizShowTimer] = useState(true);
+
+  useEffect(() => {
+    if (!quizOpen || quizFinished) return;
+    const id = window.setInterval(() => {
+      setQuizElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [quizOpen, quizFinished]);
+
+  const toggleCardFlip = (key: string) => {
+    setFlippedMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleSetLocalPractice = (cardId: string, mark: LocalPracticeMark) => {
+    setLocalPractice((prev) => {
+      const next = { ...prev };
+      if (next[cardId] === mark) {
+        delete next[cardId];
+      } else {
+        next[cardId] = mark;
+      }
+      saveLocalPracticeMarks(next);
+      return next;
+    });
+  };
 
   // Daily card offsets so user can click "Sıradaki Kartı Getir" to study extra cards
   const [idiomOffset, setIdiomOffset] = useState(0);
@@ -434,6 +546,117 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
     }
   };
 
+  // Determine available card pool for 5-Question Mini Quiz (client-side, zero API)
+  const miniQuizEligible = useMemo(() => {
+    const activeCatPool =
+      tableCategoryFilter !== 'Tümü'
+        ? data.arsenalCards.filter((c) => c.category === tableCategoryFilter)
+        : [];
+    if (activeCatPool.length >= 4) {
+      return {
+        canStart: true,
+        pool: activeCatPool,
+        scopeLabel: ARSENAL_CATEGORY_META[tableCategoryFilter as ArsenalCategory].label,
+        reason: null as string | null,
+      };
+    }
+    if (data.arsenalCards.length >= 4) {
+      return {
+        canStart: true,
+        pool: data.arsenalCards,
+        scopeLabel:
+          tableCategoryFilter !== 'Tümü'
+            ? 'Tüm Cephanelik (seçili kategoride 4’ten az kart var)'
+            : 'Tüm Cephanelik',
+        reason: null as string | null,
+      };
+    }
+    return {
+      canStart: false,
+      pool: [] as ArsenalCard[],
+      scopeLabel: '',
+      reason: 'Mini Quiz için en az 4 kart gerekli',
+    };
+  }, [data.arsenalCards, tableCategoryFilter]);
+
+  const handleStartMiniQuiz = () => {
+    if (!miniQuizEligible.canStart) return;
+    const pickedCards = shuffleArray(miniQuizEligible.pool).slice(
+      0,
+      Math.min(MINI_QUIZ_COUNT, miniQuizEligible.pool.length)
+    );
+
+    const questions: MiniQuizQuestion[] = pickedCards.map((card) => {
+      const normalizedCorrect = card.meaning.trim().toLowerCase();
+      const sameCatDistractors = shuffleArray(
+        data.arsenalCards.filter(
+          (c) =>
+            c.id !== card.id &&
+            c.category === card.category &&
+            c.meaning.trim().toLowerCase() !== normalizedCorrect
+        )
+      );
+      const otherCatDistractors = shuffleArray(
+        data.arsenalCards.filter(
+          (c) =>
+            c.id !== card.id &&
+            c.category !== card.category &&
+            c.meaning.trim().toLowerCase() !== normalizedCorrect
+        )
+      );
+
+      const chosenDistractors: string[] = [];
+      const seen = new Set<string>([normalizedCorrect]);
+      for (const candidate of [...sameCatDistractors, ...otherCatDistractors]) {
+        if (chosenDistractors.length >= 3) break;
+        const norm = candidate.meaning.trim().toLowerCase();
+        if (seen.has(norm)) continue;
+        seen.add(norm);
+        chosenDistractors.push(candidate.meaning);
+      }
+
+      const options = shuffleArray([
+        { text: card.meaning, isCorrect: true },
+        ...chosenDistractors.map((text) => ({ text, isCorrect: false })),
+      ]);
+      return { card, options };
+    });
+
+    setQuizScopeLabel(miniQuizEligible.scopeLabel);
+    setQuizQuestions(questions);
+    setQuizIndex(0);
+    setQuizSelectedIdx(null);
+    setQuizAnswers([]);
+    setQuizFinished(false);
+    setQuizElapsedSec(0);
+    setQuizOpen(true);
+  };
+
+  const handleSelectQuizOption = (optionIdx: number) => {
+    if (quizSelectedIdx !== null) return;
+    const q = quizQuestions[quizIndex];
+    if (!q) return;
+    const isCorrect = Boolean(q.options[optionIdx]?.isCorrect);
+    setQuizSelectedIdx(optionIdx);
+    setQuizAnswers((prev) => [...prev, { card: q.card, isCorrect }]);
+  };
+
+  const handleNextQuizQuestion = () => {
+    if (quizIndex + 1 >= quizQuestions.length) {
+      setQuizFinished(true);
+      const correctCount = quizAnswers.filter((a) => a.isCorrect).length;
+      if (correctCount >= 4 && onCelebrate) {
+        onCelebrate(
+          `Harika! ${correctCount} / ${quizQuestions.length} doğru yaptın!`,
+          'LGS Cephaneliği Mini Quiz başarıyla tamamlandı.'
+        );
+      }
+      return;
+    }
+    setQuizIndex((i) => i + 1);
+    setQuizSelectedIdx(null);
+  };
+
   const renderExpandedDetails = (card: ArsenalCard) => {
     const isEditing = editingCardId === card.id;
 
@@ -598,18 +821,302 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
     );
   };
 
+  const renderFlipCard = (
+    card: ArsenalCard,
+    flipKey: string,
+    options?: {
+      kicker?: string;
+      onNextCard?: () => void;
+      compact?: boolean;
+    }
+  ) => {
+    const isFlipped = Boolean(flippedMap[flipKey]);
+    const localMark = localPractice[card.id];
+    const subjId = getSubjectIdentity(getCategorySubjectKey(card.category));
+    const SubjIcon = subjId.icon;
+    const compact = Boolean(options?.compact);
+
+    return (
+      <div className="flex flex-col gap-2">
+        <div
+          className="[perspective:1200px] w-full"
+          style={{ minHeight: compact ? '210px' : '248px' }}
+        >
+          <div
+            className={`relative grid w-full h-full transition-transform duration-500 ease-out [transform-style:preserve-3d] motion-reduce:transition-opacity ${
+              isFlipped ? '[transform:rotateY(180deg)] motion-reduce:[transform:none]' : ''
+            }`}
+          >
+            {/* FRONT FACE — Term/Idiom + Category Badge + Tap Hint ONLY */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={isFlipped}
+              aria-label={`${card.title} — Cevabı görmek için dokun`}
+              onClick={() => toggleCardFlip(flipKey)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleCardFlip(flipKey);
+                }
+              }}
+              className={`col-start-1 row-start-1 bg-surface border border-subtle rounded-xl ${
+                compact ? 'p-4' : 'p-5 sm:p-6'
+              } flex flex-col justify-between gap-4 cursor-pointer select-none hover:border-accent/60 transition-colors [backface-visibility:hidden] ${
+                isFlipped ? 'pointer-events-none motion-reduce:hidden' : ''
+              }`}
+              style={{ borderLeftWidth: '4px', borderLeftColor: subjId.stripe }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                  style={{
+                    backgroundColor: subjId.bg,
+                    color: subjId.text,
+                    borderColor: subjId.border,
+                  }}
+                >
+                  <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {options?.kicker
+                      ? `${options.kicker} · ${ARSENAL_CATEGORY_META[card.category].shortLabel}`
+                      : ARSENAL_CATEGORY_META[card.category].shortLabel}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {localMark && (
+                    <span
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold"
+                      style={
+                        localMark === 'known'
+                          ? { backgroundColor: 'var(--success-soft)', color: 'var(--success)' }
+                          : { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                      }
+                    >
+                      {localMark === 'known' ? 'Biliyorum' : 'Tekrar Bak'}
+                    </span>
+                  )}
+                  <span
+                    className="px-2 py-0.5 rounded-md text-xs font-semibold"
+                    style={statusStyle(card.status)}
+                  >
+                    {card.status}
+                  </span>
+                </div>
+              </div>
+
+              <div className="py-4 text-center space-y-2">
+                <h3
+                  className={`${
+                    compact ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
+                  } font-bold text-primary leading-snug break-words`}
+                >
+                  {card.title}
+                </h3>
+                {card.synonyms && (
+                  <div className="text-xs font-mono text-muted">
+                    {card.category === 'almanca' ? 'Almanca Kalıp' : 'Eş anlamlı ipucu arka yüzde'}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-subtle flex items-center justify-center gap-1.5 text-xs sm:text-sm font-medium text-accent">
+                <RotateCw className="w-3.5 h-3.5 shrink-0" />
+                <span>Cevabı görmek için dokun</span>
+              </div>
+            </div>
+
+            {/* BACK FACE — Meaning + Example + Tip + Local Practice Buttons */}
+            <div
+              className={`col-start-1 row-start-1 bg-surface border border-accent/50 rounded-xl ${
+                compact ? 'p-4' : 'p-5 sm:p-6'
+              } flex flex-col justify-between gap-3.5 [backface-visibility:hidden] [transform:rotateY(180deg)] motion-reduce:[transform:none] ${
+                !isFlipped ? 'pointer-events-none motion-reduce:hidden' : ''
+              }`}
+              style={{ borderLeftWidth: '4px', borderLeftColor: subjId.stripe }}
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-sm sm:text-base font-bold text-primary leading-snug break-words">
+                    {card.title}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleCardFlip(flipKey)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] rounded-lg border border-subtle bg-canvas text-xs font-medium text-secondary hover:text-primary shrink-0"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    Ön Yüz
+                  </button>
+                </div>
+
+                {card.synonyms && (
+                  <div className="text-xs sm:text-sm text-accent font-mono">
+                    {card.category === 'almanca' ? 'Not: ' : 'Eş anlamlılar: '}
+                    {card.synonyms}
+                  </div>
+                )}
+
+                <p className="text-sm sm:text-base text-primary leading-relaxed font-medium">
+                  {card.meaning}
+                </p>
+
+                <div className="pt-2 border-t border-subtle space-y-1.5 text-xs sm:text-sm leading-relaxed">
+                  <div className="text-secondary">
+                    <strong className="text-primary">Örnek: </strong>
+                    {card.example}
+                  </div>
+                  {card.tip && (
+                    <div className="text-muted">
+                      <strong className="text-secondary">İpucu: </strong>
+                      {card.tip}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Lightweight localStorage practice buttons + optional Firestore status for daily cards */}
+              <div className="pt-2.5 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSetLocalPractice(card.id, 'known')}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-semibold rounded-lg border transition-colors ${
+                      localMark === 'known'
+                        ? 'border-transparent'
+                        : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
+                    }`}
+                    style={
+                      localMark === 'known'
+                        ? { backgroundColor: 'var(--success-soft)', color: 'var(--success)' }
+                        : undefined
+                    }
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Biliyorum
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetLocalPractice(card.id, 'review')}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-semibold rounded-lg border transition-colors ${
+                      localMark === 'review'
+                        ? 'border-transparent'
+                        : 'border-subtle bg-canvas text-secondary hover:bg-surface-hover'
+                    }`}
+                    style={
+                      localMark === 'review'
+                        ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                        : undefined
+                    }
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Tekrar Bak
+                  </button>
+                </div>
+
+                {options?.onNextCard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFlippedMap((prev) => ({ ...prev, [flipKey]: false }));
+                      options.onNextCard?.();
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[38px] text-xs sm:text-sm font-medium text-accent hover:underline whitespace-nowrap"
+                  >
+                    Sıradaki Kart
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Preserve Firestore status quick-save strip under Daily flip cards */}
+        {options?.onNextCard && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleUpdateCardStatus(card.id, 'Öğrenildi')}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors ${
+                  card.status === 'Öğrenildi' || card.status === 'Pekiştirildi'
+                    ? 'bg-accent text-accent-fg border-accent'
+                    : 'border-subtle bg-surface text-secondary hover:text-primary'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5" />
+                Kalıcı: Öğrendim
+              </button>
+              <button
+                type="button"
+                onClick={() => handleUpdateCardStatus(card.id, 'Tekrar Gerekli')}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors ${
+                  card.status === 'Tekrar Gerekli'
+                    ? 'border-transparent'
+                    : 'border-subtle bg-surface text-secondary hover:text-primary'
+                }`}
+                style={
+                  card.status === 'Tekrar Gerekli'
+                    ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                    : undefined
+                }
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Tekrar Gerekli
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setFlippedMap((prev) => ({ ...prev, [flipKey]: false }));
+                options.onNextCard?.();
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[38px] text-xs sm:text-sm font-medium text-accent hover:underline whitespace-nowrap"
+            >
+              Sıradaki Kartı Getir
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderDailyCard = (
     card: ArsenalCard | null,
     kicker: string,
-    onNextCard: () => void
+    onNextCard: () => void,
+    dailyKey: string
   ) => {
     if (!card) return null;
+    if (viewMode === 'cards') {
+      return renderFlipCard(card, `daily-${dailyKey}-${card.id}`, {
+        kicker,
+        onNextCard,
+      });
+    }
+    const subjId = getSubjectIdentity(getCategorySubjectKey(card.category));
+    const SubjIcon = subjId.icon;
     return (
-      <article className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+      <article
+        className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5"
+        style={{ borderLeftWidth: '4px', borderLeftColor: subjId.stripe }}
+      >
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium text-muted">
-              {kicker} · {ARSENAL_CATEGORY_META[card.category].shortLabel}
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+              style={{
+                backgroundColor: subjId.bg,
+                color: subjId.text,
+                borderColor: subjId.border,
+              }}
+            >
+              <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {kicker} · {ARSENAL_CATEGORY_META[card.category].shortLabel}
+              </span>
             </span>
             <span
               className="px-2.5 py-0.5 rounded-md text-sm font-semibold"
@@ -712,12 +1219,63 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* View Mode Segmented Switch: Kart Modu (Çevirmeli) vs Liste Modu (Açık) */}
+          <div
+            className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle"
+            role="tablist"
+            aria-label="Cephanelik görünüm modu"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'cards'}
+              onClick={() => setViewMode('cards')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs sm:text-sm font-semibold rounded-md transition-colors whitespace-nowrap ${
+                viewMode === 'cards'
+                  ? 'bg-surface text-primary shadow-xs'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4 shrink-0" />
+              <span>Kart Modu (Çevirmeli)</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs sm:text-sm font-semibold rounded-md transition-colors whitespace-nowrap ${
+                viewMode === 'list'
+                  ? 'bg-surface text-primary shadow-xs'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <List className="w-4 h-4 shrink-0" />
+              <span>Liste Modu (Açık)</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={!miniQuizEligible.canStart}
+            onClick={handleStartMiniQuiz}
+            title={
+              miniQuizEligible.canStart
+                ? `Anında 5 soruluk mini quiz başlat (${miniQuizEligible.scopeLabel})`
+                : miniQuizEligible.reason || undefined
+            }
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors disabled:opacity-50 whitespace-nowrap"
+          >
+            <HelpCircle className="w-4 h-4" />
+            <span>5 Soruluk Mini Quiz</span>
+          </button>
+
           <button
             type="button"
             onClick={handleStartAudit}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
-            <Eye className="w-4 h-4" />
+            <Eye className="w-4 h-4 text-accent" />
             Hızlı Yoklama (3 Kart)
           </button>
           <button
@@ -744,6 +1302,12 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
           </button>
         </div>
       </div>
+
+      {!miniQuizEligible.canStart && miniQuizEligible.reason && (
+        <div className="text-xs text-muted px-1">
+          5 Soruluk Mini Quiz şu an pasif: {miniQuizEligible.reason}.
+        </div>
+      )}
 
       {bannerMessage && (
         <div
@@ -1002,13 +1566,17 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-          {renderDailyCard(dailyIdiomCard, 'Ana Kart · Günün Deyimi', () =>
-            setIdiomOffset((o) => o + 1)
+          {renderDailyCard(
+            dailyIdiomCard,
+            'Ana Kart · Günün Deyimi',
+            () => setIdiomOffset((o) => o + 1),
+            'idiom'
           )}
           {renderDailyCard(
             dailyBonusCard,
             `Günün Bonus Kartı (${todayDayKey})`,
-            () => setBonusOffset((o) => o + 1)
+            () => setBonusOffset((o) => o + 1),
+            'bonus'
           )}
         </div>
       </section>
@@ -1137,199 +1705,251 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
           })}
         </div>
 
-        {/* Mobile Stacked Cards (< 768px) */}
-        <div className="md:hidden space-y-3">
-          {filteredTableCards.length === 0 ? (
-            <div className="py-10 text-center text-base text-muted">
-              Seçili filtreye uygun kart bulunamadı.
+        {/* Kart Modu (Çevirmeli) Deck Grid vs Liste Modu (Açık) Control Table */}
+        {viewMode === 'cards' ? (
+          filteredTableCards.length === 0 ? (
+            <div className="py-10 text-center space-y-2.5">
+              <Search className="w-7 h-7 mx-auto text-muted" />
+              <div className="text-base font-semibold text-primary">
+                Seçili filtreye uygun kart bulunamadı
+              </div>
+              <p className="text-sm text-secondary max-w-md mx-auto">
+                Filtreleri sıfırlayarak tüm cephanelik kartlarını çevirmeli kart destesi olarak çalışabilirsin.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setTableCategoryFilter('Tümü');
+                  setTableStatusFilter('Tümü');
+                  setTableSearch('');
+                }}
+                className="mt-1 px-4 py-2 min-h-[40px] rounded-lg bg-accent-soft text-accent text-sm font-semibold hover:opacity-90"
+              >
+                Filtreleri Temizle
+              </button>
             </div>
           ) : (
-            filteredTableCards.map((card) => {
-              const isExpanded = expandedCardId === card.id;
-              return (
-                <div
-                  key={card.id}
-                  className="p-4 rounded-xl border border-subtle bg-canvas space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-base font-bold text-primary break-words">
-                        {card.title}
-                      </div>
-                      <div className="text-xs text-muted mt-0.5">
-                        {ARSENAL_CATEGORY_META[card.category].shortLabel}
-                        {card.isCustom ? ' · Özel Kart' : ''} · Doğru yoklama:{' '}
-                        <span className="font-mono font-semibold text-secondary">
-                          {card.correctAuditCount}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <select
-                      aria-label={`${card.title} durumunu değiştir`}
-                      value={card.status}
-                      onChange={(e) =>
-                        handleUpdateCardStatus(
-                          card.id,
-                          e.target.value as ArsenalCardStatus
-                        )
-                      }
-                      style={statusStyle(card.status)}
-                      className="px-2.5 py-2 min-h-[40px] rounded-lg text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
-                    >
-                      {ALL_STATUSES.map((st) => (
-                        <option
-                          key={st}
-                          value={st}
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isExpanded && editingCardId === card.id) {
-                          setEditingCardId(null);
-                        }
-                        setExpandedCardId(isExpanded ? null : card.id);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:text-primary"
-                    >
-                      {isExpanded ? 'Gizle' : 'Detay Gör'}
-                      {isExpanded ? (
-                        <ChevronUp className="w-4 h-4" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="pt-3 border-t border-subtle">
-                      {renderExpandedDetails(card)}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Desktop Control Table (>= 768px) */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left border-collapse text-base">
-            <thead>
-              <tr className="border-b border-subtle text-sm text-muted">
-                <th className="py-2.5 pr-3 font-medium">Başlık</th>
-                <th className="py-2.5 px-3 font-medium">Kategori</th>
-                <th className="py-2.5 px-3 font-medium">Durum</th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">İlk Çalışma</th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Son Denetim</th>
-                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">
-                  Doğru Yoklama
-                </th>
-                <th className="py-2.5 pl-3 font-medium text-right">Detay</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span>
+                  Kartlara dokunarak cevabı çevir · &ldquo;Biliyorum / Tekrar Bak&rdquo; yalnızca bu tarayıcıda hızlı pratik için saklanır.
+                </span>
+                {Object.keys(flippedMap).some((k) => k.startsWith('deck-') && flippedMap[k]) && (
+                  <button
+                    type="button"
+                    onClick={() => setFlippedMap({})}
+                    className="text-accent font-semibold hover:underline"
+                  >
+                    Tüm Kartları Ön Yüze Çevir
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredTableCards.map((card) => (
+                  <React.Fragment key={card.id}>
+                    {renderFlipCard(card, `deck-${card.id}`, { compact: true })}
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
+          )
+        ) : (
+          <>
+            {/* Mobile Stacked Cards (< 768px) */}
+            <div className="md:hidden space-y-3">
               {filteredTableCards.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-base text-muted">
-                    Seçili filtreye uygun kart bulunamadı.
-                  </td>
-                </tr>
+                <div className="py-10 text-center text-base text-muted">
+                  Seçili filtreye uygun kart bulunamadı.
+                </div>
               ) : (
                 filteredTableCards.map((card) => {
                   const isExpanded = expandedCardId === card.id;
                   return (
-                    <React.Fragment key={card.id}>
-                      <tr className="hover:bg-surface-hover/40 transition-colors">
-                        <td className="py-3 pr-3 font-semibold text-primary max-w-[260px]">
-                          <div className="truncate" title={card.title}>
+                    <div
+                      key={card.id}
+                      className="p-4 rounded-xl border border-subtle bg-canvas space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-base font-bold text-primary break-words">
                             {card.title}
                           </div>
-                        </td>
-                        <td className="py-3 px-3 text-sm text-secondary whitespace-nowrap">
-                          {ARSENAL_CATEGORY_META[card.category].shortLabel}
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <select
-                            aria-label={`${card.title} durumunu değiştir`}
-                            value={card.status}
-                            onChange={(e) =>
-                              handleUpdateCardStatus(
-                                card.id,
-                                e.target.value as ArsenalCardStatus
-                              )
+                          <div className="text-xs text-muted mt-0.5">
+                            {ARSENAL_CATEGORY_META[card.category].shortLabel}
+                            {card.isCustom ? ' · Özel Kart' : ''} · Doğru yoklama:{' '}
+                            <span className="font-mono font-semibold text-secondary">
+                              {card.correctAuditCount}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <select
+                          aria-label={`${card.title} durumunu değiştir`}
+                          value={card.status}
+                          onChange={(e) =>
+                            handleUpdateCardStatus(
+                              card.id,
+                              e.target.value as ArsenalCardStatus
+                            )
+                          }
+                          style={statusStyle(card.status)}
+                          className="px-2.5 py-2 min-h-[40px] rounded-lg text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
+                        >
+                          {ALL_STATUSES.map((st) => (
+                            <option
+                              key={st}
+                              value={st}
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isExpanded && editingCardId === card.id) {
+                              setEditingCardId(null);
                             }
-                            style={statusStyle(card.status)}
-                            className="px-2.5 py-1 rounded-md text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
-                          >
-                            {ALL_STATUSES.map((st) => (
-                              <option
-                                key={st}
-                                value={st}
-                                style={{
-                                  backgroundColor: 'var(--bg-surface)',
-                                  color: 'var(--text-primary)',
-                                }}
-                              >
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
-                          {card.firstStudiedAt ? formatTurkishDate(card.firstStudiedAt) : '—'}
-                        </td>
-                        <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
-                          {card.lastAuditedAt ? formatTurkishDate(card.lastAuditedAt) : '—'}
-                        </td>
-                        <td className="py-3 px-3 text-right text-sm font-mono tabular-nums font-semibold text-primary">
-                          {card.correctAuditCount}
-                        </td>
-                        <td className="py-3 pl-3 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isExpanded && editingCardId === card.id) {
-                                setEditingCardId(null);
-                              }
-                              setExpandedCardId(isExpanded ? null : card.id);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-sm font-medium rounded-md border border-subtle text-secondary hover:text-primary hover:bg-surface-hover"
-                          >
-                            {isExpanded ? 'Gizle' : 'Detay Gör'}
-                            {isExpanded ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4" />
-                            )}
-                          </button>
-                        </td>
-                      </tr>
+                            setExpandedCardId(isExpanded ? null : card.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] text-sm font-medium rounded-lg border border-subtle bg-surface text-secondary hover:text-primary"
+                        >
+                          {isExpanded ? 'Gizle' : 'Detay Gör'}
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+
                       {isExpanded && (
-                        <tr className="bg-canvas/70">
-                          <td colSpan={7} className="p-4">
-                            {renderExpandedDetails(card)}
-                          </td>
-                        </tr>
+                        <div className="pt-3 border-t border-subtle">
+                          {renderExpandedDetails(card)}
+                        </div>
                       )}
-                    </React.Fragment>
+                    </div>
                   );
                 })
               )}
-            </tbody>
-          </table>
-        </div>
+            </div>
+
+            {/* Desktop Control Table (>= 768px) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-base">
+                <thead>
+                  <tr className="border-b border-subtle text-sm text-muted">
+                    <th className="py-2.5 pr-3 font-medium">Başlık</th>
+                    <th className="py-2.5 px-3 font-medium">Kategori</th>
+                    <th className="py-2.5 px-3 font-medium">Durum</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">İlk Çalışma</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">Son Denetim</th>
+                    <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">
+                      Doğru Yoklama
+                    </th>
+                    <th className="py-2.5 pl-3 font-medium text-right">Detay</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {filteredTableCards.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-base text-muted">
+                        Seçili filtreye uygun kart bulunamadı.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTableCards.map((card) => {
+                      const isExpanded = expandedCardId === card.id;
+                      return (
+                        <React.Fragment key={card.id}>
+                          <tr className="hover:bg-surface-hover/40 transition-colors">
+                            <td className="py-3 pr-3 font-semibold text-primary max-w-[260px]">
+                              <div className="truncate" title={card.title}>
+                                {card.title}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-sm text-secondary whitespace-nowrap">
+                              {ARSENAL_CATEGORY_META[card.category].shortLabel}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <select
+                                aria-label={`${card.title} durumunu değiştir`}
+                                value={card.status}
+                                onChange={(e) =>
+                                  handleUpdateCardStatus(
+                                    card.id,
+                                    e.target.value as ArsenalCardStatus
+                                  )
+                                }
+                                style={statusStyle(card.status)}
+                                className="px-2.5 py-1 rounded-md text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
+                              >
+                                {ALL_STATUSES.map((st) => (
+                                  <option
+                                    key={st}
+                                    value={st}
+                                    style={{
+                                      backgroundColor: 'var(--bg-surface)',
+                                      color: 'var(--text-primary)',
+                                    }}
+                                  >
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
+                              {card.firstStudiedAt ? formatTurkishDate(card.firstStudiedAt) : '—'}
+                            </td>
+                            <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
+                              {card.lastAuditedAt ? formatTurkishDate(card.lastAuditedAt) : '—'}
+                            </td>
+                            <td className="py-3 px-3 text-right text-sm font-mono tabular-nums font-semibold text-primary">
+                              {card.correctAuditCount}
+                            </td>
+                            <td className="py-3 pl-3 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isExpanded && editingCardId === card.id) {
+                                    setEditingCardId(null);
+                                  }
+                                  setExpandedCardId(isExpanded ? null : card.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-sm font-medium rounded-md border border-subtle text-secondary hover:text-primary hover:bg-surface-hover"
+                              >
+                                {isExpanded ? 'Gizle' : 'Detay Gör'}
+                                {isExpanded ? (
+                                  <ChevronUp className="w-4 h-4" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4" />
+                                )}
+                              </button>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr className="bg-canvas/70">
+                              <td colSpan={7} className="p-4">
+                                {renderExpandedDetails(card)}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
 
       {/* Section D: "Hızlı Yoklama (3 Kart)" Flashcard Audit Modal */}
@@ -1498,6 +2118,273 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({ data, onUpdateData }) 
                       >
                         Anlamı / Cevabı Göster
                       </button>
+                    )}
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Section E: 5-Question Instant Mini Quiz Modal (100% Client-Side, Zero API) */}
+      {quizOpen && (() => {
+        const currentQ = quizQuestions[quizIndex];
+        const correctCount = quizAnswers.filter((a) => a.isCorrect).length;
+        const missedItems = quizAnswers.filter((a) => !a.isCorrect);
+        const progressPct = quizQuestions.length
+          ? Math.round(((quizIndex + (quizFinished ? 1 : 0)) / quizQuestions.length) * 100)
+          : 0;
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="5 Soruluk Mini Quiz"
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          >
+            <div className="w-full max-w-2xl bg-surface border border-subtle rounded-2xl p-5 sm:p-7 space-y-5 max-h-[92vh] overflow-y-auto">
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-medium text-muted truncate">
+                    5 Soruluk Mini Quiz · {quizScopeLabel}
+                  </div>
+                  <h2 className="text-xl font-bold text-primary mt-0.5 font-mono tabular-nums">
+                    {quizFinished
+                      ? 'Mini Quiz Sonucu'
+                      : `Soru ${quizIndex + 1} / ${quizQuestions.length}`}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!quizFinished && (
+                    <button
+                      type="button"
+                      onClick={() => setQuizShowTimer((v) => !v)}
+                      title="Sakin süre göstergesini aç/kapat"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-lg border border-subtle bg-canvas text-xs font-mono tabular-nums text-secondary hover:text-primary"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-accent" />
+                      <span>{quizShowTimer ? formatQuizSeconds(quizElapsedSec) : 'Gizli'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setQuizOpen(false)}
+                    aria-label="Quizi kapat"
+                    className="p-2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Progress Bar */}
+              <div className="space-y-1">
+                <div className="h-2 w-full rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all duration-300"
+                    style={{
+                      width: `${
+                        quizFinished
+                          ? 100
+                          : Math.max(
+                              10,
+                              Math.round(((quizIndex + 1) / Math.max(1, quizQuestions.length)) * 100)
+                            )
+                      }%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-xs font-mono text-muted">
+                  <span>
+                    {quizFinished
+                      ? `${correctCount} / ${quizQuestions.length} doğru`
+                      : `${quizIndex + 1} / ${quizQuestions.length}`}
+                  </span>
+                  <span>%{quizFinished ? Math.round((correctCount / Math.max(1, quizQuestions.length)) * 100) : progressPct}</span>
+                </div>
+              </div>
+
+              {quizFinished ? (
+                /* Quiz End Summary */
+                <div className="space-y-5 pt-1">
+                  <div className="p-5 rounded-xl bg-canvas border border-subtle text-center space-y-2">
+                    <div
+                      className="w-12 h-12 mx-auto rounded-2xl flex items-center justify-center"
+                      style={{
+                        backgroundColor:
+                          correctCount >= 4 ? 'var(--success-soft)' : 'var(--accent-soft)',
+                        color: correctCount >= 4 ? 'var(--success)' : 'var(--accent)',
+                      }}
+                    >
+                      <Trophy className="w-6 h-6" />
+                    </div>
+                    <div className="text-3xl font-bold font-mono tabular-nums text-primary">
+                      {correctCount} / {quizQuestions.length} Doğru
+                    </div>
+                    <p className="text-sm text-secondary">
+                      {correctCount === quizQuestions.length
+                        ? 'Kusursuz! Tüm kartların anlamını doğru eşleştirdin.'
+                        : correctCount >= 4
+                        ? 'Çok iyi gidiyorsun! Kısa bir tekrarla tam puan gelir.'
+                        : 'Güzel pratik! Yanlış yaptığın kartları aşağıdan hızlıca gözden geçirebilirsin.'}
+                      {quizShowTimer ? ` · Süre: ${formatQuizSeconds(quizElapsedSec)}` : ''}
+                    </p>
+                  </div>
+
+                  {missedItems.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-sm font-bold text-primary">
+                        Tekrar Bakılacak Kartlar ({missedItems.length})
+                      </div>
+                      <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-subtle bg-canvas px-4">
+                        {missedItems.map(({ card }) => (
+                          <div key={card.id} className="py-3 space-y-1 text-sm">
+                            <div className="font-bold text-primary">{card.title}</div>
+                            <div className="text-secondary">{card.meaning}</div>
+                            <div className="text-xs text-muted">Örnek: {card.example}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleStartMiniQuiz}
+                      className="px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90"
+                    >
+                      Yeni 5 Soru
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuizOpen(false)}
+                      className="px-5 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                    >
+                      Cephaneliğe Dön
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                currentQ && (
+                  <div className="space-y-4">
+                    {/* Prompt Card */}
+                    {(() => {
+                      const subjId = getSubjectIdentity(
+                        getCategorySubjectKey(currentQ.card.category)
+                      );
+                      const SubjIcon = subjId.icon;
+                      return (
+                        <div
+                          className="p-5 rounded-xl bg-canvas border border-subtle text-center space-y-2"
+                          style={{ borderLeftWidth: '4px', borderLeftColor: subjId.stripe }}
+                        >
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                            style={{
+                              backgroundColor: subjId.bg,
+                              color: subjId.text,
+                              borderColor: subjId.border,
+                            }}
+                          >
+                            <SubjIcon className="w-3.5 h-3.5" />
+                            <span>{ARSENAL_CATEGORY_META[currentQ.card.category].label}</span>
+                          </span>
+                          <div className="text-2xl sm:text-3xl font-bold text-primary pt-1 break-words">
+                            {currentQ.card.title}
+                          </div>
+                          <p className="text-xs sm:text-sm text-muted">
+                            Doğru anlamı veya kuralı aşağıdan seç:
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    {/* 4 Choices */}
+                    <div className="space-y-2.5">
+                      {currentQ.options.map((opt, idx) => {
+                        const answered = quizSelectedIdx !== null;
+                        const isPicked = quizSelectedIdx === idx;
+                        const letters = ['A', 'B', 'C', 'D'];
+
+                        let choiceStyle: React.CSSProperties | undefined;
+                        let extraClass =
+                          'border-subtle bg-canvas text-primary hover:bg-surface-hover';
+
+                        if (answered) {
+                          if (opt.isCorrect) {
+                            extraClass = 'font-semibold';
+                            choiceStyle = {
+                              backgroundColor: 'var(--success-soft)',
+                              color: 'var(--success)',
+                              borderColor: 'var(--success)',
+                            };
+                          } else if (isPicked && !opt.isCorrect) {
+                            extraClass = 'font-medium';
+                            choiceStyle = {
+                              backgroundColor: 'rgba(225, 29, 72, 0.12)',
+                              color: '#e11d48',
+                              borderColor: 'rgba(225, 29, 72, 0.45)',
+                            };
+                          } else {
+                            extraClass = 'border-subtle bg-canvas/60 text-muted opacity-70';
+                          }
+                        }
+
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={answered}
+                            onClick={() => handleSelectQuizOption(idx)}
+                            style={choiceStyle}
+                            className={`w-full min-h-[48px] px-4 py-3 rounded-xl border text-left text-sm sm:text-base transition-colors flex items-start gap-3 ${extraClass}`}
+                          >
+                            <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-surface-muted text-secondary shrink-0 mt-0.5">
+                              {letters[idx] || idx + 1}
+                            </span>
+                            <span className="flex-1 leading-relaxed">{opt.text}</span>
+                            {answered && opt.isCorrect && (
+                              <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+                            )}
+                            {answered && isPicked && !opt.isCorrect && (
+                              <XCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Instant Example & Next Button */}
+                    {quizSelectedIdx !== null && (
+                      <div className="p-4 rounded-xl bg-canvas border border-subtle space-y-2.5">
+                        <div className="text-sm text-secondary leading-relaxed">
+                          <strong className="text-primary">Örnek Cümle: </strong>
+                          {currentQ.card.example}
+                        </div>
+                        {currentQ.card.tip && (
+                          <div className="text-xs sm:text-sm text-muted leading-relaxed">
+                            <strong className="text-secondary">İpucu: </strong>
+                            {currentQ.card.tip}
+                          </div>
+                        )}
+                        <div className="flex justify-end pt-1">
+                          <button
+                            type="button"
+                            onClick={handleNextQuizQuestion}
+                            className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+                          >
+                            <span>
+                              {quizIndex + 1 >= quizQuestions.length
+                                ? 'Sonucu Gör'
+                                : 'Sonraki Soru'}
+                            </span>
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )

@@ -27,10 +27,12 @@ import {
   WrittenExamStep,
 } from '../types';
 import {
+  computeTieredExamPriority,
   formatTurkishDate,
   getDayOfWeekKey,
   getTodayISO,
 } from '../utils/calculations';
+import { getSubjectIdentity } from '../utils/subjectStyles';
 import { isStandalonePWA } from '../utils/pinSecurity';
 import { aiService } from '../services/aiService';
 import {
@@ -278,7 +280,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
     setErrorMsg(null);
     setExamPlanLoading(true);
     try {
-      const res = await aiService.generateExamPlan(targets);
+      const res = await aiService.generateExamPlan(targets, data.mockExams);
       setExamPlanResult(res);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Yazılı stratejisi oluşturulamadı.');
@@ -718,40 +720,72 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
           ) : (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {upcomingExams.map((exam) => {
-                  const checked = selectedExamIds.includes(exam.id);
-                  return (
-                    <label
-                      key={exam.id}
-                      className={`p-3.5 rounded-lg border cursor-pointer flex items-start gap-3 transition-colors ${
-                        checked
-                          ? 'bg-accent-soft border-accent'
-                          : 'bg-canvas border-subtle hover:bg-surface-hover'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedExamIds((prev) =>
-                            prev.includes(exam.id)
-                              ? prev.filter((id) => id !== exam.id)
-                              : [...prev, exam.id]
-                          )
-                        }
-                        className="mt-1 rounded accent-[var(--accent)]"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-base font-semibold text-primary">
-                          {exam.subject} — {exam.examName}
+                {[...upcomingExams]
+                  .map((exam) => ({
+                    exam,
+                    tiered: computeTieredExamPriority(exam, data.mockExams),
+                  }))
+                  .sort((a, b) => a.tiered.rank - b.tiered.rank || a.tiered.daysLeft - b.tiered.daysLeft)
+                  .map(({ exam, tiered }) => {
+                    const checked = selectedExamIds.includes(exam.id);
+                    const subj = getSubjectIdentity(exam.subject);
+                    const SubjIcon = subj.icon;
+                    return (
+                      <label
+                        key={exam.id}
+                        className={`p-3.5 rounded-xl border cursor-pointer flex items-start gap-3 transition-colors ${
+                          checked
+                            ? 'bg-accent-soft border-accent'
+                            : 'bg-canvas border-subtle hover:bg-surface-hover'
+                        }`}
+                        style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedExamIds((prev) =>
+                              prev.includes(exam.id)
+                                ? prev.filter((id) => id !== exam.id)
+                                : [...prev, exam.id]
+                            )
+                          }
+                          className="mt-1 rounded accent-[var(--accent)]"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border"
+                              style={{
+                                backgroundColor: subj.bg,
+                                color: subj.text,
+                                borderColor: subj.border,
+                              }}
+                            >
+                              <SubjIcon className="w-3 h-3 shrink-0" />
+                              <span>{exam.subject}</span>
+                            </span>
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border shrink-0"
+                              style={{
+                                backgroundColor: tiered.badgeStyle.bg,
+                                color: tiered.badgeStyle.text,
+                                borderColor: tiered.badgeStyle.border,
+                              }}
+                            >
+                              {tiered.level}
+                            </span>
+                          </div>
+                          <div className="text-base font-semibold text-primary leading-snug">
+                            {exam.examName}
+                          </div>
+                          <div className="text-xs sm:text-sm text-muted font-mono tabular-nums">
+                            {formatTurkishDate(exam.date)} · {tiered.reason}
+                          </div>
                         </div>
-                        <div className="text-sm text-muted font-mono tabular-nums mt-0.5">
-                          {formatTurkishDate(exam.date)} · Öncelik: {exam.priority}
-                        </div>
-                      </div>
-                    </label>
-                  );
-                })}
+                      </label>
+                    );
+                  })}
               </div>
 
               <div className="flex justify-end">

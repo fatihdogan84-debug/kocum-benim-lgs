@@ -26,16 +26,17 @@ import {
 } from '../types';
 import {
   addDaysISO,
+  computeTieredExamPriority,
   daysBetweenISO,
   formatTRNumber,
   formatTurkishDate,
   getDayOfWeekKey,
   getExamPrepProgress,
-  getSubjectBadgeStyle,
   getTodayISO,
   SCHOOL_EXAM_SUBJECTS,
   SUBJECTS,
 } from '../utils/calculations';
+import { getSubjectIdentity } from '../utils/subjectStyles';
 import { aiService } from '../services/aiService';
 import { SimpleMarkdown } from './SimpleMarkdown';
 
@@ -476,7 +477,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
     setAiError(null);
     setAiPlanPreview(null);
     try {
-      const response = await aiService.generateExamPlan(targets);
+      const response = await aiService.generateExamPlan(targets, data.mockExams);
       setAiPlanPreview(response);
     } catch (err) {
       setAiError(
@@ -995,14 +996,17 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
 
       {/* Written Exams List */}
       {filteredExams.length === 0 ? (
-        <div className="bg-surface border border-subtle rounded-xl p-10 text-center space-y-3">
-          <p className="text-base text-secondary">
-            Seçili filtrede kayıtlı okul yazılısı bulunmuyor.
+        <div className="bg-surface border border-subtle rounded-xl p-8 sm:p-10 text-center space-y-3">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+            <CalendarPlus className="w-6 h-6" />
+          </div>
+          <p className="text-base text-secondary max-w-md mx-auto">
+            Seçili filtrede kayıtlı okul yazılısı görünmüyor. İlk yazılı tarihini ekleyerek hazırlık takvimini başlatabilirsin.
           </p>
           <button
             type="button"
             onClick={() => setShowAddForm(true)}
-            className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+            className="min-h-[44px] px-5 py-2 text-sm font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg transition-colors"
           >
             İlk Yazılıyı Ekle
           </button>
@@ -1014,6 +1018,11 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
             const daysLeft = daysBetweenISO(todayISO, exam.date);
             const progress = getExamPrepProgress(exam);
             const isCheckedForAi = selectedForAi.includes(exam.id);
+            const subj = getSubjectIdentity(exam.subject);
+            const SubjIcon = subj.icon;
+            const tiered = !isCompleted
+              ? computeTieredExamPriority(exam, data.mockExams, todayISO)
+              : null;
 
             const trimmedStrategyNote = (exam.strategyNote || '').trim();
             const isEditingNote = editingNoteExamId === exam.id;
@@ -1034,6 +1043,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                     ? 'border-accent ring-2 ring-[var(--accent)]/30'
                     : 'border-subtle'
                 }`}
+                style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
               >
                 {/* Top Header Row */}
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
@@ -1060,25 +1070,37 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                       <span>{exam.term}</span>
                       <span>·</span>
                       <span className="font-mono tabular-nums">{formatTurkishDate(exam.date)}</span>
-                      <span>·</span>
-                      <span>Öncelik: {exam.priority}</span>
+                      {tiered ? (
+                        <span
+                          title={tiered.reason}
+                          className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border"
+                          style={{
+                            backgroundColor: tiered.badgeStyle.bg,
+                            color: tiered.badgeStyle.text,
+                            borderColor: tiered.badgeStyle.border,
+                          }}
+                        >
+                          Öncelik: {tiered.level}
+                        </span>
+                      ) : (
+                        <>
+                          <span>·</span>
+                          <span>Öncelik: {exam.priority}</span>
+                        </>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      {(() => {
-                        const badge = getSubjectBadgeStyle(exam.subject);
-                        return (
-                          <span
-                            className="px-2.5 py-0.5 rounded-md font-semibold text-xs border"
-                            style={{
-                              backgroundColor: badge.bg,
-                              color: badge.text,
-                              borderColor: badge.border,
-                            }}
-                          >
-                            {exam.subject}
-                          </span>
-                        );
-                      })()}
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-semibold text-xs border"
+                        style={{
+                          backgroundColor: subj.bg,
+                          color: subj.text,
+                          borderColor: subj.border,
+                        }}
+                      >
+                        <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{exam.subject}</span>
+                      </span>
                       <h2 className="text-xl font-bold text-primary">
                         {exam.examName}
                       </h2>

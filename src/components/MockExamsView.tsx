@@ -15,12 +15,14 @@ import {
 } from 'recharts';
 import {
   AlertTriangle,
+  Check,
   Clock,
   Edit3,
   Info,
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Target,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,6 +33,7 @@ import {
   MockBranchResult,
   MockExam,
   MockExamType,
+  MockQuickErrorTag,
   Subject,
 } from '../types';
 import {
@@ -154,6 +157,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
   const [errorCauseCounts, setErrorCauseCounts] = useState<
     Partial<Record<ErrorRootCause, number>>
   >({});
+  const [quickErrorTags, setQuickErrorTags] = useState<MockQuickErrorTag[]>([]);
+  const [selectedQuickBranch, setSelectedQuickBranch] = useState<MockBranch | ''>('');
   const [notes, setNotes] = useState('');
   const [wrongModalOpen, setWrongModalOpen] = useState(false);
   const [wrongPrefill, setWrongPrefill] = useState<WrongReviewQuickPrefill | null>(null);
@@ -175,6 +180,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     setApplyThreeWrongPenalty(true);
     setBranches(createStandardLgsBranchRows());
     setErrorCauseCounts({});
+    setQuickErrorTags([]);
+    setSelectedQuickBranch('');
     setNotes('');
   };
 
@@ -313,6 +320,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     );
     setAutoComputeBlank(false);
     setErrorCauseCounts({ ...(exam.errorCauseCounts || {}) });
+    setQuickErrorTags(exam.quickErrorTags ? exam.quickErrorTags.map((t) => ({ ...t })) : []);
+    setSelectedQuickBranch('');
     setNotes(exam.notes || '');
     setShowAddForm(true);
     window.setTimeout(() => {
@@ -882,6 +891,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         : {}),
       branches: cleanedBranches,
       errorCauseCounts,
+      ...(quickErrorTags.length > 0 ? { quickErrorTags } : {}),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
       applyThreeWrongPenalty,
     };
@@ -1483,31 +1493,132 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             })}
           </div>
 
-          {/* Error Root Cause Counts */}
-          <div className="pt-4 border-t border-subtle space-y-3">
-            <div className="text-sm font-semibold text-primary">
-              Deneme Yanlışları Hata Kök Nedeni Dağılımı (Soru Adedi)
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {ERROR_ROOT_CAUSES.map((cause) => (
-                <div key={cause}>
-                  <label className="block text-xs sm:text-sm text-muted mb-1 truncate" title={cause}>
-                    {cause}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={errorCauseCounts[cause] ?? 0}
-                    onChange={(e) =>
-                      setErrorCauseCounts((prev) => ({
-                        ...prev,
-                        [cause]: Math.max(0, Number(e.target.value) || 0),
-                      }))
-                    }
-                    className="w-full min-h-[40px] px-2.5 py-1.5 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
-                  />
+          {/* One-Tap Quick Error Root Cause Picker + Numeric Distribution (Idempotent, zero duplicate counts) */}
+          <div className="pt-4 border-t border-subtle space-y-4">
+            <div className="rounded-xl border border-subtle bg-canvas p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-primary">
+                    Bu denemede en çok nerede takıldın? (Tek tıkla seç)
+                  </div>
+                  <p className="text-xs text-muted mt-0.5">
+                    İsteğe bağlı: hızlıca 1 veya daha fazla neden işaretle — aşağıdaki hata dağılımıyla otomatik senkronlanır.
+                  </p>
                 </div>
-              ))}
+                <select
+                  aria-label="Hızlı etiket branş seçimi"
+                  value={selectedQuickBranch}
+                  onChange={(e) => setSelectedQuickBranch(e.target.value as MockBranch | '')}
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm text-primary shrink-0"
+                >
+                  <option value="">Ders: Genel / Tümü</option>
+                  {MOCK_BRANCHES.map((branch) => (
+                    <option key={branch} value={branch}>
+                      {branch}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {ERROR_ROOT_CAUSES.map((cause) => {
+                  const targetBranch = selectedQuickBranch || undefined;
+                  const isSelected = quickErrorTags.some(
+                    (t) => t.cause === cause && (t.branch || undefined) === targetBranch
+                  );
+                  return (
+                    <button
+                      key={cause}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        if (isSelected) {
+                          const nextTags = quickErrorTags.filter(
+                            (t) => !(t.cause === cause && (t.branch || undefined) === targetBranch)
+                          );
+                          setQuickErrorTags(nextTags);
+                          const stillHasCause = nextTags.some((t) => t.cause === cause);
+                          if (!stillHasCause && (errorCauseCounts[cause] ?? 0) === 1) {
+                            setErrorCauseCounts((prev) => ({ ...prev, [cause]: 0 }));
+                          }
+                        } else {
+                          const nextTag: MockQuickErrorTag = targetBranch
+                            ? { cause, branch: targetBranch }
+                            : { cause };
+                          setQuickErrorTags((prev) => [...prev, nextTag]);
+                          if ((errorCauseCounts[cause] ?? 0) === 0) {
+                            setErrorCauseCounts((prev) => ({ ...prev, [cause]: 1 }));
+                          }
+                        }
+                      }}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                        isSelected
+                          ? 'bg-accent text-accent-fg border-accent shadow-xs'
+                          : 'bg-surface border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      <span>{cause}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {quickErrorTags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-subtle">
+                  <span className="text-xs text-muted mr-1">Seçilenler:</span>
+                  {quickErrorTags.map((tag, idx) => (
+                    <span
+                      key={`${tag.cause}-${tag.branch || 'all'}-${idx}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-accent-soft text-accent border border-accent/25"
+                    >
+                      <span>{tag.branch ? `${tag.branch} · ${tag.cause}` : tag.cause}</span>
+                      <button
+                        type="button"
+                        aria-label="Etiketi kaldır"
+                        onClick={() => {
+                          const nextTags = quickErrorTags.filter((_, i) => i !== idx);
+                          setQuickErrorTags(nextTags);
+                          const stillHasCause = nextTags.some((t) => t.cause === tag.cause);
+                          if (!stillHasCause && (errorCauseCounts[tag.cause] ?? 0) === 1) {
+                            setErrorCauseCounts((prev) => ({ ...prev, [tag.cause]: 0 }));
+                          }
+                        }}
+                        className="hover:opacity-75"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-sm font-semibold text-primary">
+                Deneme Yanlışları Hata Kök Nedeni Dağılımı (Soru Adedi)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                {ERROR_ROOT_CAUSES.map((cause) => (
+                  <div key={cause}>
+                    <label className="block text-xs sm:text-sm text-muted mb-1 truncate" title={cause}>
+                      {cause}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={errorCauseCounts[cause] ?? 0}
+                      onChange={(e) =>
+                        setErrorCauseCounts((prev) => ({
+                          ...prev,
+                          [cause]: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full min-h-[40px] px-2.5 py-1.5 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -2320,9 +2431,22 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         </div>
 
         {sortedMocks.length === 0 ? (
-          <p className="py-6 text-base text-muted text-center">
-            Henüz deneme sınavı kaydı eklenmemiş.
-          </p>
+          <div className="py-10 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+              <Target className="w-6 h-6" />
+            </div>
+            <p className="text-sm sm:text-base text-secondary max-w-md mx-auto">
+              Henüz kayıtlı deneme sınavın yok. İlk denemeni girerek net gelişimini ve hata kök nedenlerini takip etmeye başlayabilirsin.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenNewForm}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>İlk Denemeyi Ekle</span>
+            </button>
+          </div>
         ) : historyFilteredMocks.length === 0 ? (
           <div className="py-8 flex flex-col items-center justify-center gap-3 text-center rounded-xl bg-canvas border border-subtle px-4">
             <p className="text-sm sm:text-base text-muted">
@@ -2516,6 +2640,20 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {exam.quickErrorTags && exam.quickErrorTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted">Öne çıkan takılma:</span>
+                      {exam.quickErrorTags.map((tag, idx) => (
+                        <span
+                          key={`${exam.id}-qet-${idx}`}
+                          className="px-2 py-0.5 rounded-md text-xs font-medium bg-surface-muted text-secondary border border-subtle"
+                        >
+                          {tag.branch ? `${tag.branch} · ${tag.cause}` : tag.cause}
+                        </span>
+                      ))}
                     </div>
                   )}
 

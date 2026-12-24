@@ -4,11 +4,16 @@ import {
   AiExamPlanResponse,
   AppData,
   ChatMessage,
+  MockExam,
   ParsedQuickEntry,
   UserRole,
   WrittenExam,
 } from '../types';
-import { buildAnonymizedCoachContext, getTodayISO } from '../utils/calculations';
+import {
+  buildAnonymizedCoachContext,
+  computeTieredExamPriority,
+  getTodayISO,
+} from '../utils/calculations';
 import { getStoredGeminiApiKey } from './storageService';
 
 const MODEL_NAME = 'gemini-helium';
@@ -340,27 +345,36 @@ Görevin: Eksik konulara, soru hızı darboğazlarına, seçilen dinlenme günü
     }
   },
 
-  async generateExamPlan(exams: WrittenExam[]): Promise<AiExamPlanResponse> {
+  async generateExamPlan(
+    exams: WrittenExam[],
+    mockExams: MockExam[] = []
+  ): Promise<AiExamPlanResponse> {
     if (!exams.length) {
       throw new Error('Lütfen plan üretilecek en az bir yazılı seçin.');
     }
     try {
       const ai = getBrowserAiClient();
       const todayDate = getTodayISO();
-      const sanitizedExams = exams.map((e) => ({
-        id: e.id,
-        subject: e.subject,
-        examName: e.examName,
-        date: e.date,
-        topics: e.topics,
-        priority: e.priority,
-      }));
+      const sanitizedExams = exams.map((e) => {
+        const tiered = computeTieredExamPriority(e, mockExams, todayDate);
+        return {
+          id: e.id,
+          subject: e.subject,
+          examName: e.examName,
+          date: e.date,
+          daysRemaining: tiered.daysLeft,
+          topics: e.topics,
+          priority: tiered.level,
+          prepCompletionPct: tiered.prepPct,
+        };
+      });
 
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
         store: false,
         system_instruction: `${COACH_BASE_RULES}
 Görevin: Seçilen okul yazılı(lar)ı için MEB açık uçlu sınav formatına uygun, bugünün tarihi (${todayDate}) ile yazılı tarihi arasına dengeli dağıtılmış gün gün çalışma planı (JSON) oluşturmak.
+- Her yazılı kademeli öncelik derecesiyle gönderilir (Kritik > Yüksek > Orta > Normal): "Kritik" ve "Yüksek" öncelikli yazılılara daha erken başlangıç ve daha fazla çalışma/soru adımı ayır; "Orta" ve "Normal" yazılılara daha hafif, dengeli tempo ver.
 - Her yazılı için kalan gün sayısına göre 3 ila 6 net adım oluştur: (1) Defter / konu özeti tekrarı, (2) MEB örnek senaryo & açık uçlu soru çözümü, (3) Yanlış/zor soru & kavram tekrarı, (4) Sınavdan bir gün önce hafif genel prova.
 - Tarihler YYYY-MM-DD formatında, bugünün tarihi ile yazılıdan bir gün öncesi arasında olmalı.
 - Her adım için examId alanını gönderilen yazılı id'si ile birebir eşleştir.`,

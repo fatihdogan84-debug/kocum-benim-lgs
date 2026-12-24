@@ -49,6 +49,7 @@ export type ErrorRootCause =
   | 'Süre Yetmedi';
 
 export type ExamPriority = 'Yüksek' | 'Orta' | 'Normal';
+export type TieredExamPriority = 'Kritik' | 'Yüksek' | 'Orta' | 'Normal';
 export type ExamTerm = '1. Dönem' | '2. Dönem';
 
 export type DayOfWeekKey =
@@ -150,6 +151,11 @@ export interface MockBranchResult {
 
 export type MockExamType = 'standard_lgs' | 'branch_custom';
 
+export interface MockQuickErrorTag {
+  cause: ErrorRootCause;
+  branch?: MockBranch;
+}
+
 export interface MockExam {
   id: string;
   name: string;
@@ -162,6 +168,7 @@ export interface MockExam {
   numericalDurationMinutes?: number; // Optional Sayısal session duration (e.g. 80 dk)
   branches: MockBranchResult[];
   errorCauseCounts: Partial<Record<ErrorRootCause, number>>;
+  quickErrorTags?: MockQuickErrorTag[]; // Optional 1-tap root cause (+ optional branch) chips
   notes?: string;
   applyThreeWrongPenalty?: boolean;
   updatedAt?: string;

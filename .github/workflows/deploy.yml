@@ -25,7 +25,23 @@ jobs:
         with:
           node-version: 22
       - name: Paketleri yükle
-        run: npm install --legacy-peer-deps && npm install --no-save --legacy-peer-deps "react-is@^$(node -p 'require("./node_modules/react/package.json").version.split(".")[0]')"
+        id: install
+        run: |
+          if [ -f package-lock.json ]; then
+            echo "had_lock=true" >> "$GITHUB_OUTPUT"
+            npm ci --legacy-peer-deps
+          else
+            echo "had_lock=false" >> "$GITHUB_OUTPUT"
+            npm install --legacy-peer-deps
+          fi
+      - name: package-lock.json çıktısını sakla (yalnızca depoda yoksa)
+        if: steps.install.outputs.had_lock == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-lock
+          path: package-lock.json
+          retention-days: 7
+          if-no-files-found: warn
       - name: Derle
         run: npm run build
       - name: Pages paketini yükle

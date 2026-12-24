@@ -58,6 +58,60 @@ export function buildLinkedPlannerTitle(
   return `${book.lesson} · ${shortBook} · ${test.name} (${test.questionCount} soru)`;
 }
 
+/**
+ * Produces a concise, readable 2-line-friendly label for the 7-day Planner Board cards
+ * by abbreviating repetitive book/publisher/grade phrases and "Test N" -> "TN",
+ * while callers retain full `task.title` in the native `title` hover attribute.
+ */
+export function buildCompactPlannerCardTitle(
+  task: Pick<PlannerTask, 'title' | 'subject' | 'sourceTestId'>,
+  meta?: QuestionBankTestMeta | null
+): string {
+  const shortenBookName = (raw: string): string => {
+    let s = raw
+      .replace(/\b\d+\.\s*Sınıf\b/gi, '')
+      .replace(/\bLGS\b/gi, '')
+      .replace(/\bSoru\s*Bankası\b/gi, 'SB')
+      .replace(/\bYeni\s*Nesil\b/gi, '')
+      .replace(/\bYayınları\b/gi, '')
+      .replace(/\bYayıncılık\b/gi, '')
+      .replace(/\bAkademi\b/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (!s) s = raw.trim();
+    if (s.length > 22) s = `${s.slice(0, 20).trim()}…`;
+    return s;
+  };
+
+  const shortenTestName = (raw: string): string => {
+    const cleaned = raw
+      .replace(/\bTest\s*[-:#]?\s*(\d+)\b/gi, 'T$1')
+      .replace(/\bKazanım\s*Testi\s*(\d+)\b/gi, 'KT$1')
+      .replace(/\bÜnite\s*Değerlendirme\s*Testi\s*(\d*)\b/gi, (_, n: string) =>
+        n ? `ÜDT${n}` : 'ÜDT'
+      )
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    return cleaned.length > 22 ? `${cleaned.slice(0, 20).trim()}…` : cleaned;
+  };
+
+  if (meta) {
+    const shortBook = shortenBookName(meta.book.name);
+    const shortTest = shortenTestName(meta.test.name);
+    return `${shortBook} · ${shortTest}`;
+  }
+
+  // Fallback for tasks without loaded catalog metadata
+  let fallback = task.title
+    .replace(/\(\d+\s*soru\)\s*$/i, '')
+    .trim();
+  if (fallback.startsWith(`${task.subject} · `)) {
+    fallback = fallback.slice(`${task.subject} · `.length).trim();
+  }
+  fallback = fallback.replace(/\bTest\s*[-:#]?\s*(\d+)\b/gi, 'T$1').trim();
+  return fallback || task.title;
+}
+
 export function estimateTestMinutesExact(
   lesson: Subject,
   questionCount: number,
@@ -181,7 +235,8 @@ export function findBestNextAvailableDate(
 export function syncAssignTestsInAppData(
   prev: AppData,
   items: QuestionBankTestMeta[],
-  targetDateISO: string
+  targetDateISO: string,
+  customDurationByTestId?: Record<string, number>
 ): AppData {
   if (items.length === 0) return prev;
   const now = Date.now();
@@ -203,12 +258,17 @@ export function syncAssignTestsInAppData(
       u: now,
     };
 
-    const estMin = Math.max(
+    const overrideDur = customDurationByTestId?.[test.id];
+    const autoEstMin = Math.max(
       1,
       Math.round(
         estimateTestMinutesExact(book.lesson, test.questionCount, prev.settings.paceTargets)
       )
     );
+    const estMin =
+      typeof overrideDur === 'number' && Number.isFinite(overrideDur) && overrideDur > 0
+        ? Math.round(overrideDur)
+        : autoEstMin;
     const title = buildLinkedPlannerTitle(book, test);
 
     const matchingIndices: number[] = [];
@@ -225,7 +285,12 @@ export function syncAssignTestsInAppData(
         subject: book.lesson,
         day: targetDayKey,
         scheduledDate: targetDateISO,
-        estimatedMinutes: estMin,
+        estimatedMinutes:
+          typeof overrideDur === 'number' && Number.isFinite(overrideDur) && overrideDur > 0
+            ? Math.round(overrideDur)
+            : existingTask.estimatedMinutes && existingTask.estimatedMinutes > 0
+              ? existingTask.estimatedMinutes
+              : estMin,
         targetQuestions: test.questionCount,
         completed: false,
       };

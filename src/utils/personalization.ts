@@ -69,7 +69,64 @@ export interface ThemeCatalogItem {
 }
 
 export const PERSONALIZATION_STORAGE_KEY = 'kocum_benim_personalization_v1';
+export const UI_PREFS_STORAGE_KEY = 'kocum_benim_ui_prefs_v1';
 export const MAX_NICKNAME_LENGTH = 20;
+
+export type PlannerDesktopViewMode = 'board' | 'daily';
+
+export interface DeviceUiPrefs {
+  sidebarCollapsed: boolean;
+  plannerDesktopView: PlannerDesktopViewMode;
+}
+
+export const DEFAULT_DEVICE_UI_PREFS: DeviceUiPrefs = {
+  sidebarCollapsed: false,
+  plannerDesktopView: 'board',
+};
+
+export function loadDeviceUiPrefs(): DeviceUiPrefs {
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_DEVICE_UI_PREFS };
+    const parsed = JSON.parse(raw) as Partial<DeviceUiPrefs>;
+    const sidebarCollapsed =
+      typeof parsed.sidebarCollapsed === 'boolean'
+        ? parsed.sidebarCollapsed
+        : DEFAULT_DEVICE_UI_PREFS.sidebarCollapsed;
+    const plannerDesktopView: PlannerDesktopViewMode =
+      parsed.plannerDesktopView === 'board' || parsed.plannerDesktopView === 'daily'
+        ? parsed.plannerDesktopView
+        : DEFAULT_DEVICE_UI_PREFS.plannerDesktopView;
+    return { sidebarCollapsed, plannerDesktopView };
+  } catch {
+    return { ...DEFAULT_DEVICE_UI_PREFS };
+  }
+}
+
+export function saveDeviceUiPrefs(patch: Partial<DeviceUiPrefs>): void {
+  try {
+    let existing: Record<string, unknown> = {};
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    }
+    const next = {
+      ...existing,
+      ...(typeof patch.sidebarCollapsed === 'boolean'
+        ? { sidebarCollapsed: patch.sidebarCollapsed }
+        : {}),
+      ...(patch.plannerDesktopView === 'board' || patch.plannerDesktopView === 'daily'
+        ? { plannerDesktopView: patch.plannerDesktopView }
+        : {}),
+    };
+    window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or private-mode errors gracefully
+  }
+}
 
 export const DEFAULT_PERSONALIZATION: PersonalizationPrefs = {
   avatarId: 'rocket',

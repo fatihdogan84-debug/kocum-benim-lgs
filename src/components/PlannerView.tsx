@@ -1,14 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  BarChart3,
   BookMarked,
+  BookOpenCheck,
+  CalendarDays,
   CalendarPlus,
   CalendarRange,
   CheckCircle2,
   Circle,
   Coffee,
+  Edit3,
+  GripVertical,
   Inbox,
+  LayoutGrid,
+  List,
   Plus,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import {
@@ -24,25 +33,31 @@ import {
   DAYS_OF_WEEK,
   formatTurkishShortDate,
   getCurrentWeekDays,
+  getDayCapacityLevel,
+  getDayLoadSummary,
+  getDayOfWeekKey,
   getTodayISO,
-  SUBJECTS,
   toggleRestDayInAppData,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
+import { PlannerDesktopViewMode } from '../utils/personalization';
 import {
   applyBookMetaOverrides,
   loadCachedCatalog,
   loadHybridCatalog,
 } from '../services/questionBankService';
 import {
+  buildCompactPlannerCardTitle,
   buildTestLookup,
   findBestNextAvailableDate,
   QuestionBankTestMeta,
+  syncAssignTestsInAppData,
   syncClearOrLegacyTestsInAppData,
   syncRescheduleAssignedTestInAppData,
   syncSolveTestInAppData,
 } from '../services/questionBankSync';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
+import { PlannerTaskModal } from './PlannerTaskModal';
 
 interface PlannerViewProps {
   data: AppData;
@@ -50,6 +65,26 @@ interface PlannerViewProps {
   onOpenPeriodSummary?: () => void;
   isCloudMode?: boolean;
   onCelebrate?: (message: string, subtitle?: string) => void;
+  desktopViewPreference?: PlannerDesktopViewMode;
+  onChangeDesktopViewPreference?: (mode: PlannerDesktopViewMode) => void;
+  onOpenWrittenExam?: (examId: string) => void;
+  onOpenMockExams?: () => void;
+}
+
+interface MoveUndoRecord {
+  taskId: string;
+  sourceTestId?: string;
+  fromDay: DayOfWeekKey | 'pool';
+  fromScheduledDate?: string;
+  toDay: DayOfWeekKey | 'pool';
+  message: string;
+  warning?: string;
+}
+
+function getCapacityBarColor(level: 'rahat' | 'dengeli' | 'yogun'): string {
+  if (level === 'rahat') return 'var(--success)';
+  if (level === 'dengeli') return 'var(--info)';
+  return 'var(--warning)';
 }
 
 export const PlannerView: React.FC<PlannerViewProps> = ({
@@ -58,19 +93,55 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onOpenPeriodSummary,
   isCloudMode = false,
   onCelebrate,
+  desktopViewPreference = 'board',
+  onChangeDesktopViewPreference,
+  onOpenWrittenExam,
+  onOpenMockExams,
 }) => {
   const isCoach = data.role === 'coach';
-  const taskTitleInputRef = useRef<HTMLInputElement | null>(null);
-  const [selectedDay, setSelectedDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
-  const [title, setTitle] = useState('');
-  const [subject, setSubject] = useState<Subject>('Matematik');
-  const [targetDay, setTargetDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
-  const [estimatedMinutes, setEstimatedMinutes] = useState<number>(30);
-  const [targetQuestions, setTargetQuestions] = useState<number>(0);
-  const [isWrittenPrep, setIsWrittenPrep] = useState(false);
-  const [plannerNotice, setPlannerNotice] = useState<string | null>(null);
+  const todayISO = getTodayISO();
+  const currentWeekDays = useMemo(() => getCurrentWeekDays(todayISO), [todayISO]);
+  const currentWeekDateSet = useMemo(
+    () => new Set(currentWeekDays.map((d) => d.dateISO)),
+    [currentWeekDays]
+  );
 
-  // Cached + hybrid Question Bank catalog for linked tasks
+  // View mode: desktop >= 1024px defaults to saved desktopViewPreference ('board'), < 1024px defaults to 'daily'
+  const [viewMode, setViewMode] = useState<PlannerDesktopViewMode>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      return desktopViewPreference;
+    }
+    return 'daily';
+  });
+
+  const handleChangeViewMode = (next: PlannerDesktopViewMode) => {
+    setViewMode(next);
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+      onChangeDesktopViewPreference?.(next);
+    }
+  };
+
+  const [selectedDay, setSelectedDay] = useState<DayOfWeekKey>(() =>
+    getDayOfWeekKey(todayISO)
+  );
+  const [plannerNotice, setPlannerNotice] = useState<string | null>(null);
+  const [moveUndo, setMoveUndo] = useState<MoveUndoRecord | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  // Modal state (Add or Detail/Edit/Move)
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'add' | 'detail'>('add');
+  const [modalInitialDay, setModalInitialDay] = useState<DayOfWeekKey | 'pool'>(() =>
+    getDayOfWeekKey(todayISO)
+  );
+  const [modalInitialTab, setModalInitialTab] = useState<'free' | 'qb'>('free');
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+
+  // HTML5 Drag & Drop state (strictly Coach-only)
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverDay, setDragOverDay] = useState<DayOfWeekKey | 'pool' | null>(null);
+
+  // Cached + hybrid Question Bank catalog for linked tasks & picker
   const [rawCatalogBooks, setRawCatalogBooks] = useState<QuestionBankBook[]>(() =>
     loadCachedCatalog()
   );
@@ -90,6 +161,22 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     };
   }, [isCloudMode]);
 
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Reset drag state if Coach locks PIN mid-session
+  useEffect(() => {
+    if (!isCoach) {
+      setDraggingTaskId(null);
+      setDragOverDay(null);
+    }
+  }, [isCoach]);
+
   const catalogBooks = useMemo(
     () => rawCatalogBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),
     [rawCatalogBooks, data.bookMetaOverrides]
@@ -100,7 +187,28 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     [data.archivedBookIds]
   );
 
-  const todayISO = getTodayISO();
+  const detailTask = useMemo(
+    () => (detailTaskId ? data.plannerTasks.find((t) => t.id === detailTaskId) || null : null),
+    [detailTaskId, data.plannerTasks]
+  );
+
+  const showNotice = (msg: string, durationMs = 4200) => {
+    setPlannerNotice(msg);
+    window.setTimeout(() => {
+      setPlannerNotice((curr) => (curr === msg ? null : curr));
+    }, durationMs);
+  };
+
+  const showMoveUndoToast = (record: MoveUndoRecord) => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    setMoveUndo(record);
+    undoTimerRef.current = window.setTimeout(() => {
+      setMoveUndo(null);
+      undoTimerRef.current = null;
+    }, 5500);
+  };
 
   // Compute weekly actuals (last 7 days) vs weekly goals
   const weeklyProgress = useMemo(() => {
@@ -124,19 +232,122 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     return { totalMinutes, totalQuestions, totalPages, bySubject };
   }, [data.studyLogs, data.readingLogs, todayISO]);
 
-  const handleAddTask = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
+  // Unified daily load summaries for all 7 days of current week (shared single-source math)
+  const weekLoadByDay = useMemo(() => {
+    const map: Record<DayOfWeekKey, ReturnType<typeof getDayLoadSummary>> = {} as Record<
+      DayOfWeekKey,
+      ReturnType<typeof getDayLoadSummary>
+    >;
+    for (const wd of currentWeekDays) {
+      map[wd.dayKey] = getDayLoadSummary(data, wd.dateISO, {
+        currentWeekDateSet,
+        testLookup,
+        archivedSet,
+        todayISO,
+      });
+    }
+    return map;
+  }, [data, currentWeekDays, currentWeekDateSet, testLookup, archivedSet, todayISO]);
 
+  // Written exams & Mock exams indexed by dateISO inside the current week
+  const examsByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        written: typeof data.writtenExams;
+        mocks: typeof data.mockExams;
+      }
+    >();
+    for (const wd of currentWeekDays) {
+      map.set(wd.dateISO, { written: [], mocks: [] });
+    }
+    for (const exam of data.writtenExams) {
+      const bucket = map.get(exam.date);
+      if (bucket) bucket.written.push(exam);
+    }
+    for (const mock of data.mockExams) {
+      const bucket = map.get(mock.date);
+      if (bucket) bucket.mocks.push(mock);
+    }
+    return map;
+  }, [data.writtenExams, data.mockExams, currentWeekDays]);
+
+  // Tasks grouped by current week days, pool, and future-week scheduled tasks
+  const { tasksByDay, poolTasks, otherWeekTasks } = useMemo(() => {
+    const byDay: Record<DayOfWeekKey, PlannerTask[]> = {
+      Pazartesi: [],
+      Salı: [],
+      Çarşamba: [],
+      Perşembe: [],
+      Cuma: [],
+      Cumartesi: [],
+      Pazar: [],
+    };
+    const pool: PlannerTask[] = [];
+    const otherWeek: PlannerTask[] = [];
+
+    for (const task of data.plannerTasks) {
+      if (task.day === 'pool') {
+        pool.push(task);
+        continue;
+      }
+      if (task.scheduledDate && !currentWeekDateSet.has(task.scheduledDate)) {
+        otherWeek.push(task);
+        continue;
+      }
+      if (byDay[task.day]) {
+        byDay[task.day].push(task);
+      }
+    }
+
+    // Sort tasks inside each day: uncompleted first, then completed
+    for (const d of DAYS_OF_WEEK) {
+      byDay[d].sort((a, b) => Number(a.completed) - Number(b.completed));
+    }
+    otherWeek.sort((a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || ''));
+
+    return { tasksByDay: byDay, poolTasks: pool, otherWeekTasks: otherWeek };
+  }, [data.plannerTasks, currentWeekDateSet]);
+
+  const activeDayTasks = tasksByDay[selectedDay] || [];
+  const completedCount = data.plannerTasks.filter((t) => t.completed).length;
+
+  const openAddModal = (day: DayOfWeekKey | 'pool', tab: 'free' | 'qb' = 'free') => {
+    setModalMode('add');
+    setModalInitialDay(day);
+    setModalInitialTab(isCoach ? tab : 'free');
+    setDetailTaskId(null);
+    setModalOpen(true);
+  };
+
+  const openDetailModal = (task: PlannerTask) => {
+    setModalMode('detail');
+    setDetailTaskId(task.id);
+    setModalOpen(true);
+  };
+
+  const handleAddFreeTask = (payload: {
+    title: string;
+    subject: Subject;
+    day: DayOfWeekKey | 'pool';
+    estimatedMinutes?: number;
+    targetQuestions?: number;
+    isWrittenExamPrep: boolean;
+  }) => {
+    const matchedWeekDay =
+      payload.day !== 'pool'
+        ? currentWeekDays.find((d) => d.dayKey === payload.day)
+        : undefined;
     const newTask: PlannerTask = {
-      id: `pt-${Date.now()}`,
-      title: title.trim(),
-      subject,
-      day: targetDay,
-      estimatedMinutes: estimatedMinutes > 0 ? estimatedMinutes : undefined,
-      targetQuestions: !isWrittenPrep && targetQuestions > 0 ? targetQuestions : undefined,
+      id: `pt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title: payload.title,
+      subject: payload.subject,
+      day: payload.day,
+      ...(matchedWeekDay ? { scheduledDate: matchedWeekDay.dateISO } : {}),
+      estimatedMinutes: payload.estimatedMinutes,
+      targetQuestions: payload.targetQuestions,
       completed: false,
-      isWrittenExamPrep: isWrittenPrep,
+      isWrittenExamPrep: payload.isWrittenExamPrep,
       createdBy: data.role,
     };
 
@@ -145,18 +356,82 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       plannerTasks: [...prev.plannerTasks, newTask],
     }));
 
-    setTitle('');
-    setTargetQuestions(0);
-    setIsWrittenPrep(false);
+    if (payload.day !== 'pool') {
+      setSelectedDay(payload.day);
+    }
   };
 
-  const currentWeekDays = useMemo(() => getCurrentWeekDays(todayISO), [todayISO]);
+  // Single atomic _rev + runTransaction batch assignment of Question Bank tests
+  const handleAddQuestionBankTests = (
+    items: QuestionBankTestMeta[],
+    targetDateISO: string,
+    customDurationByTestId: Record<string, number>
+  ) => {
+    if (!isCoach || items.length === 0) return;
+    const targetDayKey = getDayOfWeekKey(targetDateISO);
+    onUpdateData((prev) =>
+      syncAssignTestsInAppData(prev, items, targetDateISO, customDurationByTestId)
+    );
+    setSelectedDay(targetDayKey);
+    showNotice(
+      items.length === 1
+        ? `"${items[0].test.name}" ${targetDayKey} gününe eklendi ve Soru Bankaları ile bağlandı.`
+        : `${items.length} soru bankası testi ${targetDayKey} gününe atomik olarak eklendi.`
+    );
+  };
+
+  // Single-click "Bu güne taşı" inside Question Bank picker
+  const handleMoveAssignedTestToDate = (
+    meta: QuestionBankTestMeta,
+    targetDateISO: string
+  ) => {
+    if (!isCoach) return;
+    const targetDayKey = getDayOfWeekKey(targetDateISO);
+    onUpdateData((prev) =>
+      syncRescheduleAssignedTestInAppData(prev, meta.test.id, targetDateISO, meta)
+    );
+    showNotice(`"${meta.test.name}" ${targetDayKey} gününe taşındı.`);
+  };
+
+  const handleUpdateTaskDetails = (
+    taskId: string,
+    patch: {
+      title?: string;
+      subject?: Subject;
+      estimatedMinutes?: number;
+      targetQuestions?: number;
+      isWrittenExamPrep?: boolean;
+    }
+  ) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      plannerTasks: prev.plannerTasks.map((t) => {
+        if (t.id !== taskId) return t;
+        if (t.sourceTestId) {
+          return {
+            ...t,
+            estimatedMinutes:
+              typeof patch.estimatedMinutes === 'number' && patch.estimatedMinutes > 0
+                ? patch.estimatedMinutes
+                : t.estimatedMinutes,
+          };
+        }
+        return {
+          ...t,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.subject !== undefined ? { subject: patch.subject } : {}),
+          estimatedMinutes: patch.estimatedMinutes,
+          targetQuestions: patch.targetQuestions,
+          isWrittenExamPrep: patch.isWrittenExamPrep,
+        };
+      }),
+    }));
+  };
 
   const resolveTaskTestMeta = (task: PlannerTask): QuestionBankTestMeta | null => {
     if (!task.sourceTestId) return null;
     const found = testLookup.get(task.sourceTestId);
     if (found) return found;
-    // Fallback synthetic meta if catalog book was deleted or not loaded yet
     return {
       book: {
         id: 'linked-book',
@@ -183,11 +458,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     if (task.sourceTestId) {
       const meta = resolveTaskTestMeta(task);
       if (!task.completed && meta) {
-        // Open Solve Modal directly when completing a Question Bank linked task
         setSolveTarget(meta);
         return;
       }
-      // Reverting a completed linked task is Coach-only (removes linked StudyLog cleanly)
       if (task.completed) {
         if (!isCoach) return;
         const targetISO =
@@ -229,34 +502,163 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     const meta = solveTarget;
     if (!meta || meta.test.id !== testId) return;
     onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
-    setPlannerNotice(`"${meta.test.name}" çözüldü olarak kaydedildi ve çalışma geçmişine işlendi.`);
+    showNotice(`"${meta.test.name}" çözüldü olarak kaydedildi ve çalışma geçmişine işlendi.`);
     onCelebrate?.('Test çözüldü ve kayda işlendi!', `${meta.book.lesson} · ${meta.test.name}`);
-    window.setTimeout(() => setPlannerNotice(null), 4000);
   };
 
-  const handleMoveTaskDay = (id: string, nextDay: DayOfWeekKey | 'pool') => {
-    const task = data.plannerTasks.find((t) => t.id === id);
-    if (task?.sourceTestId) {
-      if (!isCoach || nextDay === 'pool') return;
-      const matched = currentWeekDays.find((w) => w.dayKey === nextDay);
-      const targetISO = matched ? matched.dateISO : todayISO;
-      onUpdateData((prev) =>
-        syncRescheduleAssignedTestInAppData(
-          prev,
-          task.sourceTestId!,
-          targetISO,
-          testLookup.get(task.sourceTestId!)
-        )
-      );
+  /**
+   * Coach-only atomic task move (supports both drag-drop and "Taşı -> Gün").
+   * Updates task day + linked sourceTestId progress atomically via functional updater,
+   * skips no-op same-day drops, blocks completed tasks, warns on Mola/Yoğun, and provides Undo.
+   */
+  const handleMoveTaskDay = (
+    id: string,
+    nextDay: DayOfWeekKey | 'pool',
+    options?: { skipUndoToast?: boolean; explicitDateISO?: string }
+  ) => {
+    if (!isCoach) return;
+
+    const currentTask = data.plannerTasks.find((t) => t.id === id);
+    if (!currentTask) return;
+
+    if (currentTask.completed) {
+      showNotice('Tamamlanan görevler taşınamaz.');
       return;
     }
 
-    onUpdateData((prev) => ({
-      ...prev,
-      plannerTasks: prev.plannerTasks.map((t) =>
-        t.id === id ? { ...t, day: nextDay } : t
-      ),
-    }));
+    if (currentTask.sourceTestId && nextDay === 'pool') {
+      showNotice('Soru Bankasına bağlı testler havuza alınamaz; başka bir güne taşıyabilirsin.');
+      return;
+    }
+
+    const matchedTarget =
+      nextDay !== 'pool' ? currentWeekDays.find((w) => w.dayKey === nextDay) : undefined;
+    const targetISO =
+      nextDay === 'pool'
+        ? undefined
+        : options?.explicitDateISO || (matchedTarget ? matchedTarget.dateISO : todayISO);
+
+    // No-op guard: same day & same scheduledDate -> zero unnecessary writes
+    if (
+      currentTask.day === nextDay &&
+      (nextDay === 'pool' || !currentTask.scheduledDate || currentTask.scheduledDate === targetISO)
+    ) {
+      return;
+    }
+
+    const fromDay = currentTask.day;
+    const fromScheduledDate =
+      currentTask.scheduledDate ||
+      (currentTask.sourceTestId
+        ? data.questionBankProgress?.[currentTask.sourceTestId]?.at
+        : undefined);
+
+    // Non-blocking capacity/Mola advisory for the destination day
+    let moveWarning: string | undefined;
+    if (nextDay !== 'pool' && targetISO) {
+      const destLoad = getDayLoadSummary(data, targetISO, {
+        currentWeekDateSet,
+        testLookup,
+        archivedSet,
+        excludeTestId: currentTask.sourceTestId,
+        todayISO,
+      });
+      const projectedMinutes = Math.round(
+        destLoad.totalMinutes + Math.max(0, currentTask.estimatedMinutes || 0)
+      );
+      const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
+      if (destLoad.isRest) {
+        moveWarning = `${nextDay} Mola (Hafif Gün) olarak işaretli.`;
+      } else if (projectedCap.level === 'yogun') {
+        moveWarning = `${nextDay} günlük kapasite yoğun (~${projectedMinutes} dk / ${destLoad.dailyTargetMinutes} dk).`;
+      }
+    }
+
+    // Functional update reads fresh `prev` so rapid consecutive drags never overwrite state
+    onUpdateData((prev) => {
+      const freshTask = prev.plannerTasks.find((t) => t.id === id);
+      if (!freshTask || freshTask.completed) return prev;
+
+      if (freshTask.sourceTestId && targetISO) {
+        return syncRescheduleAssignedTestInAppData(
+          prev,
+          freshTask.sourceTestId,
+          targetISO,
+          testLookup.get(freshTask.sourceTestId)
+        );
+      }
+
+      return {
+        ...prev,
+        plannerTasks: prev.plannerTasks.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                day: nextDay,
+                scheduledDate: targetISO,
+              }
+            : t
+        ),
+      };
+    });
+
+    if (!options?.skipUndoToast) {
+      const fromLabel = fromDay === 'pool' ? 'Havuz' : fromDay;
+      const toLabel = nextDay === 'pool' ? 'Havuz' : nextDay;
+      showMoveUndoToast({
+        taskId: id,
+        sourceTestId: currentTask.sourceTestId,
+        fromDay,
+        fromScheduledDate,
+        toDay: nextDay,
+        message: `${fromLabel} → ${toLabel} taşındı`,
+        warning: moveWarning,
+      });
+    }
+  };
+
+  const handleUndoLastMove = () => {
+    if (!isCoach || !moveUndo) return;
+    const undo = moveUndo;
+    setMoveUndo(null);
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+
+    const fallbackISO =
+      undo.fromDay !== 'pool'
+        ? currentWeekDays.find((d) => d.dayKey === undo.fromDay)?.dateISO || todayISO
+        : undefined;
+    const restoreISO = undo.fromScheduledDate || fallbackISO;
+
+    onUpdateData((prev) => {
+      const freshTask = prev.plannerTasks.find((t) => t.id === undo.taskId);
+      if (!freshTask || freshTask.completed) return prev;
+
+      if (freshTask.sourceTestId && restoreISO) {
+        return syncRescheduleAssignedTestInAppData(
+          prev,
+          freshTask.sourceTestId,
+          restoreISO,
+          testLookup.get(freshTask.sourceTestId)
+        );
+      }
+
+      return {
+        ...prev,
+        plannerTasks: prev.plannerTasks.map((t) =>
+          t.id === undo.taskId
+            ? {
+                ...t,
+                day: undo.fromDay,
+                scheduledDate: undo.fromDay === 'pool' ? undefined : restoreISO,
+              }
+            : t
+        ),
+      };
+    });
+    showNotice('Taşıma işlemi geri alındı.');
   };
 
   const handleSmartRescheduleTask = (task: PlannerTask) => {
@@ -281,19 +683,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         testLookup.get(task.sourceTestId!)
       )
     );
-    setPlannerNotice(
+    showNotice(
       `${best.formattedLabel} gününe kaydırıldı${
         best.isRest ? ' (Mola / Hafif Gün — normal günler yoğun)' : ''
-      }.`
+      }.`,
+      4500
     );
-    window.setTimeout(() => setPlannerNotice(null), 4500);
   };
 
   const handleDeleteTask = (id: string) => {
+    if (!isCoach) return;
     const task = data.plannerTasks.find((t) => t.id === id);
     if (task?.sourceTestId) {
-      if (!isCoach) return;
-      // Clean up linked progress -> 'unsolved' (never delete key) and remove task (_deletedIds)
       onUpdateData((prev) =>
         syncClearOrLegacyTestsInAppData(prev, [task.sourceTestId!], 'unsolved')
       );
@@ -312,44 +713,174 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     onUpdateData((prev) => toggleRestDayInAppData(prev, dateISO, day));
   };
 
-  const poolTasks = data.plannerTasks.filter((t) => t.day === 'pool');
-  const activeDayTasks = data.plannerTasks.filter((t) => t.day === selectedDay);
-  const completedCount = data.plannerTasks.filter((t) => t.completed).length;
+  // HTML5 Drag & Drop handlers (strictly Coach-only & uncompleted-only)
+  const handleCardDragStart = (e: React.DragEvent, task: PlannerTask) => {
+    if (!isCoach || task.completed) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', task.id);
+    setDraggingTaskId(task.id);
+  };
+
+  const handleCardDragEnd = () => {
+    setDraggingTaskId(null);
+    setDragOverDay(null);
+  };
+
+  const handleDayDragOver = (e: React.DragEvent, dayKey: DayOfWeekKey | 'pool') => {
+    if (!isCoach || !draggingTaskId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverDay !== dayKey) {
+      setDragOverDay(dayKey);
+    }
+  };
+
+  const handleDayDrop = (e: React.DragEvent, targetDay: DayOfWeekKey | 'pool') => {
+    e.preventDefault();
+    if (!isCoach) return;
+    const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+    setDraggingTaskId(null);
+    setDragOverDay(null);
+    if (!droppedId) return;
+    handleMoveTaskDay(droppedId, targetDay);
+  };
 
   const pct = (actual: number, goal: number) =>
     goal > 0 ? Math.min(100, Math.round((actual / goal) * 100)) : 0;
 
   return (
     <div className="space-y-6 min-w-0">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 min-w-0">
+      {/* Header + View Switcher + Primary Actions */}
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 min-w-0">
         <div className="min-w-0">
           <p className="text-sm text-muted">
-            {data.role === 'coach'
-              ? 'Ebeveyn / Koç Program Yönetimi'
+            {isCoach
+              ? 'Ebeveyn / Koç Program Yönetimi · Sürükle-Bırak & Soru Bankası Bağlı Planlama'
               : 'Haftalık Görev Dağıtımı & Denge'}
           </p>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Haftalık Planlayıcı ve Hedefler
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="text-sm font-mono tabular-nums text-secondary">
-            Tamamlanan: <span className="font-bold text-primary">{completedCount}</span> /{' '}
-            {data.plannerTasks.length} görev
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* View Mode Switcher: Hafta Panosu (7 Gün) | Günlük Detay */}
+          <div
+            role="group"
+            aria-label="Haftalık plan görünümü"
+            className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-subtle"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'board'}
+              onClick={() => handleChangeViewMode('board')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'board'
+                  ? 'bg-surface text-primary shadow-xs'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4 shrink-0" />
+              <span>Hafta Panosu (7 Gün)</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'daily'}
+              onClick={() => handleChangeViewMode('daily')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'daily'
+                  ? 'bg-surface text-primary shadow-xs'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <List className="w-4 h-4 shrink-0" />
+              <span>Günlük Detay</span>
+            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => openAddModal(selectedDay, 'free')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Görev Ekle</span>
+          </button>
+
+          {isCoach && (
+            <button
+              type="button"
+              onClick={() => openAddModal(selectedDay, 'qb')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              <BookMarked className="w-4 h-4 shrink-0" />
+              <span>Soru Bankasından Seç</span>
+            </button>
+          )}
+
           {onOpenPeriodSummary && (
             <button
               type="button"
               onClick={onOpenPeriodSummary}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
             >
               <CalendarRange className="w-4 h-4 text-accent shrink-0" />
-              Dönem Özeti
+              <span>Dönem Özeti</span>
             </button>
           )}
         </div>
       </div>
 
+      {/* Move Undo Toast (5.5s, Coach-only atomic undo) */}
+      {moveUndo && (
+        <div
+          role="status"
+          className="px-4 py-3 rounded-xl border text-sm font-medium flex flex-wrap items-center justify-between gap-3 shadow-xs"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--accent)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="font-semibold text-accent">{moveUndo.message}</span>
+            {moveUndo.warning && (
+              <span
+                className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md"
+                style={{
+                  backgroundColor: 'var(--warning-soft)',
+                  color: 'var(--warning)',
+                }}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{moveUndo.warning}</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndoLastMove}
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-accent-soft text-accent text-xs sm:text-sm font-bold hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Geri Al</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMoveUndo(null)}
+              className="text-xs text-muted hover:text-primary underline"
+            >
+              Kapat
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* General Planner Notice */}
       {plannerNotice && (
         <div
           role="status"
@@ -371,8 +902,878 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       )}
 
+      {/* VIEW 1: 7-COLUMN WEEK BOARD */}
+      {viewMode === 'board' && (
+        <div className="space-y-4 min-w-0">
+          <section className="bg-surface border border-subtle rounded-xl p-4 sm:p-5 space-y-3.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <CalendarDays className="w-4 h-4 text-accent shrink-0" />
+                <h2 className="text-base font-bold text-primary">
+                  Hafta Panosu ({formatTurkishShortDate(currentWeekDays[0].dateISO)} –{' '}
+                  {formatTurkishShortDate(currentWeekDays[6].dateISO)})
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-muted font-mono tabular-nums">
+                <span>
+                  Tamamlanan:{' '}
+                  <strong className="text-primary">
+                    {completedCount}/{data.plannerTasks.length}
+                  </strong>
+                </span>
+                {isCoach && (
+                  <span className="hidden lg:inline font-sans text-muted">
+                    Kartları günler arasında sürükleyebilir veya tıklayıp taşıyabilirsin
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Horizontal scroll container on 1024-1279px; fits cleanly without scroll on >= 1280px */}
+            <div className="overflow-x-auto pb-2 -mx-1 px-1">
+              <div className="grid grid-cols-7 gap-2 min-w-[1028px] xl:min-w-0 items-stretch">
+                {currentWeekDays.map((wd) => {
+                  const dayKey = wd.dayKey;
+                  const isToday = wd.dateISO === todayISO;
+                  const load = weekLoadByDay[dayKey];
+                  const dayTasks = tasksByDay[dayKey] || [];
+                  const dayExams = examsByDate.get(wd.dateISO);
+                  const isDropTarget = isCoach && dragOverDay === dayKey;
+                  const loadBarPct =
+                    load && load.dailyTargetMinutes > 0
+                      ? Math.min(100, Math.round((load.totalMinutes / load.dailyTargetMinutes) * 100))
+                      : 0;
+                  const barColor = load ? getCapacityBarColor(load.capacityLevel) : 'var(--accent)';
+
+                  return (
+                    <div
+                      key={dayKey}
+                      onDragOver={(e) => handleDayDragOver(e, dayKey)}
+                      onDragLeave={() => {
+                        if (dragOverDay === dayKey) setDragOverDay(null);
+                      }}
+                      onDrop={(e) => handleDayDrop(e, dayKey)}
+                      className={`min-w-[140px] xl:min-w-0 rounded-xl border flex flex-col justify-between transition-colors ${
+                        isDropTarget
+                          ? 'border-2 border-dashed border-accent bg-accent-soft/35'
+                          : isToday
+                            ? 'border-accent/65 bg-canvas'
+                            : 'border-subtle bg-canvas/75'
+                      }`}
+                    >
+                      {/* Column Top: Day Header + Load Bar + Read-only Exam Badges + Task Cards */}
+                      <div className="p-2.5 space-y-2 flex-1 flex flex-col min-w-0">
+                        {/* Column Header */}
+                        <div className="space-y-1.5 pb-2 border-b border-subtle">
+                          <div className="flex items-start justify-between gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDay(dayKey);
+                                handleChangeViewMode('daily');
+                              }}
+                              title={`${dayKey} günlük detay görünümünü aç`}
+                              className="text-left min-w-0 group"
+                            >
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span
+                                  className={`text-xs font-bold leading-tight group-hover:text-accent transition-colors ${
+                                    isToday ? 'text-accent' : 'text-primary'
+                                  }`}
+                                >
+                                  {dayKey}
+                                </span>
+                                {isToday && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-accent text-accent-fg leading-4">
+                                    Bugün
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
+                                {formatTurkishShortDate(wd.dateISO)}
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleRestDay(dayKey)}
+                              title={
+                                load?.isRest
+                                  ? 'Mola (Hafif Gün) işaretini kaldır'
+                                  : 'Mola (Hafif Gün) olarak işaretle'
+                              }
+                              aria-label={`${dayKey} mola günü değiştir`}
+                              className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors ${
+                                load?.isRest
+                                  ? 'bg-accent-soft text-accent'
+                                  : 'text-muted hover:text-primary hover:bg-surface-hover'
+                              }`}
+                            >
+                              <Coffee className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {load?.isRest && (
+                            <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-accent-soft text-accent">
+                              <span>Mola / Hafif Gün</span>
+                            </div>
+                          )}
+
+                          {/* Shared single-source capacity mini bar */}
+                          {load && (
+                            <div
+                              className="space-y-1"
+                              title={`Günlük yük: ${Math.round(load.totalMinutes)} / ${load.dailyTargetMinutes} dk (${load.capacityLabel})`}
+                            >
+                              <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-muted">
+                                <span>
+                                  {Math.round(load.totalMinutes)} / {load.dailyTargetMinutes} dk
+                                </span>
+                                <span className="font-sans font-semibold" style={{ color: barColor }}>
+                                  {load.capacityLabel}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all duration-200"
+                                  style={{
+                                    width: `${loadBarPct}%`,
+                                    backgroundColor: barColor,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Read-only Calendar Badges for Written Exams & Mock Exams (NOT draggable) */}
+                        {dayExams && (dayExams.written.length > 0 || dayExams.mocks.length > 0) && (
+                          <div className="space-y-1">
+                            {dayExams.written.map((exam) => (
+                              <button
+                                key={`we-${exam.id}`}
+                                type="button"
+                                draggable={false}
+                                onClick={() => onOpenWrittenExam?.(exam.id)}
+                                title={`Okul Yazılısı: ${exam.subject} — ${exam.examName}`}
+                                className="w-full text-left px-2 py-1 rounded-md border text-[11px] font-semibold flex items-center gap-1 truncate transition-opacity hover:opacity-85"
+                                style={{
+                                  backgroundColor: 'var(--warning-soft)',
+                                  borderColor: 'var(--warning)',
+                                  color: 'var(--warning)',
+                                }}
+                              >
+                                <BookOpenCheck className="w-3 h-3 shrink-0" />
+                                <span className="truncate">
+                                  Yazılı: {exam.subject}
+                                </span>
+                              </button>
+                            ))}
+                            {dayExams.mocks.map((mock) => (
+                              <button
+                                key={`me-${mock.id}`}
+                                type="button"
+                                draggable={false}
+                                onClick={() => onOpenMockExams?.()}
+                                title={`Deneme Sınavı: ${mock.name}`}
+                                className="w-full text-left px-2 py-1 rounded-md border text-[11px] font-semibold flex items-center gap-1 truncate transition-opacity hover:opacity-85"
+                                style={{
+                                  backgroundColor: 'var(--info-soft)',
+                                  borderColor: 'var(--info)',
+                                  color: 'var(--info)',
+                                }}
+                              >
+                                <BarChart3 className="w-3 h-3 shrink-0" />
+                                <span className="truncate">Deneme: {mock.name}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Task Cards List */}
+                        <div className="space-y-1.5 flex-1">
+                          {dayTasks.length === 0 ? (
+                            <div className="py-4 px-1 text-center text-[11px] text-muted">
+                              {load?.isRest ? 'Dinlenme' : 'Görev yok'}
+                            </div>
+                          ) : (
+                            dayTasks.map((task) => {
+                              const subj = getSubjectIdentity(task.subject);
+                              const meta = task.sourceTestId
+                                ? testLookup.get(task.sourceTestId) || null
+                                : null;
+                              const compactTitle = buildCompactPlannerCardTitle(task, meta);
+                              const canDrag = isCoach && !task.completed;
+                              const isDragging = draggingTaskId === task.id;
+
+                              return (
+                                <div
+                                  key={task.id}
+                                  draggable={canDrag}
+                                  onDragStart={(e) => handleCardDragStart(e, task)}
+                                  onDragEnd={handleCardDragEnd}
+                                  onClick={() => openDetailModal(task)}
+                                  title={task.title}
+                                  role="button"
+                                  tabIndex={0}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      openDetailModal(task);
+                                    }
+                                  }}
+                                  className={`group rounded-lg border border-subtle bg-surface p-2 space-y-1.5 transition-all select-none cursor-pointer hover:border-strong ${
+                                    isDragging ? 'opacity-40 scale-[0.98]' : ''
+                                  } ${task.completed ? 'opacity-65' : ''}`}
+                                  style={{
+                                    borderLeftWidth: '4px',
+                                    borderLeftColor: subj.accent,
+                                  }}
+                                >
+                                  <div className="flex items-start gap-1 min-w-0">
+                                    {canDrag && (
+                                      <GripVertical
+                                        className="w-3.5 h-3.5 text-muted/70 group-hover:text-secondary shrink-0 mt-0.5 cursor-grab active:cursor-grabbing"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <div
+                                      className={`text-xs font-semibold leading-snug line-clamp-2 break-words flex-1 min-w-0 ${
+                                        task.completed
+                                          ? 'line-through text-muted'
+                                          : 'text-primary'
+                                      }`}
+                                    >
+                                      {compactTitle}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center justify-between gap-1 pt-0.5">
+                                    <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-muted min-w-0 truncate">
+                                      {task.sourceTestId && (
+                                        <BookMarked
+                                          className="w-3 h-3 text-accent shrink-0"
+                                          aria-label="Soru Bankası"
+                                        />
+                                      )}
+                                      <span className="truncate">
+                                        {task.targetQuestions ? `${task.targetQuestions}s` : ''}
+                                        {task.targetQuestions && task.estimatedMinutes ? ' · ' : ''}
+                                        {task.estimatedMinutes ? `~${task.estimatedMinutes}dk` : ''}
+                                        {!task.targetQuestions && !task.estimatedMinutes
+                                          ? task.subject
+                                          : ''}
+                                      </span>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleToggleTask(task.id);
+                                      }}
+                                      aria-label={
+                                        task.completed
+                                          ? 'Tamamlandı işaretini kaldır'
+                                          : 'Görevi tamamla'
+                                      }
+                                      title={
+                                        task.completed
+                                          ? 'Tamamlandı'
+                                          : task.sourceTestId
+                                            ? 'Çözüldü işaretle'
+                                            : 'Tamamla'
+                                      }
+                                      className="p-0.5 rounded hover:bg-surface-hover shrink-0"
+                                    >
+                                      {task.completed ? (
+                                        <CheckCircle2
+                                          className="w-4 h-4"
+                                          style={{ color: 'var(--success)' }}
+                                        />
+                                      ) : (
+                                        <Circle className="w-4 h-4 text-muted hover:text-accent" />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Column Footer: + Görev button strictly Coach-only */}
+                      {isCoach && (
+                        <div className="p-2 pt-0">
+                          <button
+                            type="button"
+                            onClick={() => openAddModal(dayKey, 'free')}
+                            className="w-full min-h-[34px] px-2 py-1 rounded-lg border border-dashed border-subtle text-xs font-medium text-muted hover:text-primary hover:border-accent hover:bg-surface transition-colors inline-flex items-center justify-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Görev</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Compact Pool & Future-Week Strip below 7-Day Board */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section
+              onDragOver={(e) => handleDayDragOver(e, 'pool')}
+              onDragLeave={() => {
+                if (dragOverDay === 'pool') setDragOverDay(null);
+              }}
+              onDrop={(e) => handleDayDrop(e, 'pool')}
+              className={`${
+                otherWeekTasks.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+              } bg-surface border rounded-xl p-4 space-y-3 transition-colors ${
+                isCoach && dragOverDay === 'pool'
+                  ? 'border-2 border-dashed border-accent bg-accent-soft/25'
+                  : 'border-subtle'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Inbox className="w-4 h-4 text-muted shrink-0" />
+                  <h3 className="text-sm font-bold text-primary">
+                    Haftalık Görev Havuzu ({poolTasks.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openAddModal('pool', 'free')}
+                  className="min-h-[36px] px-3 py-1 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Havuza Ekle</span>
+                </button>
+              </div>
+
+              {poolTasks.length === 0 ? (
+                <p className="text-xs sm:text-sm text-muted">
+                  Henüz belirli bir güne atanmamış görev yok.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {poolTasks.map((task) => {
+                    const subj = getSubjectIdentity(task.subject);
+                    const canDrag = isCoach && !task.completed;
+                    return (
+                      <div
+                        key={task.id}
+                        draggable={canDrag}
+                        onDragStart={(e) => handleCardDragStart(e, task)}
+                        onDragEnd={handleCardDragEnd}
+                        onClick={() => openDetailModal(task)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openDetailModal(task);
+                          }
+                        }}
+                        className="px-3 py-2 rounded-lg border border-subtle bg-canvas hover:border-strong cursor-pointer inline-flex items-center gap-2 text-xs max-w-full"
+                        style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                        title={task.title}
+                      >
+                        {canDrag && <GripVertical className="w-3.5 h-3.5 text-muted shrink-0" />}
+                        <span className="font-semibold text-primary truncate max-w-[220px]">
+                          {task.title}
+                        </span>
+                        {task.estimatedMinutes ? (
+                          <span className="font-mono text-muted shrink-0">
+                            ~{task.estimatedMinutes}dk
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {otherWeekTasks.length > 0 && (
+              <section className="lg:col-span-5 bg-surface border border-subtle rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-primary">
+                    Diğer Haftalara Planlı Görevler ({otherWeekTasks.length})
+                  </h3>
+                </div>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {otherWeekTasks.map((task) => (
+                    <button
+                      key={task.id}
+                      type="button"
+                      onClick={() => openDetailModal(task)}
+                      className="w-full text-left px-3 py-1.5 rounded-lg border border-subtle bg-canvas hover:bg-surface-hover flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-medium text-primary truncate">{task.title}</span>
+                      <span className="font-mono text-muted shrink-0">
+                        {task.scheduledDate ? formatTurkishShortDate(task.scheduledDate) : task.day}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 2: DAILY DETAIL VIEW (Default on < 1024px mobile/tablet, optional on desktop) */}
+      {viewMode === 'daily' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Day Selector + Selected Day Board (8 cols) */}
+          <section className="lg:col-span-8 bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-primary">Günlük Program Detayı</h2>
+              <span className="text-xs sm:text-sm font-medium text-muted">
+                {formatTurkishShortDate(currentWeekDays[0].dateISO)} –{' '}
+                {formatTurkishShortDate(currentWeekDays[6].dateISO)}
+              </span>
+            </div>
+
+            {/* Interactive Day Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {currentWeekDays.map((wd) => {
+                const day = wd.dayKey;
+                const count = (tasksByDay[day] || []).length;
+                const load = weekLoadByDay[day];
+                const isSelected = selectedDay === day;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => setSelectedDay(day)}
+                    className={`min-h-[42px] px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      isSelected
+                        ? 'bg-accent text-accent-fg border-accent'
+                        : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                    }`}
+                  >
+                    <span>{day}</span>
+                    {load?.isRest ? (
+                      <Coffee className="w-4 h-4" />
+                    ) : (
+                      <span className="font-mono tabular-nums opacity-80">{count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Day Header + Capacity Info + Mola Toggle */}
+            {(() => {
+              const wd = currentWeekDays.find((d) => d.dayKey === selectedDay);
+              const load = weekLoadByDay[selectedDay];
+              const dayExams = wd ? examsByDate.get(wd.dateISO) : undefined;
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-subtle">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xl font-bold text-primary">{selectedDay}</h3>
+                        {wd && (
+                          <span className="text-sm font-mono tabular-nums text-muted">
+                            {formatTurkishShortDate(wd.dateISO)}
+                          </span>
+                        )}
+                        {load && (
+                          <span
+                            className="px-2 py-0.5 rounded-md text-xs font-mono tabular-nums font-semibold"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-muted)',
+                              color: getCapacityBarColor(load.capacityLevel),
+                            }}
+                          >
+                            {Math.round(load.totalMinutes)} / {load.dailyTargetMinutes} dk ·{' '}
+                            {load.capacityLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-muted mt-0.5">
+                        {load?.isRest
+                          ? 'Bu gün Mola (Hafif Gün) olarak işaretli — dilersen hafif tempo görev ekleyebilirsin.'
+                          : `${activeDayTasks.length} planlı görev`}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRestDay(selectedDay)}
+                        className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                          load?.isRest
+                            ? 'bg-accent-soft text-accent border-accent'
+                            : 'border-subtle text-secondary hover:bg-surface-hover'
+                        }`}
+                      >
+                        <Coffee className="w-4 h-4" />
+                        {load?.isRest ? 'Mola Kaldır' : 'Mola (Hafif Gün)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAddModal(selectedDay, 'free')}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Bu Güne Ekle</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Read-only Exam Badges for Selected Day */}
+                  {dayExams && (dayExams.written.length > 0 || dayExams.mocks.length > 0) && (
+                    <div className="flex flex-wrap gap-2">
+                      {dayExams.written.map((exam) => (
+                        <button
+                          key={`daily-we-${exam.id}`}
+                          type="button"
+                          onClick={() => onOpenWrittenExam?.(exam.id)}
+                          className="min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5"
+                          style={{
+                            backgroundColor: 'var(--warning-soft)',
+                            borderColor: 'var(--warning)',
+                            color: 'var(--warning)',
+                          }}
+                        >
+                          <BookOpenCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Okul Yazılısı: {exam.subject} — {exam.examName}
+                          </span>
+                        </button>
+                      ))}
+                      {dayExams.mocks.map((mock) => (
+                        <button
+                          key={`daily-me-${mock.id}`}
+                          type="button"
+                          onClick={() => onOpenMockExams?.()}
+                          className="min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5"
+                          style={{
+                            backgroundColor: 'var(--info-soft)',
+                            borderColor: 'var(--info)',
+                            color: 'var(--info)',
+                          }}
+                        >
+                          <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Deneme Sınavı: {mock.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {/* Task list for selected day */}
+            {activeDayTasks.length === 0 ? (
+              <div className="py-8 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
+                <div className="mx-auto w-11 h-11 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+                  {weekLoadByDay[selectedDay]?.isRest ? (
+                    <Coffee className="w-5 h-5" />
+                  ) : (
+                    <CalendarPlus className="w-5 h-5" />
+                  )}
+                </div>
+                <p className="text-sm sm:text-base text-secondary max-w-md mx-auto">
+                  {weekLoadByDay[selectedDay]?.isRest
+                    ? 'Mola (Hafif Gün). Zihnini dinlendir; dilersen hafif tempo bir test veya kitap okuma ekleyebilirsin.'
+                    : `${selectedDay} günü henüz boş. Hemen yeni bir çalışma adımı ekleyerek ritmini oluşturabilirsin.`}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openAddModal(selectedDay, 'free')}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Bu Güne Görev Ekle</span>
+                  </button>
+                  {isCoach && (
+                    <button
+                      type="button"
+                      onClick={() => openAddModal(selectedDay, 'qb')}
+                      className="min-h-[42px] px-4 py-2 rounded-xl border border-accent bg-accent-soft text-accent text-sm font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <BookMarked className="w-4 h-4" />
+                      <span>Soru Bankasından Seç</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {activeDayTasks.map((task) => {
+                  const subj = getSubjectIdentity(task.subject);
+                  const SubjIcon = subj.icon;
+                  return (
+                    <div
+                      key={task.id}
+                      className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                    >
+                      <div className="flex items-start gap-3 flex-1 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTask(task.id)}
+                          aria-label={task.completed ? 'Tamamlandı' : 'Görevi tamamla'}
+                          className="mt-0.5 shrink-0"
+                        >
+                          {task.completed ? (
+                            <CheckCircle2
+                              className="w-5 h-5"
+                              style={{ color: 'var(--success)' }}
+                            />
+                          ) : (
+                            <Circle className="w-5 h-5 text-muted hover:text-accent" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDetailModal(task)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div
+                            className={`text-base font-medium break-words ${
+                              task.completed ? 'line-through text-muted' : 'text-primary'
+                            }`}
+                          >
+                            {task.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                              style={{
+                                backgroundColor: subj.bg,
+                                color: subj.text,
+                                borderColor: subj.border,
+                              }}
+                            >
+                              <SubjIcon className="w-3 h-3 shrink-0" />
+                              <span>{task.subject}</span>
+                            </span>
+                            {task.sourceTestId && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                                <BookMarked className="w-3 h-3 shrink-0" />
+                                <span>Soru Bankası</span>
+                                {task.scheduledDate && (
+                                  <span className="font-mono opacity-80">
+                                    · {formatTurkishShortDate(task.scheduledDate)}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {task.estimatedMinutes && (
+                              <>
+                                <span>·</span>
+                                <span className="font-mono tabular-nums">
+                                  {task.estimatedMinutes} dk
+                                </span>
+                              </>
+                            )}
+                            {task.targetQuestions && (
+                              <>
+                                <span>·</span>
+                                <span className="font-mono tabular-nums">
+                                  {task.targetQuestions} soru
+                                </span>
+                              </>
+                            )}
+                            {task.isWrittenExamPrep && (
+                              <>
+                                <span>·</span>
+                                <span
+                                  className="font-semibold"
+                                  style={{ color: 'var(--warning)' }}
+                                >
+                                  Yazılı Hazırlık
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                        {isCoach && task.sourceTestId && !task.completed && (
+                          <button
+                            type="button"
+                            onClick={() => handleSmartRescheduleTask(task)}
+                            title="Önce mola dışı en uygun ertesi güne, tüm normal günler yoğunsa hafif/mola gününe kaydır"
+                            className="min-h-[40px] px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
+                            <span>Ertesi Boş Güne Kaydır</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => openDetailModal(task)}
+                          aria-label="Görev detayı ve taşıma"
+                          title={isCoach ? 'Detay / Düzenle / Taşı' : 'Görev Detayı'}
+                          className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-medium text-secondary hover:text-primary hover:bg-surface-hover gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>{isCoach ? 'Taşı / Düzenle' : 'Detay'}</span>
+                        </button>
+
+                        {isCoach && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTask(task.id)}
+                            aria-label="Görevi sil"
+                            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Right: Weekly Task Pool + Full Week Load Overview (4 cols) */}
+          <aside className="lg:col-span-4 space-y-6">
+            <section className="bg-surface border border-subtle rounded-xl p-5">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-subtle">
+                <div>
+                  <h3 className="text-base font-bold text-primary">Haftalık Görev Havuzu</h3>
+                  <p className="text-sm text-muted mt-0.5">
+                    Henüz belirli bir güne atanmamış görevler
+                  </p>
+                </div>
+                <span className="text-sm font-mono tabular-nums text-muted">
+                  {poolTasks.length}
+                </span>
+              </div>
+
+              {poolTasks.length === 0 ? (
+                <div className="py-5 text-center space-y-2.5">
+                  <div className="mx-auto w-9 h-9 rounded-xl bg-surface-muted text-muted flex items-center justify-center">
+                    <Inbox className="w-4 h-4" />
+                  </div>
+                  <p className="text-sm text-secondary">
+                    Görev havuzun temiz — sonra planlamak istediğin görevleri buraya biriktirebilirsin.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openAddModal('pool', 'free')}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover transition-colors"
+                  >
+                    Havuz Görevi Ekle
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)] mt-2">
+                  {poolTasks.map((task) => {
+                    const subj = getSubjectIdentity(task.subject);
+                    const SubjIcon = subj.icon;
+                    return (
+                      <div key={task.id} className="py-3 space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => openDetailModal(task)}
+                          className="text-base font-medium text-primary text-left hover:text-accent transition-colors break-words"
+                        >
+                          {task.title}
+                        </button>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                              style={{
+                                backgroundColor: subj.bg,
+                                color: subj.text,
+                                borderColor: subj.border,
+                              }}
+                            >
+                              <SubjIcon className="w-3 h-3 shrink-0" />
+                              <span>{task.subject}</span>
+                            </span>
+                            {task.isWrittenExamPrep && (
+                              <span
+                                className="text-xs font-semibold"
+                                style={{ color: 'var(--warning)' }}
+                              >
+                                · Yazılı Hazırlık
+                              </span>
+                            )}
+                          </div>
+                          {isCoach && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openDetailModal(task)}
+                                className="min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-md border border-subtle bg-canvas text-secondary hover:text-primary"
+                              >
+                                Güne Taşı
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(task.id)}
+                                aria-label="Havuzdan sil"
+                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center p-1 text-muted hover:text-primary"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Compact 7-day load summary (shared single-source capacity math) */}
+            <section className="bg-surface border border-subtle rounded-xl p-5">
+              <h3 className="text-base font-bold text-primary mb-3">Haftalık Yoğunluk Özeti</h3>
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {currentWeekDays.map((wd) => {
+                  const day = wd.dayKey;
+                  const load = weekLoadByDay[day];
+                  const dayCount = (tasksByDay[day] || []).length;
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() => setSelectedDay(day)}
+                      className="w-full py-2.5 flex items-center justify-between gap-2 text-sm hover:text-accent transition-colors"
+                    >
+                      <span className="font-medium text-primary flex items-center gap-1.5">
+                        {day}
+                        {load?.isRest && <Coffee className="w-4 h-4 text-accent" />}
+                      </span>
+                      <span className="font-mono tabular-nums text-xs text-muted">
+                        {load?.isRest && dayCount === 0
+                          ? 'Mola (Hafif Gün)'
+                          : `${dayCount} görev · ${Math.round(load?.totalMinutes || 0)}/${
+                              load?.dailyTargetMinutes || 68
+                            } dk`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </aside>
+        </div>
+      )}
+
       {/* Weekly Target Progress Bars */}
-      <section className="bg-surface border border-subtle rounded-xl p-6">
+      <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-lg font-bold text-primary">Haftalık Hedef İlerlemesi</h2>
           <span className="text-sm font-medium text-muted">
@@ -467,449 +1868,30 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       </section>
 
-      {/* Add Task Form */}
-      <form
-        onSubmit={handleAddTask}
-        className="bg-surface border border-subtle rounded-xl p-5 space-y-3"
-      >
-        <div className="text-base font-bold text-primary">Yeni Görev Ekle</div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-          <input
-            ref={taskTitleInputRef}
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Görev açıklaması (Örn: Fen Bilimleri açık uçlu 10 soru çözümü)"
-            className="sm:col-span-2 lg:col-span-4 px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
-          />
-          <select
-            value={subject}
-            onChange={(e) => setSubject(e.target.value as Subject)}
-            className="lg:col-span-2 px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-          >
-            {SUBJECTS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select
-            value={targetDay}
-            onChange={(e) => setTargetDay(e.target.value as DayOfWeekKey | 'pool')}
-            className="lg:col-span-2 px-3 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-          >
-            <option value="pool">Görev Havuzu</option>
-            {DAYS_OF_WEEK.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            min={0}
-            value={estimatedMinutes}
-            onChange={(e) => setEstimatedMinutes(Math.max(0, Number(e.target.value) || 0))}
-            placeholder="Süre (dk)"
-            title="Tahmini süre (dk)"
-            className="lg:col-span-2 px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-          />
-          <button
-            type="submit"
-            className="sm:col-span-2 lg:col-span-2 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Görev Ekle
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 pt-1">
-          <label className="inline-flex items-center gap-2 text-sm text-secondary cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isWrittenPrep}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setIsWrittenPrep(checked);
-                if (checked) setTargetQuestions(0);
-              }}
-              className="rounded border-subtle accent-[var(--accent)]"
-            />
-            Yazılı Hazırlık görevi olarak işaretle
-          </label>
-          {!isWrittenPrep && (
-            <div className="flex items-center gap-2 text-sm text-secondary">
-              <span>Hedef soru (opsiyonel):</span>
-              <input
-                type="number"
-                min={0}
-                value={targetQuestions}
-                onChange={(e) => setTargetQuestions(Math.max(0, Number(e.target.value) || 0))}
-                className="w-20 px-2.5 py-1 text-sm font-mono tabular-nums rounded-md border border-subtle bg-canvas text-primary"
-              />
-            </div>
-          )}
-        </div>
-      </form>
-
-      {/* Main Weekly Grid + Task Pool */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Day Selector + Selected Day Board (8 cols) */}
-        <section className="lg:col-span-8 bg-surface border border-subtle rounded-xl p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-primary">Haftalık Program Panosu</h2>
-            <span className="text-xs sm:text-sm font-medium text-muted">
-              Pazartesi–Pazar (Bu Hafta)
-            </span>
-          </div>
-
-          {/* Interactive Day Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {DAYS_OF_WEEK.map((day) => {
-              const count = data.plannerTasks.filter((t) => t.day === day).length;
-              const isRest = data.weeklyRestDayKeys.includes(day);
-              const isSelected = selectedDay === day;
-              return (
-                <button
-                  key={day}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDay(day);
-                    setTargetDay(day);
-                  }}
-                  className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                    isSelected
-                      ? 'bg-accent text-accent-fg border-accent'
-                      : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
-                  }`}
-                >
-                  <span>{day}</span>
-                  {isRest ? (
-                    <Coffee className="w-4 h-4" />
-                  ) : (
-                    <span className="font-mono tabular-nums opacity-80">{count}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedDay !== 'pool' && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-subtle">
-              <div>
-                <h3 className="text-xl font-bold text-primary">{selectedDay}</h3>
-                <p className="text-sm text-muted mt-0.5">
-                  {data.weeklyRestDayKeys.includes(selectedDay)
-                    ? 'Bu gün Mola (Hafif Gün) olarak işaretli — dilersen hafif tempo görev ekleyebilirsin.'
-                    : `${activeDayTasks.length} planlı görev`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleToggleRestDay(selectedDay)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                  data.weeklyRestDayKeys.includes(selectedDay)
-                    ? 'bg-accent-soft text-accent border-accent'
-                    : 'border-subtle text-secondary hover:bg-surface-hover'
-                }`}
-              >
-                <Coffee className="w-4 h-4" />
-                {data.weeklyRestDayKeys.includes(selectedDay)
-                  ? 'Mola (Hafif Gün) Kaldır'
-                  : 'Mola (Hafif Gün) İşaretle'}
-              </button>
-            </div>
-          )}
-
-          {/* Task list for selected day */}
-          {activeDayTasks.length === 0 ? (
-            <div className="py-8 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
-              <div className="mx-auto w-11 h-11 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
-                {selectedDay !== 'pool' && data.weeklyRestDayKeys.includes(selectedDay) ? (
-                  <Coffee className="w-5 h-5" />
-                ) : (
-                  <CalendarPlus className="w-5 h-5" />
-                )}
-              </div>
-              <p className="text-sm sm:text-base text-secondary max-w-md mx-auto">
-                {selectedDay !== 'pool' && data.weeklyRestDayKeys.includes(selectedDay)
-                  ? 'Mola (Hafif Gün). Zihnini dinlendir; dilersen hafif tempo bir test veya kitap okuma ekleyebilirsin.'
-                  : `${selectedDay} günü henüz boş. Hemen yeni bir çalışma adımı ekleyerek ritmini oluşturabilirsin.`}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedDay !== 'pool') setTargetDay(selectedDay);
-                  taskTitleInputRef.current?.focus();
-                  taskTitleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Bu Güne Görev Ekle</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {activeDayTasks.map((task) => {
-                const subj = getSubjectIdentity(task.subject);
-                const SubjIcon = subj.icon;
-                return (
-                <div
-                  key={task.id}
-                  className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTask(task.id)}
-                    className="flex items-start gap-3 text-left flex-1 min-w-0"
-                  >
-                    {task.completed ? (
-                      <CheckCircle2
-                        className="w-5 h-5 shrink-0 mt-0.5"
-                        style={{ color: 'var(--success)' }}
-                      />
-                    ) : (
-                      <Circle className="w-5 h-5 shrink-0 mt-0.5 text-muted" />
-                    )}
-                    <div className="min-w-0">
-                      <div
-                        className={`text-base font-medium ${
-                          task.completed ? 'line-through text-muted' : 'text-primary'
-                        }`}
-                      >
-                        {task.title}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
-                          style={{
-                            backgroundColor: subj.bg,
-                            color: subj.text,
-                            borderColor: subj.border,
-                          }}
-                        >
-                          <SubjIcon className="w-3 h-3 shrink-0" />
-                          <span>{task.subject}</span>
-                        </span>
-                        {task.sourceTestId && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
-                            <BookMarked className="w-3 h-3 shrink-0" />
-                            <span>Soru Bankası</span>
-                            {task.scheduledDate && (
-                              <span className="font-mono opacity-80">
-                                · {formatTurkishShortDate(task.scheduledDate)}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                        {task.estimatedMinutes && (
-                          <>
-                            <span>·</span>
-                            <span className="font-mono tabular-nums">{task.estimatedMinutes} dk</span>
-                          </>
-                        )}
-                        {task.targetQuestions && (
-                          <>
-                            <span>·</span>
-                            <span className="font-mono tabular-nums">{task.targetQuestions} soru</span>
-                          </>
-                        )}
-                        {task.isWrittenExamPrep && (
-                          <>
-                            <span>·</span>
-                            <span
-                              className="font-semibold"
-                              style={{ color: 'var(--warning)' }}
-                            >
-                              Yazılı Hazırlık
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
-                    {isCoach && task.sourceTestId && !task.completed && (
-                      <button
-                        type="button"
-                        onClick={() => handleSmartRescheduleTask(task)}
-                        title="Önce mola dışı en uygun ertesi güne, tüm normal günler yoğunsa hafif/mola gününe kaydır"
-                        className="min-h-[40px] px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
-                        <span>Ertesi Boş Güne Kaydır</span>
-                      </button>
-                    )}
-
-                    {/* Student cannot change date of Question Bank linked tasks */}
-                    {(!task.sourceTestId || isCoach) && (
-                      <select
-                        aria-label="Görev gününü değiştir"
-                        value={task.day}
-                        onChange={(e) =>
-                          handleMoveTaskDay(task.id, e.target.value as DayOfWeekKey | 'pool')
-                        }
-                        className="min-h-[40px] px-2.5 py-1.5 text-sm rounded-md border border-subtle bg-canvas text-secondary"
-                      >
-                        {!task.sourceTestId && <option value="pool">Havuz</option>}
-                        {DAYS_OF_WEEK.map((d) => (
-                          <option key={d} value={d}>
-                            {d}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-
-                    {isCoach && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTask(task.id)}
-                        aria-label="Görevi sil"
-                        className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Right: Weekly Task Pool + Full Week Overview (4 cols) */}
-        <aside className="lg:col-span-4 space-y-6">
-          <section className="bg-surface border border-subtle rounded-xl p-5">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-subtle">
-              <div>
-                <h3 className="text-base font-bold text-primary">Haftalık Görev Havuzu</h3>
-                <p className="text-sm text-muted mt-0.5">
-                  Henüz belirli bir güne atanmamış görevler
-                </p>
-              </div>
-              <span className="text-sm font-mono tabular-nums text-muted">
-                {poolTasks.length}
-              </span>
-            </div>
-
-            {poolTasks.length === 0 ? (
-              <div className="py-5 text-center space-y-2.5">
-                <div className="mx-auto w-9 h-9 rounded-xl bg-surface-muted text-muted flex items-center justify-center">
-                  <Inbox className="w-4 h-4" />
-                </div>
-                <p className="text-sm text-secondary">
-                  Görev havuzun temiz — sonra planlamak istediğin görevleri buraya biriktirebilirsin.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTargetDay('pool');
-                    taskTitleInputRef.current?.focus();
-                    taskTitleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                  }}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover transition-colors"
-                >
-                  Havuz Görevi Ekle
-                </button>
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--border-subtle)] mt-2">
-                {poolTasks.map((task) => {
-                  const subj = getSubjectIdentity(task.subject);
-                  const SubjIcon = subj.icon;
-                  return (
-                  <div key={task.id} className="py-3 space-y-2">
-                    <div className="text-base font-medium text-primary">{task.title}</div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
-                          style={{
-                            backgroundColor: subj.bg,
-                            color: subj.text,
-                            borderColor: subj.border,
-                          }}
-                        >
-                          <SubjIcon className="w-3 h-3 shrink-0" />
-                          <span>{task.subject}</span>
-                        </span>
-                        {task.isWrittenExamPrep && (
-                          <span className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>
-                            · Yazılı Hazırlık
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          aria-label="Güne ata"
-                          value="pool"
-                          onChange={(e) =>
-                            handleMoveTaskDay(task.id, e.target.value as DayOfWeekKey | 'pool')
-                          }
-                          className="px-2.5 py-1 text-sm rounded-md border border-subtle bg-canvas text-secondary"
-                        >
-                          <option value="pool">Güne Ata...</option>
-                          {DAYS_OF_WEEK.map((d) => (
-                            <option key={d} value={d}>
-                              {d}
-                            </option>
-                          ))}
-                        </select>
-                        {isCoach && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTask(task.id)}
-                            aria-label="Havuzdan sil"
-                            className="p-1 text-muted hover:text-primary"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Compact 7-day load summary */}
-          <section className="bg-surface border border-subtle rounded-xl p-5">
-            <h3 className="text-base font-bold text-primary mb-3">Haftalık Yoğunluk Özeti</h3>
-            <div className="divide-y divide-[var(--border-subtle)]">
-              {DAYS_OF_WEEK.map((day) => {
-                const dayTasks = data.plannerTasks.filter((t) => t.day === day);
-                const mins = dayTasks.reduce((a, b) => a + (b.estimatedMinutes || 0), 0);
-                const isRest = data.weeklyRestDayKeys.includes(day);
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => setSelectedDay(day)}
-                    className="w-full py-2.5 flex items-center justify-between text-sm hover:text-accent transition-colors"
-                  >
-                    <span className="font-medium text-primary flex items-center gap-1.5">
-                      {day}
-                      {isRest && <Coffee className="w-4 h-4 text-accent" />}
-                    </span>
-                    <span className="font-mono tabular-nums text-muted">
-                      {isRest && dayTasks.length === 0
-                        ? 'Mola (Hafif Gün)'
-                        : `${dayTasks.length} görev · ${mins} dk`}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </aside>
-      </div>
+      {/* Two-Tab Add Task Modal & Task Detail / Edit / Move Modal */}
+      <PlannerTaskModal
+        isOpen={modalOpen}
+        mode={modalMode}
+        initialDay={modalInitialDay}
+        initialTab={modalInitialTab}
+        task={detailTask}
+        data={data}
+        isCoach={isCoach}
+        todayISO={todayISO}
+        currentWeekDays={currentWeekDays}
+        catalogBooks={catalogBooks}
+        testLookup={testLookup}
+        archivedSet={archivedSet}
+        onClose={() => setModalOpen(false)}
+        onAddFreeTask={handleAddFreeTask}
+        onAddQuestionBankTests={handleAddQuestionBankTests}
+        onMoveAssignedTestToDate={handleMoveAssignedTestToDate}
+        onUpdateTask={handleUpdateTaskDetails}
+        onToggleTask={handleToggleTask}
+        onMoveTask={(taskId, nextDay) => handleMoveTaskDay(taskId, nextDay)}
+        onSmartReschedule={handleSmartRescheduleTask}
+        onDeleteTask={handleDeleteTask}
+      />
 
       {/* Solve Modal triggered when completing a Question Bank linked task from Weekly Planner */}
       <QuestionBankSolveModal

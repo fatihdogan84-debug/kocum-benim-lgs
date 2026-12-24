@@ -21,6 +21,8 @@ import {
   Lock,
   LogOut,
   NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Sparkles,
   User,
@@ -68,11 +70,15 @@ import { PeriodSummaryModal } from './components/PeriodSummaryModal';
 import { FocusTimerOverlay, FocusTimerState } from './components/FocusTimerOverlay';
 import { CelebrationEvent, MicroCelebration } from './components/MicroCelebration';
 import {
+  DeviceUiPrefs,
   getAvatarOption,
   getThemeCatalogItem,
+  loadDeviceUiPrefs,
   loadPersonalizationPrefs,
   PersonalizationPrefs,
+  PlannerDesktopViewMode,
   playSuccessDing,
+  saveDeviceUiPrefs,
   savePersonalizationPrefs,
 } from './utils/personalization';
 
@@ -123,11 +129,22 @@ export default function App() {
   const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() =>
     loadPersonalizationPrefs()
   );
+  const [deviceUiPrefs, setDeviceUiPrefs] = useState<DeviceUiPrefs>(() =>
+    loadDeviceUiPrefs()
+  );
 
   const handleUpdatePersonalization = (patch: Partial<PersonalizationPrefs>) => {
     setPersonalization((prev) => {
       const next = { ...prev, ...patch };
       savePersonalizationPrefs(next);
+      return next;
+    });
+  };
+
+  const handleUpdateDeviceUiPrefs = (patch: Partial<DeviceUiPrefs>) => {
+    setDeviceUiPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveDeviceUiPrefs(next);
       return next;
     });
   };
@@ -674,21 +691,74 @@ export default function App() {
           periodSummaryOpen ? 'no-print' : ''
         }`}
       >
-      {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-[272px] lg:fixed lg:inset-y-0 bg-surface border-r border-subtle z-30">
-        <div className="h-15 px-5 flex items-center gap-2.5 border-b border-subtle">
-          <GraduationCap className="w-5 h-5 text-accent shrink-0" />
-          <span className="font-display font-bold text-xl tracking-tight text-primary whitespace-nowrap">
-            KOÇum Benim
-          </span>
+      {/* Desktop Left Sidebar (Collapsible to Icon Rail >= 1024px) */}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 bg-surface border-r border-subtle z-30 motion-safe:transition-[width] motion-safe:duration-200 ${
+          deviceUiPrefs.sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-[272px]'
+        }`}
+      >
+        <div
+          className={`flex items-center border-b border-subtle shrink-0 ${
+            deviceUiPrefs.sidebarCollapsed
+              ? 'py-2.5 px-2 flex-col justify-center gap-1.5'
+              : 'h-15 px-4 justify-between gap-2'
+          }`}
+        >
+          {deviceUiPrefs.sidebarCollapsed ? (
+            <>
+              <span
+                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-accent"
+                title="KOÇum Benim"
+                aria-hidden="true"
+              >
+                <GraduationCap className="w-5 h-5 shrink-0" />
+              </span>
+              <button
+                type="button"
+                onClick={() => handleUpdateDeviceUiPrefs({ sidebarCollapsed: false })}
+                title="Menüyü Genişlet"
+                aria-label="Menüyü Genişlet"
+                className="w-9 h-8 rounded-lg inline-flex items-center justify-center text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+              >
+                <PanelLeftOpen className="w-4 h-4 shrink-0" />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <GraduationCap className="w-5 h-5 text-accent shrink-0" />
+                <span className="font-display font-bold text-xl tracking-tight text-primary whitespace-nowrap truncate">
+                  KOÇum Benim
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleUpdateDeviceUiPrefs({ sidebarCollapsed: true })}
+                title="Menüyü Daralt"
+                aria-label="Menüyü Daralt"
+                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-muted hover:text-primary hover:bg-surface-hover transition-colors shrink-0"
+              >
+                <PanelLeftClose className="w-4 h-4 shrink-0" />
+              </button>
+            </>
+          )}
         </div>
 
         {/* Device-local personal mascot & optional nickname badge */}
         <button
           type="button"
           onClick={() => setActiveTab('settings')}
-          title="Kişisel tarzını ve maskotunu değiştir"
-          className="mx-3 mt-3 px-3 py-2 rounded-xl border border-subtle bg-canvas/70 hover:bg-surface-hover transition-colors flex items-center gap-2.5 text-left min-w-0"
+          title={
+            deviceUiPrefs.sidebarCollapsed
+              ? `${trimmedNickname || activeAvatar.label} · Kişisel tarzını değiştir`
+              : 'Kişisel tarzını ve maskotunu değiştir'
+          }
+          aria-label="Kişisel tarzını ve maskotunu değiştir"
+          className={`mt-3 rounded-xl border border-subtle bg-canvas/70 hover:bg-surface-hover transition-colors flex items-center text-left min-w-0 ${
+            deviceUiPrefs.sidebarCollapsed
+              ? 'mx-auto w-11 h-11 justify-center p-0'
+              : 'mx-3 px-3 py-2 gap-2.5'
+          }`}
         >
           <span
             className="w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0"
@@ -696,17 +766,24 @@ export default function App() {
           >
             <ActiveAvatarIcon className="w-4 h-4" />
           </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold text-primary truncate">
-              {trimmedNickname || activeAvatar.label}
+          {!deviceUiPrefs.sidebarCollapsed && (
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold text-primary truncate">
+                {trimmedNickname || activeAvatar.label}
+              </div>
+              <div className="text-[11px] text-muted truncate">
+                {viewRole === 'coach' ? 'Ebeveyn / Koç Modu' : 'Kişisel Tarzım'}
+              </div>
             </div>
-            <div className="text-[11px] text-muted truncate">
-              {viewRole === 'coach' ? 'Ebeveyn / Koç Modu' : 'Kişisel Tarzım'}
-            </div>
-          </div>
+          )}
         </button>
 
-        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto" aria-label="Ana menü">
+        <nav
+          className={`flex-1 py-3 space-y-1 overflow-y-auto ${
+            deviceUiPrefs.sidebarCollapsed ? 'px-2' : 'px-3'
+          }`}
+          aria-label="Ana menü"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -715,59 +792,112 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-base font-medium transition-colors whitespace-nowrap ${
+                title={item.label}
+                aria-label={item.label}
+                aria-current={active ? 'page' : undefined}
+                className={`w-full flex items-center rounded-lg text-base font-medium transition-colors whitespace-nowrap ${
+                  deviceUiPrefs.sidebarCollapsed
+                    ? 'justify-center px-0 py-2.5 min-h-[42px]'
+                    : 'gap-3 px-3 py-2.5'
+                } ${
                   active
                     ? 'bg-accent-soft text-accent font-semibold'
                     : 'text-secondary hover:bg-surface-hover hover:text-primary'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                {!deviceUiPrefs.sidebarCollapsed && <span>{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
         {/* Subtle bottom season anchor + Cloud/Local account footer */}
-        <div className="border-t border-subtle">
+        <div className="border-t border-subtle shrink-0">
           {activeSeason && (
-            <div className="p-4">
-              <div className="text-sm font-medium text-primary truncate">
-                {activeSeason.season.name}
-              </div>
-              <div className="flex items-center justify-between text-xs text-muted mt-1 font-mono tabular-nums">
-                <span>
-                  LGS 2028 · {data.settings.visionBoard.targetPercentile || '%0,5'} Vizyon
+            deviceUiPrefs.sidebarCollapsed ? (
+              <div
+                className="px-2.5 py-3 flex flex-col items-center gap-1.5"
+                title={`${activeSeason.season.name} · %${activeSeason.progressPct}`}
+              >
+                <span className="text-[11px] font-mono tabular-nums font-semibold text-secondary">
+                  %{activeSeason.progressPct}
                 </span>
-                <span>%{activeSeason.progressPct}</span>
+                <div className="h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-accent"
+                    style={{ width: `${activeSeason.progressPct}%` }}
+                  />
+                </div>
               </div>
-              <div className="mt-2 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-accent"
-                  style={{ width: `${activeSeason.progressPct}%` }}
-                />
+            ) : (
+              <div className="p-4">
+                <div className="text-sm font-medium text-primary truncate">
+                  {activeSeason.season.name}
+                </div>
+                <div className="flex items-center justify-between text-xs text-muted mt-1 font-mono tabular-nums">
+                  <span>
+                    LGS 2028 · {data.settings.visionBoard.targetPercentile || '%0,5'} Vizyon
+                  </span>
+                  <span>%{activeSeason.progressPct}</span>
+                </div>
+                <div className="mt-2 h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-accent"
+                    style={{ width: `${activeSeason.progressPct}%` }}
+                  />
+                </div>
               </div>
-            </div>
+            )
           )}
 
-          <div className="px-4 py-3 border-t border-subtle flex items-center justify-between gap-2 text-sm">
+          <div
+            className={`border-t border-subtle flex items-center text-sm ${
+              deviceUiPrefs.sidebarCollapsed
+                ? 'px-2 py-3 justify-center'
+                : 'px-4 py-3 justify-between gap-2'
+            }`}
+          >
             {appMode === 'cloud' ? (
-              <>
-                <div className="flex items-center gap-1.5 min-w-0 text-secondary">
-                  <Cloud className="w-4 h-4 text-accent shrink-0" />
-                  <span className="truncate font-mono text-xs" title={firebaseUser?.email || ''}>
-                    {firebaseUser?.email}
-                  </span>
-                </div>
+              deviceUiPrefs.sidebarCollapsed ? (
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  title="Çıkış Yap"
-                  className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                  title={`Çıkış Yap (${firebaseUser?.email || ''})`}
+                  aria-label="Çıkış Yap"
+                  className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-hover transition-colors"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
-              </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 min-w-0 text-secondary">
+                    <Cloud className="w-4 h-4 text-accent shrink-0" />
+                    <span className="truncate font-mono text-xs" title={firebaseUser?.email || ''}>
+                      {firebaseUser?.email}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    title="Çıkış Yap"
+                    aria-label="Çıkış Yap"
+                    className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                </>
+              )
+            ) : deviceUiPrefs.sidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={handleSwitchToCloudLogin}
+                title="Yerel Önizleme — Buluta Giriş Yap"
+                aria-label="Buluta Giriş Yap"
+                className="w-10 h-10 inline-flex items-center justify-center rounded-lg text-accent hover:bg-surface-hover transition-colors"
+              >
+                <Laptop className="w-4 h-4" />
+              </button>
             ) : (
               <>
                 <div className="flex items-center gap-1.5 min-w-0 text-muted">
@@ -788,7 +918,11 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip lg:pl-[272px]">
+      <div
+        className={`flex-1 flex flex-col min-w-0 overflow-x-clip motion-safe:transition-[padding] motion-safe:duration-200 ${
+          deviceUiPrefs.sidebarCollapsed ? 'lg:pl-[72px]' : 'lg:pl-[272px]'
+        }`}
+      >
         {/* Top Bar (Clean 3-zone structure, compact height + iOS safe-area top support) */}
         <header className="sticky top-0 z-20 min-h-15 pt-[env(safe-area-inset-top)] bg-surface/95 backdrop-blur border-b border-subtle px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left Zone: Brand on mobile, current section on desktop */}
@@ -928,7 +1062,11 @@ export default function App() {
         </div>
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10">
+        <main
+          className={`flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-10 ${
+            activeTab === 'planner' ? 'max-w-[1440px]' : 'max-w-6xl'
+          }`}
+        >
           {activeTab === 'dashboard' && (
             <DashboardView
               data={effectiveData}
@@ -978,6 +1116,16 @@ export default function App() {
               onOpenPeriodSummary={() => setPeriodSummaryOpen(true)}
               isCloudMode={appMode === 'cloud'}
               onCelebrate={handleCelebrate}
+              desktopViewPreference={deviceUiPrefs.plannerDesktopView}
+              onChangeDesktopViewPreference={(mode: PlannerDesktopViewMode) =>
+                handleUpdateDeviceUiPrefs({ plannerDesktopView: mode })
+              }
+              onOpenWrittenExam={(examId) => {
+                setFocusWrittenExamId(examId);
+                setFocusWrittenExamNonce((n) => n + 1);
+                setActiveTab('written-exams');
+              }}
+              onOpenMockExams={() => setActiveTab('mock-exams')}
             />
           )}
           {activeTab === 'question-banks' && (

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <title>apple-touch-icon.png Oluşturucu</title>
+  </head>
+  <body style="font-family: sans-serif; padding: 24px; text-align: center;">
+    <h3>KOÇum Benim — iOS İkon (180×180)</h3>
+    <canvas id="c" width="180" height="180" style="border-radius: 36px; display: block; margin: 16px auto;"></canvas>
+    <a id="dl" download="apple-touch-icon.png" style="display:none;padding:10px 18px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;">
+      apple-touch-icon.png İndir
+    </a>
+    <script>
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="24">
+    <path d="M256 132 L404 204 L256 276 L108 204 Z" fill="#ffffff" fill-opacity="0.14" />
+    <path d="M160 232 V314 C160 344 204 368 256 368 C308 368 352 344 352 314 V232" />
+    <path d="M392 214 V318" />
+    <circle cx="392" cy="336" r="14" fill="#ffffff" stroke="none" />
+  </g>
+</svg>`;
+      const img = new Image();
+      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+      img.onload = () => {
+        const c = document.getElementById('c');
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(0, 0, 180, 180);
+        ctx.drawImage(img, 0, 0, 180, 180);
+        URL.revokeObjectURL(url);
+        const dl = document.getElementById('dl');
+        dl.href = c.toDataURL('image/png');
+        dl.style.display = 'inline-block';
+      };
+      img.src = url;
+    </script>
+  </body>
+</html>

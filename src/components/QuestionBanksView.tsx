@@ -61,10 +61,14 @@ import {
 import {
   addDaysISO,
   DAY_SHORT_LABELS,
+  DayCapacityLevel,
   formatTRNumber,
   formatTurkishShortDate,
   getCurrentWeekDays,
+  getDailyTargetMinutes,
+  getDayLoadSummary,
   getDayOfWeekKey,
+  getEffectiveCapacityThresholds,
   getSubjectBadgeStyle,
   getTodayISO,
   SUBJECTS,
@@ -85,13 +89,6 @@ type StudentSubTab = 'assigned' | 'catalog';
 interface UndoToastState {
   message: string;
   previousEntries: Record<string, QuestionBankProgressEntry | undefined>;
-}
-
-interface PendingRestAssign {
-  dateISO: string;
-  dayLabel: string;
-  testIds: string[];
-  description: string;
 }
 
 const LEVELS: QuestionBankLevel[] = ['Temel', 'Orta', 'Yeni Nesil'];
@@ -138,7 +135,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   // Target Day Picker state (Coach Normal Mode)
   const [dayRangeMode, setDayRangeMode] = useState<DayStripRangeMode>('rolling7');
   const [selectedTargetDate, setSelectedTargetDate] = useState<string>(todayISO);
-  const [pendingRestAssign, setPendingRestAssign] = useState<PendingRestAssign | null>(null);
+  const [restAssignToast, setRestAssignToast] = useState<string | null>(null);
+  const restToastTimerRef = useRef<number | null>(null);
 
   // Solve modal state
   const [solveTarget, setSolveTarget] = useState<{
@@ -179,15 +177,18 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       setImportOpen(false);
       setEditingBookId(null);
       setDeleteConfirmBookId(null);
-      setPendingRestAssign(null);
+      setRestAssignToast(null);
     }
   }, [isCoach]);
 
-  // Clear undo timer on unmount
+  // Clear timers on unmount
   useEffect(() => {
     return () => {
       if (undoTimerRef.current !== null) {
         window.clearTimeout(undoTimerRef.current);
+      }
+      if (restToastTimerRef.current !== null) {
+        window.clearTimeout(restToastTimerRef.current);
       }
     };
   }, []);
@@ -391,6 +392,15 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     [currentWeekDays]
   );
 
+  const dailyTargetMinutes = useMemo(
+    () => getDailyTargetMinutes(data.settings),
+    [data.settings]
+  );
+  const capacityThresholds = useMemo(
+    () => getEffectiveCapacityThresholds(data.settings),
+    [data.settings]
+  );
+
   const dayStripCards = useMemo(() => {
     const rawDays: Array<{
       dateISO: string;
@@ -412,7 +422,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
           });
 
     return rawDays.map((d) => {
-      // Single-source daily load calculation prevents double-counting linked PlannerTasks
+      // Single-source daily load & capacity calculation (no hardcoded thresholds, no double counting)
       const load = computeDailyLoadForDate(
         data,
         d.dateISO,
@@ -421,27 +431,18 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
         archivedSet
       );
 
-      let density: 'rest' | 'light' | 'balanced' | 'heavy' = 'light';
-      if (load.isRest) {
-        density = 'rest';
-      } else if (load.totalMinutes > 95) {
-        density = 'heavy';
-      } else if (load.totalMinutes >= 45) {
-        density = 'balanced';
-      } else {
-        density = 'light';
-      }
-
       return {
         ...d,
         isRest: load.isRest,
         plannerTaskCount: load.plannerTaskCount,
         plannerMinutes: load.plannerMinutes,
+        untimedPlannerTaskCount: load.untimedPlannerTaskCount,
         qbTestCount: load.qbTestCount,
         qbQuestionCount: load.qbQuestionCount,
         qbEstMinutes: load.qbEstMinutes,
         totalMinutes: load.totalMinutes,
-        density,
+        capacityLevel: load.capacityLevel,
+        capacityLabel: load.capacityLabel,
       };
     });
   }, [
@@ -468,26 +469,47 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   );
 
   // Mutations (synced atomically with Weekly Planner & Study Logs)
+  const triggerRestAssignToast = (message: string) => {
+    if (restToastTimerRef.current !== null) {
+      window.clearTimeout(restToastTimerRef.current);
+    }
+    setRestAssignToast(message);
+    restToastTimerRef.current = window.setTimeout(() => {
+      setRestAssignToast(null);
+      restToastTimerRef.current = null;
+    }, 4500);
+  };
+
   const applyAssignTests = (testIds: string[], targetDateISO: string) => {
     if (testIds.length === 0) return;
     const metas = testIds
       .map((id) => testLookup.get(id))
       .filter((m): m is QuestionBankTestMeta => Boolean(m));
     if (metas.length === 0) return;
+
+    const targetIsRest = selectedDayCard?.dateISO === targetDateISO && selectedDayCard.isRest;
+    if (targetIsRest) {
+      const simulated = syncAssignTestsInAppData(data, metas, targetDateISO);
+      const updatedLoad = getDayLoadSummary(simulated, targetDateISO, {
+        currentWeekDateSet,
+        testLookup,
+        archivedSet,
+        todayISO,
+      });
+      triggerRestAssignToast(
+        `Mola/hafif güne atandı · Güncel yük: ${formatTRNumber(
+          Math.round(updatedLoad.totalMinutes),
+          0
+        )} dk`
+      );
+    }
+
     onUpdateData((prev) => syncAssignTestsInAppData(prev, metas, targetDateISO));
   };
 
-  const requestAssignTests = (testIds: string[], description: string) => {
+  const requestAssignTests = (testIds: string[], _description: string) => {
     if (testIds.length === 0) return;
-    if (selectedDayCard?.isRest) {
-      setPendingRestAssign({
-        dateISO: selectedDayCard.dateISO,
-        dayLabel: `${selectedDayCard.dayKey} (${formatTurkishShortDate(selectedDayCard.dateISO)})`,
-        testIds,
-        description,
-      });
-      return;
-    }
+    // Mola (Hafif Gün) is non-blocking: assign immediately and show calm info toast
     applyAssignTests(testIds, selectedTargetDate);
   };
 
@@ -517,7 +539,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       syncRescheduleAssignedTestInAppData(prev, testId, best.dateISO, meta)
     );
     setCatalogNotice(
-      `${meta ? `"${meta.test.name}" ` : ''}${best.formattedLabel} gününe kaydırıldı.`
+      `${meta ? `"${meta.test.name}" ` : ''}${best.formattedLabel} gününe kaydırıldı${
+        best.isRest ? ' (Mola / Hafif Gün — normal günler yoğun)' : ''
+      }.`
     );
   };
 
@@ -927,49 +951,43 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     );
   };
 
-  const renderDensityStyles = (
-    density: 'rest' | 'light' | 'balanced' | 'heavy',
+  const renderCapacityStyles = (
+    capacityLevel: DayCapacityLevel,
+    isRest: boolean,
     selected: boolean
   ) => {
     const ring = selected ? 'ring-2 ring-accent border-accent shadow-xs' : '';
-    if (density === 'rest') {
-      return `border-orange-500/65 bg-orange-500/10 ${ring}`;
+    const borderStyle = isRest ? 'border-dashed' : '';
+    if (capacityLevel === 'yogun') {
+      return `border-rose-500/55 bg-rose-500/10 ${borderStyle} ${ring}`;
     }
-    if (density === 'heavy') {
-      return `border-rose-500/55 bg-rose-500/10 ${ring}`;
+    if (capacityLevel === 'dengeli') {
+      return `border-amber-500/55 bg-amber-500/10 ${borderStyle} ${ring}`;
     }
-    if (density === 'balanced') {
-      return `border-amber-500/55 bg-amber-500/10 ${ring}`;
-    }
-    return `border-emerald-500/45 bg-emerald-500/8 ${ring}`;
+    return `border-emerald-500/45 bg-emerald-500/8 ${borderStyle} ${ring}`;
   };
 
-  const renderDensityLabel = (density: 'rest' | 'light' | 'balanced' | 'heavy') => {
-    if (density === 'rest') {
-      return (
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-700 dark:text-orange-300">
-          <Coffee className="w-3 h-3 shrink-0" />
-          <span>Mola</span>
-        </span>
-      );
-    }
-    if (density === 'heavy') {
+  const renderCapacityLabel = (
+    capacityLevel: DayCapacityLevel,
+    capacityLabel: 'Rahat' | 'Dengeli' | 'Yoğun'
+  ) => {
+    if (capacityLevel === 'yogun') {
       return (
         <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-          Yoğun
+          {capacityLabel}
         </span>
       );
     }
-    if (density === 'balanced') {
+    if (capacityLevel === 'dengeli') {
       return (
         <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-          Dengeli
+          {capacityLabel}
         </span>
       );
     }
     return (
       <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-        Rahat
+        {capacityLabel}
       </span>
     );
   };
@@ -1459,7 +1477,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleSmartReschedule(test.id)}
-                                        title="Mola günü olmayan en uygun ertesi güne kaydır"
+                                        title="Önce mola dışı en uygun ertesi güne, tüm normal günler yoğunsa hafif/mola gününe kaydır"
                                         className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                                       >
                                         <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -1580,7 +1598,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 type="button"
                 onClick={() => {
                   setQuickSetupMode((v) => !v);
-                  setPendingRestAssign(null);
+                  setRestAssignToast(null);
                 }}
                 className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors inline-flex items-center gap-2 ${
                   quickSetupMode
@@ -1872,6 +1890,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                   {selectedDayCard && (
                     <span className="hidden md:inline text-xs text-muted font-mono">
                       Seçili: {selectedDayCard.dayKey} ({formatTurkishShortDate(selectedDayCard.dateISO)})
+                      {' · '}Hedef ~{dailyTargetMinutes} dk/gün
                     </span>
                   )}
                 </div>
@@ -1902,6 +1921,15 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 </div>
               </div>
 
+              <div className="text-[11px] font-mono text-muted flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  0–{capacityThresholds.rahatMaxMin} dk Rahat ·{' '}
+                  {capacityThresholds.rahatMaxMin + 1}–{capacityThresholds.dengeliMaxMin} dk
+                  Dengeli · {capacityThresholds.dengeliMaxMin + 1}+ dk Yoğun
+                </span>
+                <span>· Kesikli kenarlık: Mola (Hafif Gün)</span>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                 {dayStripCards.map((card) => {
                   const selected = card.dateISO === selectedTargetDate;
@@ -1909,25 +1937,36 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                     <button
                       key={card.dateISO}
                       type="button"
-                      onClick={() => {
-                        setSelectedTargetDate(card.dateISO);
-                        setPendingRestAssign(null);
-                      }}
-                      className={`min-h-[78px] rounded-xl border p-2.5 text-left transition-all flex flex-col justify-between ${renderDensityStyles(
-                        card.density,
+                      onClick={() => setSelectedTargetDate(card.dateISO)}
+                      className={`min-h-[84px] rounded-xl border p-2.5 text-left transition-all flex flex-col justify-between gap-1 ${renderCapacityStyles(
+                        card.capacityLevel,
+                        card.isRest,
                         selected
                       )}`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-primary">
+                        <span className="text-xs font-bold text-primary truncate">
                           {card.shortLabel}
                           {card.isToday ? ' · Bugün' : ''}
                         </span>
-                        {renderDensityLabel(card.density)}
+                        {renderCapacityLabel(card.capacityLevel, card.capacityLabel)}
                       </div>
-                      <div className="text-[11px] font-mono text-muted">
-                        {formatTurkishShortDate(card.dateISO)}
+
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-mono text-muted">
+                          {formatTurkishShortDate(card.dateISO)}
+                        </span>
+                        {card.isRest && (
+                          <span
+                            title="Mola (Hafif Gün)"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface/80 border border-subtle text-[10px] font-semibold text-secondary whitespace-nowrap shrink-0"
+                          >
+                            <Coffee className="w-2.5 h-2.5 shrink-0" />
+                            <span>Hafif</span>
+                          </span>
+                        )}
                       </div>
+
                       <div className="text-[11px] font-mono text-secondary leading-tight space-y-0.5">
                         <div>
                           {card.qbQuestionCount > 0 ? (
@@ -1940,10 +1979,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                             <span className="text-muted">0 soru</span>
                           )}
                         </div>
-                        {card.plannerTaskCount > 0 && (
+                        {(card.plannerTaskCount > 0 || card.untimedPlannerTaskCount > 0) && (
                           <div className="text-[10px] text-muted truncate">
                             Plan: {card.plannerTaskCount} görev
                             {card.plannerMinutes > 0 ? ` (${card.plannerMinutes} dk)` : ''}
+                            {card.untimedPlannerTaskCount > 0
+                              ? ` · +${card.untimedPlannerTaskCount} süresiz`
+                              : ''}
                           </div>
                         )}
                       </div>
@@ -1952,39 +1994,28 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 })}
               </div>
 
-              {/* Inline Rest-Day Warning Confirmation */}
-              {pendingRestAssign && (
-                <div className="rounded-xl border border-orange-500/60 bg-orange-500/12 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs sm:text-sm">
-                  <div className="flex items-start gap-2 text-orange-800 dark:text-orange-200">
-                    <Coffee className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>{pendingRestAssign.dayLabel}</strong> günü{' '}
-                      <strong>Dinlenme / Mola Günü</strong> olarak işaretli.{' '}
-                      {pendingRestAssign.description} yine de bu güne atansın mı?
-                    </span>
+              {/* Calm Non-Blocking Toast when assigning onto a Mola (Hafif Gün) */}
+              {restAssignToast && (
+                <div
+                  className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm"
+                  style={{
+                    backgroundColor: 'var(--info-soft)',
+                    borderColor: 'var(--info)',
+                    color: 'var(--info)',
+                  }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Coffee className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{restAssignToast}</span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                    <button
-                      type="button"
-                      onClick={() => setPendingRestAssign(null)}
-                      className="min-h-[38px] px-3 rounded-lg border border-subtle bg-surface text-xs font-medium text-secondary"
-                    >
-                      Vazgeç
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        applyAssignTests(
-                          pendingRestAssign.testIds,
-                          pendingRestAssign.dateISO
-                        );
-                        setPendingRestAssign(null);
-                      }}
-                      className="min-h-[38px] px-3.5 rounded-lg bg-orange-600 text-white text-xs font-semibold hover:bg-orange-700"
-                    >
-                      Evet, Yine de Ata
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRestAssignToast(null)}
+                    aria-label="Bilgi notunu kapat"
+                    className="p-1 rounded hover:opacity-80 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               )}
             </div>

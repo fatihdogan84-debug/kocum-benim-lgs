@@ -30,7 +30,12 @@ import {
   formatTRNumber,
   formatTurkishLongDate,
   getBackupReminderStatus,
+  getDailyTargetMinutes,
   getDaysToLgs,
+  getEffectiveCapacityThresholds,
+  getSubjectTargetPace,
+  getSuggestedCapacityThresholds,
+  getWeeklyGoalMinutes,
   parseTRNumber,
   SUBJECTS,
   validateSeasons,
@@ -103,7 +108,7 @@ const THEMES: Array<{
 function buildPaceDrafts(paceTargets: Record<Subject, number>): Record<Subject, string> {
   const drafts = {} as Record<Subject, string>;
   for (const subj of SUBJECTS) {
-    drafts[subj] = formatTRNumber(paceTargets[subj] ?? DEFAULT_PACE_TARGETS[subj] ?? 1.0, 1);
+    drafts[subj] = formatTRNumber(getSubjectTargetPace(subj, paceTargets), 1);
   }
   return drafts;
 }
@@ -137,6 +142,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setPaceDrafts(buildPaceDrafts(data.settings.paceTargets));
   }, [data.settings.paceTargets]);
+
+  // Daily capacity thresholds (Rahat / Dengeli / Yoğun) drafts & validation
+  const effectiveThresholds = useMemo(
+    () => getEffectiveCapacityThresholds(data.settings),
+    [data.settings]
+  );
+  const weeklyGoalMin = useMemo(
+    () => getWeeklyGoalMinutes(data.settings),
+    [data.settings]
+  );
+  const dailyTargetMin = useMemo(
+    () => getDailyTargetMinutes(data.settings),
+    [data.settings]
+  );
+
+  const [rahatDraft, setRahatDraft] = useState<string>(() =>
+    String(effectiveThresholds.rahatMaxMin)
+  );
+  const [dengeliDraft, setDengeliDraft] = useState<string>(() =>
+    String(effectiveThresholds.dengeliMaxMin)
+  );
+  const [capacityError, setCapacityError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRahatDraft(String(effectiveThresholds.rahatMaxMin));
+    setDengeliDraft(String(effectiveThresholds.dengeliMaxMin));
+    setCapacityError(null);
+  }, [effectiveThresholds.rahatMaxMin, effectiveThresholds.dengeliMaxMin]);
 
   // JSON Import Preview confirmation
   const [importPreview, setImportPreview] = useState<ImportPreviewResult | null>(null);
@@ -385,6 +418,96 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       },
     }));
   };
+
+  const validateAndParseCapacityDrafts = (
+    rawRahat: string,
+    rawDengeli: string
+  ): { ok: true; rahatMaxMin: number; dengeliMaxMin: number } | { ok: false; error: string } => {
+    const r = parseTRNumber(rawRahat);
+    const d = parseTRNumber(rawDengeli);
+    if (!Number.isFinite(r) || !Number.isFinite(d)) {
+      return {
+        ok: false,
+        error: 'Lütfen her iki eşik için geçerli tam sayı (dk) girin.',
+      };
+    }
+    const rahatMaxMin = Math.round(r);
+    const dengeliMaxMin = Math.round(d);
+    if (rahatMaxMin < 10) {
+      return {
+        ok: false,
+        error: 'Rahat üst sınırı en az 10 dk olmalıdır.',
+      };
+    }
+    if (rahatMaxMin >= dengeliMaxMin) {
+      return {
+        ok: false,
+        error: 'Rahat üst sınırı, Dengeli üst sınırından kesinlikle küçük olmalıdır.',
+      };
+    }
+    return { ok: true, rahatMaxMin, dengeliMaxMin };
+  };
+
+  const handleSaveCapacityThresholds = () => {
+    if (!isCoach) return;
+    const result = validateAndParseCapacityDrafts(rahatDraft, dengeliDraft);
+    if (!result.ok) {
+      setCapacityError(result.error);
+      return;
+    }
+    setCapacityError(null);
+    setRahatDraft(String(result.rahatMaxMin));
+    setDengeliDraft(String(result.dengeliMaxMin));
+    onUpdateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        capacityThresholds: {
+          rahatMaxMin: result.rahatMaxMin,
+          dengeliMaxMin: result.dengeliMaxMin,
+        },
+      },
+    }));
+    showMessage(
+      'success',
+      `Günlük yoğunluk eşikleri kaydedildi (0–${result.rahatMaxMin} dk Rahat · ${result.rahatMaxMin + 1}–${result.dengeliMaxMin} dk Dengeli · ${result.dengeliMaxMin + 1}+ dk Yoğun).`
+    );
+  };
+
+  const handleSuggestCapacityFromWeekly = () => {
+    if (!isCoach) return;
+    const suggested = getSuggestedCapacityThresholds(dailyTargetMin);
+    setRahatDraft(String(suggested.rahatMaxMin));
+    setDengeliDraft(String(suggested.dengeliMaxMin));
+    setCapacityError(null);
+    onUpdateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        capacityThresholds: suggested,
+      },
+    }));
+    showMessage(
+      'success',
+      `Haftalık hedeften önerildi (Günlük ~${dailyTargetMin} dk): 0–${suggested.rahatMaxMin} dk Rahat · ${suggested.rahatMaxMin + 1}–${suggested.dengeliMaxMin} dk Dengeli.`
+    );
+  };
+
+  const parsedCapacityPreview = useMemo(() => {
+    const check = validateAndParseCapacityDrafts(rahatDraft, dengeliDraft);
+    if (check.ok) {
+      return {
+        rahatMaxMin: check.rahatMaxMin,
+        dengeliMaxMin: check.dengeliMaxMin,
+        valid: true,
+      };
+    }
+    return {
+      rahatMaxMin: effectiveThresholds.rahatMaxMin,
+      dengeliMaxMin: effectiveThresholds.dengeliMaxMin,
+      valid: false,
+    };
+  }, [rahatDraft, dengeliDraft, effectiveThresholds]);
 
   const handleChangePin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -793,6 +916,138 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* 3b. Daily Capacity Thresholds (Rahat / Dengeli / Yoğun — Coach PIN Protected) */}
+      <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold text-primary">
+                Günlük Yoğunluk Eşikleri (dk)
+              </h2>
+              {!isCoach && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-surface-muted text-muted border border-subtle">
+                  <Lock className="w-3 h-3" />
+                  <span>Ebeveyn PIN Korumalı</span>
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-muted mt-0.5">
+              Soru Bankaları Hedef Gün Seçici ve akıllı kaydırma için günlük yoğunluk renk
+              sınırlarını belirleyin.
+            </p>
+            <p className="text-xs font-mono text-secondary mt-1">
+              Günlük ortalama hedef:{' '}
+              <strong className="text-primary">{dailyTargetMin} dk</strong> (Haftalık hedef{' '}
+              {weeklyGoalMin} dk ÷ 7)
+            </p>
+          </div>
+
+          {isCoach && (
+            <button
+              type="button"
+              onClick={handleSuggestCapacityFromWeekly}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-accent/40 bg-accent-soft text-accent text-xs sm:text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            >
+              Haftalık Hedeften Öner (÷7)
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
+          <div>
+            <label
+              htmlFor="capacity-rahat-input"
+              className="block text-sm font-medium text-secondary mb-1"
+            >
+              Rahat üst sınırı (dk)
+            </label>
+            <input
+              id="capacity-rahat-input"
+              type="text"
+              inputMode="numeric"
+              disabled={!isCoach}
+              value={rahatDraft}
+              onChange={(e) => {
+                setRahatDraft(e.target.value);
+                setCapacityError(null);
+              }}
+              className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="capacity-dengeli-input"
+              className="block text-sm font-medium text-secondary mb-1"
+            >
+              Dengeli üst sınırı (dk)
+            </label>
+            <input
+              id="capacity-dengeli-input"
+              type="text"
+              inputMode="numeric"
+              disabled={!isCoach}
+              value={dengeliDraft}
+              onChange={(e) => {
+                setDengeliDraft(e.target.value);
+                setCapacityError(null);
+              }}
+              className="w-full px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-1 flex items-center gap-2">
+            {isCoach ? (
+              <button
+                type="button"
+                onClick={handleSaveCapacityThresholds}
+                className="w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors whitespace-nowrap"
+              >
+                Eşikleri Kaydet
+              </button>
+            ) : (
+              <div className="text-xs text-muted">
+                Değiştirmek için Ebeveyn/Koç kilidini açın.
+              </div>
+            )}
+          </div>
+        </div>
+
+        {capacityError && (
+          <div
+            className="px-3.5 py-2.5 rounded-lg border text-sm font-medium flex items-center gap-2"
+            style={{
+              backgroundColor: 'var(--danger-soft)',
+              borderColor: 'var(--danger)',
+              color: 'var(--danger)',
+            }}
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{capacityError}</span>
+          </div>
+        )}
+
+        {/* Live Threshold Preview */}
+        <div className="rounded-xl bg-canvas border border-subtle px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          <span className="font-mono tabular-nums text-primary font-medium">
+            0–{parsedCapacityPreview.rahatMaxMin} dk Rahat ·{' '}
+            {parsedCapacityPreview.rahatMaxMin + 1}–{parsedCapacityPreview.dengeliMaxMin} dk
+            Dengeli · {parsedCapacityPreview.dengeliMaxMin + 1}+ dk Yoğun
+          </span>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+            <span className="px-2 py-0.5 rounded-md border border-emerald-500/45 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+              Rahat
+            </span>
+            <span className="px-2 py-0.5 rounded-md border border-amber-500/55 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+              Dengeli
+            </span>
+            <span className="px-2 py-0.5 rounded-md border border-rose-500/55 bg-rose-500/10 text-rose-700 dark:text-rose-300">
+              Yoğun
+            </span>
+          </div>
+        </div>
+      </section>
 
       {/* 4. Editable 5-Season Roadmap with Live Date Validation */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">

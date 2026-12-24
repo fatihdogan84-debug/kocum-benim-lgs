@@ -264,7 +264,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         testLookup.get(task.sourceTestId!)
       )
     );
-    setPlannerNotice(`${best.formattedLabel} gününe kaydırıldı.`);
+    setPlannerNotice(
+      `${best.formattedLabel} gününe kaydırıldı${
+        best.isRest ? ' (Mola / Hafif Gün — normal günler yoğun)' : ''
+      }.`
+    );
     window.setTimeout(() => setPlannerNotice(null), 4500);
   };
 
@@ -579,7 +583,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 <h3 className="text-xl font-bold text-primary">{selectedDay}</h3>
                 <p className="text-sm text-muted mt-0.5">
                   {data.weeklyRestDayKeys.includes(selectedDay)
-                    ? 'Bu gün isteğe bağlı Dinlenme / Toparlanma Günü olarak işaretli.'
+                    ? 'Bu gün Mola (Hafif Gün) olarak işaretli — dilersen hafif tempo görev ekleyebilirsin.'
                     : `${activeDayTasks.length} planlı görev`}
                 </p>
               </div>
@@ -594,8 +598,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               >
                 <Coffee className="w-4 h-4" />
                 {data.weeklyRestDayKeys.includes(selectedDay)
-                  ? 'Dinlenme Gününü Kaldır'
-                  : 'Dinlenme Günü İşaretle'}
+                  ? 'Mola (Hafif Gün) Kaldır'
+                  : 'Mola (Hafif Gün) İşaretle'}
               </button>
             </div>
           )}
@@ -605,7 +609,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             <div className="py-8 text-center">
               <p className="text-base text-secondary">
                 {selectedDay !== 'pool' && data.weeklyRestDayKeys.includes(selectedDay)
-                  ? 'Dinlenme ve toparlanma günü. Zihnini dinlendir, dilersen hafif kitap okuma yapabilirsin.'
+                  ? 'Mola (Hafif Gün). Zihnini dinlendir; dilersen hafif tempo test veya kitap okuma ekleyebilirsin.'
                   : 'Bu güne atanmış görev henüz yok. Yukarıdan ekle veya Görev Havuzundan aktar.'}
               </p>
             </div>
@@ -696,7 +700,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSmartRescheduleTask(task)}
-                        title="Mola günü olmayan en uygun ertesi güne kaydır"
+                        title="Önce mola dışı en uygun ertesi güne, tüm normal günler yoğunsa hafif/mola gününe kaydır"
                         className="min-h-[40px] px-2.5 py-1.5 rounded-md border border-subtle bg-surface text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         <ArrowRight className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -842,7 +846,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     </span>
                     <span className="font-mono tabular-nums text-muted">
                       {isRest && dayTasks.length === 0
-                        ? 'Dinlenme'
+                        ? 'Mola (Hafif Gün)'
                         : `${dayTasks.length} görev · ${mins} dk`}
                     </span>
                   </button>

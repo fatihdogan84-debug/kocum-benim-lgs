@@ -12,13 +12,16 @@ import {
 import {
   addDaysISO,
   createWrongReviewRecord,
+  DayLoadSummary,
   DEFAULT_PACE_TARGETS,
   ERROR_ROOT_CAUSES,
   formatTurkishShortDate,
   getCurrentWeekDays,
+  getDailyTargetMinutes,
+  getDayLoadSummary,
   getDayOfWeekKey,
+  getSubjectTargetPace,
   getTodayISO,
-  isDateMarkedRest,
 } from '../utils/calculations';
 
 export interface QuestionBankTestMeta {
@@ -60,23 +63,15 @@ export function estimateTestMinutesExact(
   questionCount: number,
   paceTargets: Record<Subject, number> = DEFAULT_PACE_TARGETS
 ): number {
-  const pace = paceTargets[lesson] ?? DEFAULT_PACE_TARGETS[lesson] ?? 1.2;
+  const pace = getSubjectTargetPace(lesson, paceTargets);
   return Math.max(0, questionCount * pace);
 }
 
-export interface DailyLoadBreakdown {
-  plannerTaskCount: number; // Non-QB (or unlinked) planner tasks
-  plannerMinutes: number; // Non-QB planner tasks minutes (zero double-counting)
-  qbTestCount: number;
-  qbQuestionCount: number;
-  qbEstMinutes: number;
-  totalMinutes: number;
-  isRest: boolean;
-}
+export type DailyLoadBreakdown = DayLoadSummary;
 
 /**
- * Computes daily load for `dateISO` WITHOUT double-counting Question Bank tests
- * that exist both in `questionBankProgress` and as linked `plannerTasks` (`sourceTestId`).
+ * Computes daily load for `dateISO` via the single-source `getDayLoadSummary` helper
+ * WITHOUT double-counting Question Bank tests linked to `plannerTasks` (`sourceTestId`).
  */
 export function computeDailyLoadForDate(
   data: AppData,
@@ -86,85 +81,34 @@ export function computeDailyLoadForDate(
   archivedSet: Set<string>,
   excludeTestId?: string
 ): DailyLoadBreakdown {
-  const dayKey = getDayOfWeekKey(dateISO);
-  const isRest = isDateMarkedRest(data, dateISO, dayKey, currentWeekDateSet);
-  const isInCurrentWeek = currentWeekDateSet.has(dateISO);
-  const progressMap = data.questionBankProgress || {};
+  return getDayLoadSummary(data, dateISO, {
+    currentWeekDateSet,
+    testLookup,
+    archivedSet,
+    excludeTestId,
+  });
+}
 
-  // 1) Collect assigned Question Bank tests for dateISO
-  const countedSourceTestIds = new Set<string>();
-  let qbTestCount = 0;
-  let qbQuestionCount = 0;
-  let qbEstMinutes = 0;
-
-  for (const [testId, entry] of Object.entries(progressMap)) {
-    if (testId === excludeTestId) continue;
-    if (entry.s !== 'assigned' || entry.at !== dateISO) continue;
-    const meta = testLookup.get(testId);
-    if (meta) {
-      if (archivedSet.has(meta.book.id)) continue;
-      countedSourceTestIds.add(testId);
-      qbTestCount += 1;
-      qbQuestionCount += meta.test.questionCount;
-      qbEstMinutes += estimateTestMinutesExact(
-        meta.book.lesson,
-        meta.test.questionCount,
-        data.settings.paceTargets
-      );
-    } else {
-      // Fallback if catalog hasn't loaded this book yet: check linked planner task once
-      const linkedTask = data.plannerTasks.find(
-        (t) => t.sourceTestId === testId && !t.completed
-      );
-      if (linkedTask) {
-        countedSourceTestIds.add(testId);
-        qbTestCount += 1;
-        const q = linkedTask.targetQuestions || 0;
-        qbQuestionCount += q;
-        qbEstMinutes +=
-          linkedTask.estimatedMinutes ??
-          estimateTestMinutesExact(linkedTask.subject, q, data.settings.paceTargets);
-      }
-    }
-  }
-
-  // 2) Collect planner tasks for dateISO, SKIPPING any task whose sourceTestId is already counted
-  let plannerTaskCount = 0;
-  let plannerMinutes = 0;
-
-  for (const task of data.plannerTasks) {
-    if (task.completed) continue;
-    if (task.sourceTestId && task.sourceTestId === excludeTestId) continue;
-    if (task.sourceTestId && countedSourceTestIds.has(task.sourceTestId)) {
-      continue; // CRITICAL: never double-count linked QB task
-    }
-
-    const matchesDate = task.scheduledDate
-      ? task.scheduledDate === dateISO
-      : isInCurrentWeek && task.day === dayKey;
-
-    if (!matchesDate) continue;
-
-    // If a linked QB task has a scheduledDate matching dateISO but wasn't in progressMap
-    // (rare transient state), still only count it once as a planner task.
-    plannerTaskCount += 1;
-    plannerMinutes += Math.max(0, Number(task.estimatedMinutes) || 0);
-  }
-
-  return {
-    plannerTaskCount,
-    plannerMinutes,
-    qbTestCount,
-    qbQuestionCount,
-    qbEstMinutes,
-    totalMinutes: plannerMinutes + qbEstMinutes,
-    isRest,
-  };
+function pickEarliestNearLowest(
+  list: DayLoadSummary[],
+  toleranceMin = 15
+): DayLoadSummary {
+  const minVal = Math.min(...list.map((c) => c.totalMinutes));
+  return (
+    list.find((c) => c.totalMinutes <= minVal + toleranceMin) ||
+    list.reduce((best, cur) =>
+      cur.totalMinutes < best.totalMinutes ? cur : best
+    )
+  );
 }
 
 /**
- * Finds the best non-rest day within the next 14 days after `fromDateISO` (or today if overdue),
- * preferring the earliest non-rest day under the daily target load with lowest density.
+ * Finds the best available day within the next 14 days after `fromDateISO` (or today if overdue):
+ * 1) Checks normal (non-rest) days first: prefers days under `dailyTargetMin` that do NOT exceed
+ *    the `Dengeli` threshold (earliest within +15 dk of lowest load).
+ * 2) Falls back to normal days under `dailyTargetMin`, then normal days not in `Yoğun`.
+ * 3) Only if ALL normal days are `Yoğun` / full does it include Mola (Hafif Gün) days and pick
+ *    the earliest day with the lowest load (flagged via `isRest: true`).
  */
 export function findBestNextAvailableDate(
   data: AppData,
@@ -173,57 +117,51 @@ export function findBestNextAvailableDate(
   archivedSet: Set<string>,
   excludeTestId?: string,
   todayISO = getTodayISO()
-): { dateISO: string; dayKey: DayOfWeekKey; formattedLabel: string; totalMinutes: number } {
+): {
+  dateISO: string;
+  dayKey: DayOfWeekKey;
+  formattedLabel: string;
+  totalMinutes: number;
+  isRest: boolean;
+} {
   const baseISO = fromDateISO && fromDateISO >= todayISO ? fromDateISO : todayISO;
   const currentWeekDateSet = new Set(getCurrentWeekDays(todayISO).map((d) => d.dateISO));
+  const dailyTargetMin = getDailyTargetMinutes(data.settings);
 
-  const weeklyGoalMin = Math.max(180, Number(data.settings.weeklyGoals.totalMinutes) || 420);
-  const dailyTargetMin = Math.max(45, Math.round(weeklyGoalMin / 6));
-
-  const candidates: Array<{
-    dateISO: string;
-    dayKey: DayOfWeekKey;
-    totalMinutes: number;
-    isRest: boolean;
-  }> = [];
+  const candidates: DayLoadSummary[] = [];
 
   for (let offset = 1; offset <= 14; offset++) {
     const dateISO = addDaysISO(baseISO, offset);
-    const dayKey = getDayOfWeekKey(dateISO);
-    const load = computeDailyLoadForDate(
-      data,
-      dateISO,
+    const load = getDayLoadSummary(data, dateISO, {
       currentWeekDateSet,
       testLookup,
       archivedSet,
-      excludeTestId
-    );
-    candidates.push({
-      dateISO,
-      dayKey,
-      totalMinutes: load.totalMinutes,
-      isRest: load.isRest,
+      excludeTestId,
+      todayISO,
     });
+    candidates.push(load);
   }
 
-  const nonRest = candidates.filter((c) => !c.isRest);
-  const pool = nonRest.length > 0 ? nonRest : candidates;
+  const normalDays = candidates.filter((c) => !c.isRest);
+  const idealNormal = normalDays.filter(
+    (c) => c.totalMinutes < dailyTargetMin && c.capacityLevel !== 'yogun'
+  );
+  const underTargetNormal = normalDays.filter(
+    (c) => c.totalMinutes < dailyTargetMin
+  );
+  const nonHeavyNormal = normalDays.filter((c) => c.capacityLevel !== 'yogun');
 
-  const minLoad = Math.min(...pool.map((c) => c.totalMinutes));
-  const underTarget = pool.filter((c) => c.totalMinutes < dailyTargetMin);
-
-  let chosen = pool[0];
-  if (underTarget.length > 0) {
-    // Prefer the earliest non-rest day under target that is near the lowest load (within 15 min)
-    const minUnderTarget = Math.min(...underTarget.map((c) => c.totalMinutes));
-    chosen =
-      underTarget.find((c) => c.totalMinutes <= minUnderTarget + 15) ||
-      underTarget.reduce((best, cur) =>
-        cur.totalMinutes < best.totalMinutes ? cur : best
-      );
+  let chosen: DayLoadSummary;
+  if (idealNormal.length > 0) {
+    chosen = pickEarliestNearLowest(idealNormal, 15);
+  } else if (underTargetNormal.length > 0) {
+    chosen = pickEarliestNearLowest(underTargetNormal, 15);
+  } else if (nonHeavyNormal.length > 0) {
+    chosen = pickEarliestNearLowest(nonHeavyNormal, 15);
   } else {
-    // All days are at or above target: pick the earliest day with minimum load
-    chosen = pool.find((c) => c.totalMinutes === minLoad) || pool[0];
+    // All normal days are Yoğun / full: include Mola (Hafif Gün) days and choose earliest lowest load
+    const minLoad = Math.min(...candidates.map((c) => c.totalMinutes));
+    chosen = candidates.find((c) => c.totalMinutes === minLoad) || candidates[0];
   }
 
   return {
@@ -231,6 +169,7 @@ export function findBestNextAvailableDate(
     dayKey: chosen.dayKey,
     formattedLabel: `${formatTurkishShortDate(chosen.dateISO)} ${chosen.dayKey}`,
     totalMinutes: chosen.totalMinutes,
+    isRest: chosen.isRest,
   };
 }
 

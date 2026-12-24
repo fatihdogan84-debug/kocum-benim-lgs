@@ -194,12 +194,18 @@ export interface WeeklyGoals {
   subjectTargets: Partial<Record<Subject, { minutes: number; questions: number }>>;
 }
 
+export interface CapacityThresholds {
+  rahatMaxMin: number;
+  dengeliMaxMin: number;
+}
+
 export interface AppSettings {
   theme: ThemeId;
   lgsDate: string; // 2028-06-11
   seasons: Season[];
   paceTargets: Record<Subject, number>; // target minutes per question
   weeklyGoals: WeeklyGoals;
+  capacityThresholds?: CapacityThresholds;
   visionBoard: VisionBoard;
   dashboardCardOrder?: DashboardCardOrder;
   parentPinHash?: string;

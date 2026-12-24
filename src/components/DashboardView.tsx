@@ -1225,8 +1225,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       aria-pressed={isRest}
                       title={`${d.dayKey} (${formatTurkishShortDate(d.date)}) · ${
                         isRest
-                          ? 'Mola (Dinlenme Günü) — Çalışma gününe çevirmek için tıkla'
-                          : 'Aktif (Çalışma Günü) — Dinlenme günü yapmak için tıkla'
+                          ? 'Mola (Hafif Gün) — Çalışma gününe çevirmek için tıkla'
+                          : 'Aktif (Çalışma Günü) — Mola (Hafif Gün) yapmak için tıkla'
                       }${hasActivity ? ' · Bu güne ait çalışma kaydı var' : ''}`}
                       className={`relative w-full flex flex-col items-center justify-between py-2.5 px-0.5 rounded-xl border transition-all group focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         d.isToday
@@ -1322,7 +1322,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     className="w-3.5 h-3.5 shrink-0"
                     style={{ color: 'var(--warning)' }}
                   />
-                  <span>Mola (Dinlenme)</span>
+                  <span>Mola (Hafif Gün)</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span

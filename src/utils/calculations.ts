@@ -1,10 +1,14 @@
 import {
   AppData,
+  AppSettings,
+  CapacityThresholds,
   DayOfWeekKey,
   ErrorRootCause,
   MockBranch,
   MockBranchResult,
   MockExam,
+  QuestionBankBook,
+  QuestionBankTest,
   Season,
   StudyLog,
   Subject,
@@ -157,17 +161,37 @@ export const DAYS_OF_WEEK: DayOfWeekKey[] = [
   'Pazar',
 ];
 
+export const DEFAULT_PACE_FALLBACK = 1.0;
+
 export const DEFAULT_PACE_TARGETS: Record<Subject, number> = {
   Matematik: 2.0,
   'Fen Bilimleri': 1.5,
+  'Paragraf/Mantık': 1.3,
   Türkçe: 1.2,
   'Sosyal Bilgiler / İnkılap': 1.0,
   'Din Kültürü': 1.0,
   İngilizce: 1.0,
   Almanca: 1.0,
-  'Paragraf/Mantık': 1.3,
   Diğer: 1.0,
 };
+
+export const DEFAULT_WEEKLY_MINUTES_GOAL = 480;
+export const MIN_WEEKLY_MINUTES_GOAL = 180;
+export const DEFAULT_CAPACITY_THRESHOLDS: CapacityThresholds = {
+  rahatMaxMin: 50,
+  dengeliMaxMin: 80,
+};
+
+export function getSubjectTargetPace(
+  subject: Subject,
+  paceTargets?: Partial<Record<Subject, number>>
+): number {
+  const custom = paceTargets?.[subject];
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom > 0) {
+    return custom;
+  }
+  return DEFAULT_PACE_TARGETS[subject] ?? DEFAULT_PACE_FALLBACK;
+}
 
 export const DEFAULT_SEASONS: Season[] = [
   {
@@ -483,7 +507,7 @@ export function evaluatePace(
   if (totalQuestions <= 0 || durationMinutes <= 0) return null;
   const minPerQ = durationMinutes / totalQuestions;
   const secPerQ = Math.round(minPerQ * 60);
-  const target = paceTargets[subject] ?? 1.2;
+  const target = getSubjectTargetPace(subject, paceTargets);
 
   if (minPerQ > target * 1.2) {
     return {
@@ -763,7 +787,7 @@ export function buildAnonymizedCoachContext(data: AppData) {
       stats.questions > 0 && stats.paceMinutes > 0
         ? Math.round((stats.paceMinutes / stats.questions) * 100) / 100
         : null,
-    targetMinPerQ: data.settings.paceTargets[subject as Subject] ?? 1.2,
+    targetMinPerQ: getSubjectTargetPace(subject as Subject, data.settings.paceTargets),
     recentTopics: Array.from(stats.topics).slice(0, 5),
   }));
 
@@ -980,7 +1004,7 @@ export function calculateSubjectBreakdown(
   for (const subject of SUBJECTS) {
     const entry = map.get(subject);
     if (!entry || (entry.totalMinutes <= 0 && entry.totalQuestions <= 0)) continue;
-    const targetPace = paceTargets[subject] ?? DEFAULT_PACE_TARGETS[subject] ?? 1.2;
+    const targetPace = getSubjectTargetPace(subject, paceTargets);
     const paceEval =
       entry.paceQuestions > 0 && entry.paceMinutes > 0
         ? evaluatePace(entry.paceMinutes, entry.paceQuestions, subject, paceTargets)
@@ -1023,7 +1047,7 @@ export function calculateSubjectBreakdown(
       paceQuestions += entry.paceQuestions;
       if (entry.paceQuestions > 0) {
         weightedTargetSum +=
-          entry.paceQuestions * (paceTargets[s] ?? DEFAULT_PACE_TARGETS[s] ?? 1.2);
+          entry.paceQuestions * getSubjectTargetPace(s, paceTargets);
       }
     }
 
@@ -1154,4 +1178,232 @@ export function getMonthDateRange(yearMonth: string): {
     label: `${monthLabel} ${y}`,
   };
 }
+
+export type DayCapacityLevel = 'rahat' | 'dengeli' | 'yogun';
+
+export interface DayLoadTestMeta {
+  book: QuestionBankBook;
+  unitName: string;
+  test: QuestionBankTest;
+}
+
+export interface DayLoadSummary {
+  dateISO: string;
+  dayKey: DayOfWeekKey;
+  plannerTaskCount: number; // Non-QB uncompleted planner tasks
+  plannerMinutes: number; // Non-QB uncompleted planner tasks minutes (zero double-counting)
+  untimedPlannerTaskCount: number; // Manual non-QB uncompleted tasks with no/0 estimatedMinutes
+  qbTestCount: number; // Assigned Question Bank tests only (s === 'assigned')
+  qbQuestionCount: number;
+  qbEstMinutes: number;
+  totalMinutes: number;
+  isRest: boolean; // Mola (Hafif Gün) flag — does not hide actual load
+  capacityLevel: DayCapacityLevel;
+  capacityLabel: 'Rahat' | 'Dengeli' | 'Yoğun';
+  dailyTargetMinutes: number;
+  thresholds: CapacityThresholds;
+}
+
+/**
+ * Resolves the weekly study minutes goal consistently (default 480 dk, min 180 dk).
+ */
+export function getWeeklyGoalMinutes(
+  settings?: Pick<AppSettings, 'weeklyGoals'>
+): number {
+  const raw = Number(settings?.weeklyGoals?.totalMinutes);
+  const valid = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_WEEKLY_MINUTES_GOAL;
+  return Math.max(MIN_WEEKLY_MINUTES_GOAL, Math.round(valid));
+}
+
+/**
+ * Single-source daily reference target: ALWAYS divides weekly goal by 7 (no weekday/weekend split).
+ * Default: 480 / 7 -> 69 dk (min floor 30 dk).
+ */
+export function getDailyTargetMinutes(
+  settings?: Pick<AppSettings, 'weeklyGoals'>
+): number {
+  const weeklyGoalMin = getWeeklyGoalMinutes(settings);
+  return Math.max(30, Math.round(weeklyGoalMin / 7));
+}
+
+/**
+ * Validates and returns effective daily capacity thresholds (defaults: rahatMaxMin = 50, dengeliMaxMin = 80).
+ */
+export function getEffectiveCapacityThresholds(
+  settings?: Pick<AppSettings, 'capacityThresholds'>
+): CapacityThresholds {
+  const raw = settings?.capacityThresholds;
+  if (
+    raw &&
+    typeof raw.rahatMaxMin === 'number' &&
+    typeof raw.dengeliMaxMin === 'number' &&
+    Number.isFinite(raw.rahatMaxMin) &&
+    Number.isFinite(raw.dengeliMaxMin)
+  ) {
+    const rahatMaxMin = Math.round(raw.rahatMaxMin);
+    const dengeliMaxMin = Math.round(raw.dengeliMaxMin);
+    if (rahatMaxMin >= 10 && rahatMaxMin < dengeliMaxMin) {
+      return { rahatMaxMin, dengeliMaxMin };
+    }
+  }
+  return { ...DEFAULT_CAPACITY_THRESHOLDS };
+}
+
+/**
+ * Suggests capacity thresholds directly from dailyTargetMin (÷7):
+ * rahatMaxMin = round(dailyTargetMin * 0.75), dengeliMaxMin = round(dailyTargetMin * 1.15).
+ */
+export function getSuggestedCapacityThresholds(
+  dailyTargetMin: number
+): CapacityThresholds {
+  const safeDaily = Math.max(30, Math.round(dailyTargetMin || 69));
+  const rahatMaxMin = Math.max(10, Math.round(safeDaily * 0.75));
+  const dengeliMaxMin = Math.max(rahatMaxMin + 1, Math.round(safeDaily * 1.15));
+  return { rahatMaxMin, dengeliMaxMin };
+}
+
+/**
+ * Single-source classification for daily load minutes:
+ * 0 <= totalMin <= rahatMaxMin -> 'rahat' ('Rahat')
+ * rahatMaxMin < totalMin <= dengeliMaxMin -> 'dengeli' ('Dengeli')
+ * totalMin > dengeliMaxMin -> 'yogun' ('Yoğun')
+ */
+export function getDayCapacityLevel(
+  totalMinutes: number,
+  settings?: Pick<AppSettings, 'capacityThresholds'>
+): {
+  level: DayCapacityLevel;
+  label: 'Rahat' | 'Dengeli' | 'Yoğun';
+  thresholds: CapacityThresholds;
+} {
+  const thresholds = getEffectiveCapacityThresholds(settings);
+  const safeMin = Math.max(0, Number.isFinite(totalMinutes) ? totalMinutes : 0);
+  if (safeMin <= thresholds.rahatMaxMin) {
+    return { level: 'rahat', label: 'Rahat', thresholds };
+  }
+  if (safeMin <= thresholds.dengeliMaxMin) {
+    return { level: 'dengeli', label: 'Dengeli', thresholds };
+  }
+  return { level: 'yogun', label: 'Yoğun', thresholds };
+}
+
+/**
+ * Single-source daily load summary used by Target Day Picker, Smart Reschedule, and future AI suggestions.
+ * - Counts ONLY s === 'assigned' (non-archived) Question Bank tests and uncompleted (completed === false) tasks.
+ * - Prevents double-counting any task whose sourceTestId is already counted via questionBankProgress.
+ * - Tracks untimed manual tasks (estimatedMinutes <= 0 / missing) without inventing fake minutes.
+ */
+export function getDayLoadSummary(
+  data: AppData,
+  dateISO: string,
+  options?: {
+    currentWeekDateSet?: Set<string>;
+    testLookup?: Map<string, DayLoadTestMeta>;
+    archivedSet?: Set<string>;
+    excludeTestId?: string;
+    todayISO?: string;
+  }
+): DayLoadSummary {
+  const todayISO = options?.todayISO || getTodayISO();
+  const currentWeekDateSet =
+    options?.currentWeekDateSet ||
+    new Set(getCurrentWeekDays(todayISO).map((d) => d.dateISO));
+  const archivedSet = options?.archivedSet || new Set(data.archivedBookIds || []);
+  const testLookup = options?.testLookup;
+  const excludeTestId = options?.excludeTestId;
+
+  const dayKey = getDayOfWeekKey(dateISO);
+  const isRest = isDateMarkedRest(data, dateISO, dayKey, currentWeekDateSet);
+  const isInCurrentWeek = currentWeekDateSet.has(dateISO);
+  const progressMap = data.questionBankProgress || {};
+
+  // 1) Collect assigned Question Bank tests (s === 'assigned' only)
+  const countedSourceTestIds = new Set<string>();
+  let qbTestCount = 0;
+  let qbQuestionCount = 0;
+  let qbEstMinutes = 0;
+
+  for (const [testId, entry] of Object.entries(progressMap)) {
+    if (testId === excludeTestId) continue;
+    if (entry.s !== 'assigned' || entry.at !== dateISO) continue;
+    const meta = testLookup?.get(testId);
+    if (meta) {
+      if (archivedSet.has(meta.book.id)) continue;
+      countedSourceTestIds.add(testId);
+      qbTestCount += 1;
+      qbQuestionCount += meta.test.questionCount;
+      const pace = getSubjectTargetPace(meta.book.lesson, data.settings.paceTargets);
+      qbEstMinutes += Math.max(0, meta.test.questionCount * pace);
+    } else {
+      // Fallback if catalog hasn't loaded this book yet: read linked uncompleted planner task once
+      const linkedTask = data.plannerTasks.find(
+        (t) => t.sourceTestId === testId && !t.completed
+      );
+      if (linkedTask) {
+        countedSourceTestIds.add(testId);
+        qbTestCount += 1;
+        const q = linkedTask.targetQuestions || 0;
+        qbQuestionCount += q;
+        const pace = getSubjectTargetPace(linkedTask.subject, data.settings.paceTargets);
+        qbEstMinutes +=
+          typeof linkedTask.estimatedMinutes === 'number' && linkedTask.estimatedMinutes > 0
+            ? linkedTask.estimatedMinutes
+            : Math.max(0, q * pace);
+      }
+    }
+  }
+
+  // 2) Collect uncompleted planner tasks for dateISO, strictly skipping already-counted sourceTestId tasks
+  let plannerTaskCount = 0;
+  let plannerMinutes = 0;
+  let untimedPlannerTaskCount = 0;
+
+  for (const task of data.plannerTasks) {
+    if (task.completed) continue;
+    if (task.sourceTestId && task.sourceTestId === excludeTestId) continue;
+    if (task.sourceTestId && countedSourceTestIds.has(task.sourceTestId)) {
+      continue; // CRITICAL: never double-count linked QB task
+    }
+
+    const matchesDate = task.scheduledDate
+      ? task.scheduledDate === dateISO
+      : isInCurrentWeek && task.day === dayKey;
+
+    if (!matchesDate) continue;
+
+    plannerTaskCount += 1;
+    const mins = Math.max(0, Number(task.estimatedMinutes) || 0);
+    if (mins > 0) {
+      plannerMinutes += mins;
+    } else if (!task.sourceTestId) {
+      // Manual non-QB task without estimatedMinutes: do NOT invent minutes; flag for visibility
+      untimedPlannerTaskCount += 1;
+    }
+  }
+
+  const totalMinutes = plannerMinutes + qbEstMinutes;
+  const dailyTargetMinutes = getDailyTargetMinutes(data.settings);
+  const { level: capacityLevel, label: capacityLabel, thresholds } = getDayCapacityLevel(
+    totalMinutes,
+    data.settings
+  );
+
+  return {
+    dateISO,
+    dayKey,
+    plannerTaskCount,
+    plannerMinutes,
+    untimedPlannerTaskCount,
+    qbTestCount,
+    qbQuestionCount,
+    qbEstMinutes,
+    totalMinutes,
+    isRest,
+    capacityLevel,
+    capacityLabel,
+    dailyTargetMinutes,
+    thresholds,
+  };
+}
+
 

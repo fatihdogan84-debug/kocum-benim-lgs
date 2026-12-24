@@ -140,17 +140,22 @@ export interface WrittenExam {
 
 export interface MockBranchResult {
   branch: MockBranch;
+  questionCount?: number; // Optional per-branch question count (legacy fallback: standard LGS count)
   correct: number;
   wrong: number;
   blank: number;
-  durationMinutes?: number;
+  durationMinutes?: number; // Optional per-branch duration (undefined if unknown)
 }
 
 export interface MockExam {
   id: string;
   name: string;
   date: string; // YYYY-MM-DD
-  totalDurationMinutes: number;
+  totalQuestions?: number; // Optional total questions (auto-synced with branch counts)
+  durationMinutes?: number; // Optional total duration in minutes (undefined if not entered)
+  totalDurationMinutes?: number; // Legacy total duration field (backward-compatible)
+  verbalDurationMinutes?: number; // Optional Sözel session duration (e.g. 75 dk)
+  numericalDurationMinutes?: number; // Optional Sayısal session duration (e.g. 80 dk)
   branches: MockBranchResult[];
   errorCauseCounts: Partial<Record<ErrorRootCause, number>>;
   notes?: string;

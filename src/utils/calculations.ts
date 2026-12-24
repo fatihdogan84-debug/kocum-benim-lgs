@@ -114,6 +114,19 @@ export const MOCK_BRANCHES: MockBranch[] = [
   'İngilizce',
 ];
 
+export const STANDARD_LGS_BRANCH_QUESTIONS: Record<MockBranch, number> = {
+  Türkçe: 20,
+  Matematik: 20,
+  'Fen Bilimleri': 20,
+  'İnkılap / Sosyal': 10,
+  'Din Kültürü': 10,
+  İngilizce: 10,
+};
+
+export const STANDARD_LGS_VERBAL_MINUTES = 75;
+export const STANDARD_LGS_NUMERICAL_MINUTES = 80;
+export const STANDARD_LGS_TOTAL_MINUTES = 155;
+
 export const ERROR_ROOT_CAUSES: ErrorRootCause[] = [
   'Bilgi Eksiği',
   'Okuma / Paragraf Hatası',
@@ -544,31 +557,150 @@ export function calculateBranchNet(
   return Math.round(net * 100) / 100;
 }
 
+/**
+ * Resolves a branch's question count with backward compatibility:
+ * - Uses explicit `questionCount` when present (including 0 for excluded branches).
+ * - Falls back to standard LGS count (20/20/20/10/10/10) for legacy records without `questionCount`.
+ */
+export function getMockBranchQuestionCount(branch: MockBranchResult): number {
+  if (
+    typeof branch.questionCount === 'number' &&
+    Number.isFinite(branch.questionCount) &&
+    branch.questionCount >= 0
+  ) {
+    return Math.round(branch.questionCount);
+  }
+  const standardCap = STANDARD_LGS_BRANCH_QUESTIONS[branch.branch] ?? 10;
+  const entered =
+    Math.max(0, Number(branch.correct) || 0) +
+    Math.max(0, Number(branch.wrong) || 0) +
+    Math.max(0, Number(branch.blank) || 0);
+  return Math.max(standardCap, entered);
+}
+
+/**
+ * Resolves total question count for a mock exam:
+ * - Uses explicit `totalQuestions` if positive, otherwise sums branch question counts.
+ */
+export function getMockExamTotalQuestions(exam: MockExam): number {
+  if (
+    typeof exam.totalQuestions === 'number' &&
+    Number.isFinite(exam.totalQuestions) &&
+    exam.totalQuestions > 0
+  ) {
+    return Math.round(exam.totalQuestions);
+  }
+  return exam.branches.reduce((sum, b) => sum + getMockBranchQuestionCount(b), 0);
+}
+
+/**
+ * Resolves optional positive total duration for a mock exam (never returns 0; returns null if omitted).
+ * Checks `durationMinutes` -> session sum (`verbalDurationMinutes + numericalDurationMinutes`) -> legacy `totalDurationMinutes`.
+ */
+export function getMockExamDurationMinutes(exam: MockExam): number | null {
+  if (
+    typeof exam.durationMinutes === 'number' &&
+    Number.isFinite(exam.durationMinutes) &&
+    exam.durationMinutes > 0
+  ) {
+    return Math.round(exam.durationMinutes);
+  }
+  const verbal =
+    typeof exam.verbalDurationMinutes === 'number' &&
+    Number.isFinite(exam.verbalDurationMinutes) &&
+    exam.verbalDurationMinutes > 0
+      ? Math.round(exam.verbalDurationMinutes)
+      : 0;
+  const numerical =
+    typeof exam.numericalDurationMinutes === 'number' &&
+    Number.isFinite(exam.numericalDurationMinutes) &&
+    exam.numericalDurationMinutes > 0
+      ? Math.round(exam.numericalDurationMinutes)
+      : 0;
+  if (verbal + numerical > 0) {
+    return verbal + numerical;
+  }
+  if (
+    typeof exam.totalDurationMinutes === 'number' &&
+    Number.isFinite(exam.totalDurationMinutes) &&
+    exam.totalDurationMinutes > 0
+  ) {
+    return Math.round(exam.totalDurationMinutes);
+  }
+  return null;
+}
+
 export function calculateMockSummary(exam: MockExam) {
   const applyPenalty = exam.applyThreeWrongPenalty ?? true;
   let totalCorrect = 0;
   let totalWrong = 0;
   let totalBlank = 0;
   let totalNet = 0;
+  let branchQuestionSum = 0;
+  let activeBranchCount = 0;
+
   for (const b of exam.branches) {
-    totalCorrect += b.correct;
-    totalWrong += b.wrong;
-    totalBlank += b.blank;
+    const qCount = getMockBranchQuestionCount(b);
+    const entered =
+      Math.max(0, Number(b.correct) || 0) +
+      Math.max(0, Number(b.wrong) || 0) +
+      Math.max(0, Number(b.blank) || 0);
+    // Exclude 0-question branches with no entries from active calculations
+    if (qCount === 0 && entered === 0) continue;
+    activeBranchCount += 1;
+    branchQuestionSum += qCount;
+    totalCorrect += Math.max(0, Number(b.correct) || 0);
+    totalWrong += Math.max(0, Number(b.wrong) || 0);
+    totalBlank += Math.max(0, Number(b.blank) || 0);
     totalNet += applyPenalty ? b.correct - b.wrong / 3 : b.correct;
   }
-  const totalQuestions = totalCorrect + totalWrong + totalBlank;
+
+  const totalQuestions =
+    typeof exam.totalQuestions === 'number' &&
+    Number.isFinite(exam.totalQuestions) &&
+    exam.totalQuestions > 0
+      ? Math.round(exam.totalQuestions)
+      : branchQuestionSum;
+
+  const enteredQuestions = totalCorrect + totalWrong + totalBlank;
   const answeredQuestions = totalCorrect + totalWrong;
+  const roundedNet = Math.round(totalNet * 100) / 100;
+  const successPct =
+    totalQuestions > 0 ? Math.round((roundedNet / totalQuestions) * 1000) / 10 : null;
+
+  const durationMinutes = getMockExamDurationMinutes(exam);
+  const verbalDurationMinutes =
+    typeof exam.verbalDurationMinutes === 'number' &&
+    Number.isFinite(exam.verbalDurationMinutes) &&
+    exam.verbalDurationMinutes > 0
+      ? Math.round(exam.verbalDurationMinutes)
+      : null;
+  const numericalDurationMinutes =
+    typeof exam.numericalDurationMinutes === 'number' &&
+    Number.isFinite(exam.numericalDurationMinutes) &&
+    exam.numericalDurationMinutes > 0
+      ? Math.round(exam.numericalDurationMinutes)
+      : null;
+
   const avgPaceMinPerQ =
-    totalQuestions > 0 && exam.totalDurationMinutes > 0
-      ? Math.round((exam.totalDurationMinutes / totalQuestions) * 100) / 100
-      : 0;
+    durationMinutes !== null && durationMinutes > 0 && totalQuestions > 0
+      ? Math.round((durationMinutes / totalQuestions) * 100) / 100
+      : null;
+
   return {
     totalCorrect,
     totalWrong,
     totalBlank,
     totalQuestions,
+    branchQuestionSum,
+    enteredQuestions,
     answeredQuestions,
-    totalNet: Math.round(totalNet * 100) / 100,
+    activeBranchCount,
+    totalNet: roundedNet,
+    successPct,
+    durationMinutes,
+    verbalDurationMinutes,
+    numericalDurationMinutes,
     avgPaceMinPerQ,
     applyThreeWrongPenalty: applyPenalty,
   };
@@ -816,15 +948,30 @@ export function buildAnonymizedCoachContext(data: AppData) {
         name: m.name,
         date: m.date,
         totalNet: summary.totalNet,
+        totalQuestions: summary.totalQuestions,
+        successPct: summary.successPct,
+        durationMinutes: summary.durationMinutes,
+        ...(summary.verbalDurationMinutes !== null
+          ? { verbalDurationMinutes: summary.verbalDurationMinutes }
+          : {}),
+        ...(summary.numericalDurationMinutes !== null
+          ? { numericalDurationMinutes: summary.numericalDurationMinutes }
+          : {}),
         applyThreeWrongPenalty: applyPenalty,
         avgPaceMinPerQ: summary.avgPaceMinPerQ,
-        branches: m.branches.map((b) => ({
-          branch: b.branch,
-          net: calculateBranchNet(b, applyPenalty),
-          wrong: b.wrong,
-          blank: b.blank,
-          durationMinutes: b.durationMinutes,
-        })),
+        branches: m.branches
+          .filter((b) => getMockBranchQuestionCount(b) > 0 || b.correct + b.wrong + b.blank > 0)
+          .map((b) => ({
+            branch: b.branch,
+            questionCount: getMockBranchQuestionCount(b),
+            net: calculateBranchNet(b, applyPenalty),
+            correct: b.correct,
+            wrong: b.wrong,
+            blank: b.blank,
+            ...(typeof b.durationMinutes === 'number' && b.durationMinutes > 0
+              ? { durationMinutes: b.durationMinutes }
+              : {}),
+          })),
       };
     });
 
@@ -983,13 +1130,20 @@ export function calculateSubjectBreakdown(
       if (startISO && exam.date < startISO) continue;
       if (endISO && exam.date > endISO) continue;
       for (const b of exam.branches) {
-        const qCount = b.correct + b.wrong + b.blank;
-        const mins = Number(b.durationMinutes) || 0;
-        if (qCount <= 0 && mins <= 0) continue;
+        const declaredQ = getMockBranchQuestionCount(b);
+        const enteredQ = b.correct + b.wrong + b.blank;
+        if (declaredQ === 0 && enteredQ === 0) continue;
+        const qCount = enteredQ > 0 ? enteredQ : declaredQ;
+        const mins =
+          typeof b.durationMinutes === 'number' && Number.isFinite(b.durationMinutes) && b.durationMinutes > 0
+            ? b.durationMinutes
+            : 0;
+        if (enteredQ <= 0 && mins <= 0) continue;
         const subj = mapMockBranchToSubject(b.branch);
         const entry = ensure(subj);
         if (mins > 0) entry.totalMinutes += mins;
-        if (qCount > 0) entry.totalQuestions += qCount;
+        if (enteredQ > 0) entry.totalQuestions += enteredQ;
+        // Only use explicit per-branch duration for subject pace (never artificially split total exam duration)
         if (qCount > 0 && mins > 0) {
           entry.paceMinutes += mins;
           entry.paceQuestions += qCount;

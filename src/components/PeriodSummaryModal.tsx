@@ -304,11 +304,23 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
           row.deltaNet !== null
             ? ` (${row.deltaNet >= 0 ? '+' : ''}${formatTRNumber(row.deltaNet, 2)} net)`
             : '';
+        const pctStr =
+          row.summary.successPct !== null
+            ? ` · %${formatTRNumber(row.summary.successPct, 1)}`
+            : '';
+        const paceStr =
+          row.summary.durationMinutes !== null
+            ? `${row.summary.durationMinutes} dk${
+                row.summary.avgPaceMinPerQ !== null
+                  ? ` · ${formatTRNumber(row.summary.avgPaceMinPerQ, 2)} dk/soru`
+                  : ''
+              }`
+            : 'Süre girilmedi';
         lines.push(
           `- ${row.exam.name} (${formatTurkishDate(row.exam.date)}): ${formatTRNumber(
             row.summary.totalNet,
             2
-          )} Net${deltaStr} · ${formatTRNumber(row.summary.avgPaceMinPerQ, 2)} dk/soru`
+          )} / ${row.summary.totalQuestions} soru${pctStr}${deltaStr} · ${paceStr}`
         );
       }
     }
@@ -671,12 +683,24 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                         <div className="font-semibold text-primary truncate">{exam.name}</div>
                         <div className="text-xs text-muted font-mono tabular-nums">
                           {formatTurkishDate(exam.date)} · {mSum.totalCorrect}D/{mSum.totalWrong}Y/
-                          {mSum.totalBlank}B · {formatTRNumber(mSum.avgPaceMinPerQ, 2)} dk/soru
+                          {mSum.totalBlank}B ({mSum.totalQuestions} soru) ·{' '}
+                          {mSum.durationMinutes !== null
+                            ? `${mSum.durationMinutes} dk${
+                                mSum.avgPaceMinPerQ !== null
+                                  ? ` · ${formatTRNumber(mSum.avgPaceMinPerQ, 2)} dk/soru`
+                                  : ''
+                              }`
+                            : 'Süre girilmedi'}
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
                         <div className="text-base font-bold text-accent">
                           {formatTRNumber(mSum.totalNet, 2)} Net
+                          {mSum.successPct !== null && (
+                            <span className="text-xs font-semibold text-primary ml-1.5">
+                              (%{formatTRNumber(mSum.successPct, 1)})
+                            </span>
+                          )}
                         </div>
                         {deltaNet !== null && (
                           <div

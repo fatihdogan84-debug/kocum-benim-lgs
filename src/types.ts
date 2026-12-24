@@ -135,6 +135,7 @@ export interface WrittenExam {
   targetGrade: number;
   actualGrade?: number | null;
   steps: WrittenExamStep[];
+  strategyNote?: string;
   updatedAt?: string;
 }
 

@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CalendarPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
+  Edit3,
   Layers,
+  Lightbulb,
   Plus,
   Sparkles,
   Trash2,
@@ -38,14 +42,37 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 interface WrittenExamsViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  focusExamId?: string | null;
+  focusExamNonce?: number;
 }
 
 const PRIORITIES: ExamPriority[] = ['Yüksek', 'Orta', 'Normal'];
 const TERMS: ExamTerm[] = ['1. Dönem', '2. Dönem'];
+const MAX_STRATEGY_NOTE_LENGTH = 1500;
+
+const STRATEGY_QUICK_CHIPS: Array<{ label: string; snippet: string }> = [
+  { label: '+ Süre yönetimi', snippet: '• Süre yönetimi: ' },
+  { label: '+ Sık hata / tuzak', snippet: '• Sık hata / tuzak: ' },
+  { label: '+ Çıkabilecek soru tipi', snippet: '• Çıkabilecek soru tipi: ' },
+  { label: '+ Araç-gereç', snippet: '• Araç-gereç: ' },
+];
+
+function appendStrategyChip(current: string, snippet: string): string {
+  const needsNewline = current.length > 0 && !current.endsWith('\n');
+  const appended = `${current}${needsNewline ? '\n' : ''}${snippet}`;
+  return appended.slice(0, MAX_STRATEGY_NOTE_LENGTH);
+}
+
+function isLongStrategyNote(text: string): boolean {
+  const lines = text.split('\n');
+  return lines.length > 4 || text.length > 260;
+}
 
 export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
   data,
   onUpdateData,
+  focusExamId = null,
+  focusExamNonce = 0,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -65,6 +92,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
   const [term, setTerm] = useState<ExamTerm>('1. Dönem');
   const [topicsInput, setTopicsInput] = useState('');
   const [priority, setPriority] = useState<ExamPriority>('Yüksek');
+  const [strategyNoteInput, setStrategyNoteInput] = useState('');
 
   const dynamicBatchCount = SCHOOL_EXAM_SUBJECTS.length * 2;
 
@@ -73,12 +101,43 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
   const [stepDateByExam, setStepDateByExam] = useState<Record<string, string>>({});
   const [gradeDraftByExam, setGradeDraftByExam] = useState<Record<string, string>>({});
 
+  // Per-exam Strategy & Attention Note UI state
+  const [editingNoteExamId, setEditingNoteExamId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState<string>('');
+  const [confirmClearExamId, setConfirmClearExamId] = useState<string | null>(null);
+  const [expandedNotesByExam, setExpandedNotesByExam] = useState<Record<string, boolean>>({});
+  const [highlightedExamId, setHighlightedExamId] = useState<string | null>(null);
+  const examCardRefs = useRef<Record<string, HTMLElement | null>>({});
+
   // AI exam planner state
   const [selectedForAi, setSelectedForAi] = useState<string[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiPlanPreview, setAiPlanPreview] = useState<AiExamPlanResponse | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+
+  // Scroll & gently highlight a specific exam when navigated from Dashboard "Taktik notu var" badge
+  useEffect(() => {
+    if (!focusExamId || focusExamNonce === 0) return;
+    setTermFilter('Tümü');
+    setStatusFilter('Tümü');
+    setSubjectFilter('Tümü');
+    setExpandedNotesByExam((prev) => ({ ...prev, [focusExamId]: true }));
+    setHighlightedExamId(focusExamId);
+    const scrollTimer = window.setTimeout(() => {
+      examCardRefs.current[focusExamId]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 80);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedExamId((curr) => (curr === focusExamId ? null : curr));
+    }, 2800);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusExamId, focusExamNonce]);
 
   const notify = (msg: string) => {
     setBannerMessage(msg);
@@ -138,6 +197,8 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
       .map((t) => t.trim())
       .filter(Boolean);
 
+    const trimmedNote = strategyNoteInput.trim().slice(0, MAX_STRATEGY_NOTE_LENGTH);
+
     const newExam: WrittenExam = {
       id: `we-${Date.now()}`,
       subject,
@@ -149,6 +210,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
       targetGrade: 100,
       actualGrade: null,
       steps: [],
+      ...(trimmedNote ? { strategyNote: trimmedNote } : {}),
     };
 
     onUpdateData((prev) => ({
@@ -157,6 +219,7 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
     }));
 
     setTopicsInput('');
+    setStrategyNoteInput('');
     setShowAddForm(false);
     notify(`${subject} — ${examName.trim()} takvime eklendi (Hedef: 100).`);
   };
@@ -293,6 +356,55 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
           : e
       ),
     }));
+  };
+
+  const handleOpenNoteEditor = (exam: WrittenExam) => {
+    setEditingNoteExamId(exam.id);
+    setNoteDraft(exam.strategyNote ?? '');
+    setConfirmClearExamId(null);
+  };
+
+  const handleCancelNoteEditor = () => {
+    setEditingNoteExamId(null);
+    setNoteDraft('');
+    setConfirmClearExamId(null);
+  };
+
+  const handleSaveStrategyNote = (exam: WrittenExam) => {
+    const trimmed = noteDraft.trim().slice(0, MAX_STRATEGY_NOTE_LENGTH);
+    const hadExistingNote = Boolean(exam.strategyNote && exam.strategyNote.trim());
+    // Complete clearing of an existing note is strictly reserved for unlocked Coach/Parent mode
+    if (!trimmed && hadExistingNote && !isCoach) {
+      return;
+    }
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.map((e) => {
+        if (e.id !== exam.id) return e;
+        if (!trimmed) {
+          return { ...e, strategyNote: undefined };
+        }
+        return { ...e, strategyNote: trimmed };
+      }),
+    }));
+    setEditingNoteExamId(null);
+    setNoteDraft('');
+    setConfirmClearExamId(null);
+    notify(trimmed ? 'Yazılı taktik ve dikkat notu kaydedildi.' : 'Yazılı taktik notu temizlendi.');
+  };
+
+  const handleConfirmClearStrategyNote = (examId: string) => {
+    if (!isCoach) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      writtenExams: prev.writtenExams.map((e) =>
+        e.id === examId ? { ...e, strategyNote: undefined } : e
+      ),
+    }));
+    setEditingNoteExamId(null);
+    setNoteDraft('');
+    setConfirmClearExamId(null);
+    notify('Yazılı taktik notu temizlendi.');
   };
 
   const handleTransferExamStepsToPlanner = (exam: WrittenExam) => {
@@ -750,17 +862,60 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2">
+          {/* Optional Strategy & Attention Note inside Add Exam Form */}
+          <div className="space-y-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-sm font-medium text-secondary">
+                <Lightbulb className="w-4 h-4 text-accent shrink-0" />
+                <span>Taktik, Strateji ve Dikkat Edilecekler (opsiyonel)</span>
+              </label>
+              <span className="text-xs font-mono tabular-nums text-muted">
+                {formatTRNumber(strategyNoteInput.length, 0)} / {formatTRNumber(MAX_STRATEGY_NOTE_LENGTH, 0)}
+              </span>
+            </div>
+            <textarea
+              rows={3}
+              maxLength={MAX_STRATEGY_NOTE_LENGTH}
+              value={strategyNoteInput}
+              onChange={(e) =>
+                setStrategyNoteInput(e.target.value.slice(0, MAX_STRATEGY_NOTE_LENGTH))
+              }
+              placeholder="Örn: Açık uçlu sorularda ara işlem adımlarını mutlaka yaz; son 10 dakikayı kontrol için ayır."
+              className="w-full px-3.5 py-2.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted resize-y"
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STRATEGY_QUICK_CHIPS.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() =>
+                    setStrategyNoteInput((prev) => appendStrategyChip(prev, chip.snippet))
+                  }
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted">
+              Kişisel bilgi (okul, öğretmen adı, telefon) yazmayın.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowAddForm(false)}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              onClick={() => {
+                setStrategyNoteInput('');
+                setShowAddForm(false);
+              }}
+              className="min-h-[42px] px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
             >
               İptal
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              className="min-h-[42px] px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
             >
               Yazılıyı Kaydet
             </button>
@@ -860,10 +1015,25 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
             const progress = getExamPrepProgress(exam);
             const isCheckedForAi = selectedForAi.includes(exam.id);
 
+            const trimmedStrategyNote = (exam.strategyNote || '').trim();
+            const isEditingNote = editingNoteExamId === exam.id;
+            const isExpandedNote = Boolean(expandedNotesByExam[exam.id]);
+            const isLongNote = trimmedStrategyNote ? isLongStrategyNote(trimmedStrategyNote) : false;
+            const isHighlighted = highlightedExamId === exam.id;
+            const emptyDisallowedForStudent =
+              isEditingNote && Boolean(trimmedStrategyNote) && !noteDraft.trim() && !isCoach;
+
             return (
               <article
                 key={exam.id}
-                className="bg-surface border border-subtle rounded-xl p-6 space-y-4"
+                ref={(el) => {
+                  examCardRefs.current[exam.id] = el;
+                }}
+                className={`bg-surface border rounded-xl p-4 sm:p-6 space-y-4 transition-shadow ${
+                  isHighlighted
+                    ? 'border-accent ring-2 ring-[var(--accent)]/30'
+                    : 'border-subtle'
+                }`}
               >
                 {/* Top Header Row */}
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
@@ -1070,6 +1240,199 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                     >
                       Adım Ekle
                     </button>
+                  </div>
+
+                  {/* Per-Exam Strategy & Attention Note Block */}
+                  <div className="mt-3 pt-3 border-t border-subtle">
+                    <div className="rounded-xl bg-canvas border border-subtle p-3.5 sm:p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: 'var(--accent-soft)',
+                              color: 'var(--accent-text)',
+                            }}
+                          >
+                            <Lightbulb className="w-4 h-4" />
+                          </span>
+                          <span className="text-sm font-bold text-primary">
+                            Taktik, Strateji ve Dikkat Edilecekler
+                          </span>
+                        </div>
+
+                        {!isEditingNote && trimmedStrategyNote && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenNoteEditor(exam)}
+                            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Düzenle
+                          </button>
+                        )}
+                      </div>
+
+                      {isEditingNote ? (
+                        <div className="space-y-2.5">
+                          <div className="space-y-1.5">
+                            <textarea
+                              rows={4}
+                              maxLength={MAX_STRATEGY_NOTE_LENGTH}
+                              value={noteDraft}
+                              onChange={(e) =>
+                                setNoteDraft(e.target.value.slice(0, MAX_STRATEGY_NOTE_LENGTH))
+                              }
+                              placeholder="Bu yazılıya özel süre taktiği, sık yapılan hatalar, çıkabilecek soru tipleri veya araç-gereç notları..."
+                              className="w-full px-3 py-2.5 text-sm sm:text-base rounded-lg border border-subtle bg-surface text-primary placeholder:text-muted resize-y"
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                              <span>Kişisel bilgi (okul, öğretmen adı, telefon) yazmayın.</span>
+                              <span className="font-mono tabular-nums shrink-0">
+                                {formatTRNumber(noteDraft.length, 0)} /{' '}
+                                {formatTRNumber(MAX_STRATEGY_NOTE_LENGTH, 0)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Quick-start chips (append on a new line without erasing existing text) */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {STRATEGY_QUICK_CHIPS.map((chip) => (
+                              <button
+                                key={chip.label}
+                                type="button"
+                                onClick={() =>
+                                  setNoteDraft((prev) => appendStrategyChip(prev, chip.snippet))
+                                }
+                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                              >
+                                {chip.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {emptyDisallowedForStudent && (
+                            <p
+                              className="text-xs font-medium px-2.5 py-1.5 rounded-lg"
+                              style={{
+                                backgroundColor: 'var(--warning-soft)',
+                                color: 'var(--warning)',
+                              }}
+                            >
+                              Mevcut notu tamamen temizlemek için Ebeveyn/Koç modu (PIN açık) gereklidir.
+                            </p>
+                          )}
+
+                          {/* Explicit Save / Cancel + Coach-only confirmed Clear */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div>
+                              {trimmedStrategyNote && isCoach && (
+                                confirmClearExamId === exam.id ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-medium text-secondary">
+                                      Notu temizle?
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleConfirmClearStrategyNote(exam.id)}
+                                      className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-subtle transition-colors"
+                                      style={{
+                                        backgroundColor: 'var(--warning-soft)',
+                                        color: 'var(--warning)',
+                                      }}
+                                    >
+                                      Evet, Temizle
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmClearExamId(null)}
+                                      className="min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-surface text-secondary hover:text-primary"
+                                    >
+                                      Vazgeç
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmClearExamId(exam.id)}
+                                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs font-medium text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    Notu Temizle
+                                  </button>
+                                )
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 ml-auto">
+                              <button
+                                type="button"
+                                onClick={handleCancelNoteEditor}
+                                className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-medium text-secondary hover:bg-surface-hover transition-colors"
+                              >
+                                İptal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={emptyDisallowedForStudent}
+                                onClick={() => handleSaveStrategyNote(exam)}
+                                className="min-h-[40px] px-4 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-xs sm:text-sm font-semibold disabled:opacity-50 transition-colors"
+                              >
+                                Kaydet
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : trimmedStrategyNote ? (
+                        <div className="space-y-2">
+                          <p
+                            className={`text-sm sm:text-base text-primary whitespace-pre-wrap break-words leading-relaxed ${
+                              isLongNote && !isExpandedNote ? 'line-clamp-4' : ''
+                            }`}
+                          >
+                            {trimmedStrategyNote}
+                          </p>
+                          {isLongNote && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedNotesByExam((prev) => ({
+                                  ...prev,
+                                  [exam.id]: !prev[exam.id],
+                                }))
+                              }
+                              className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold text-accent hover:bg-accent-soft transition-colors"
+                            >
+                              {isExpandedNote ? (
+                                <>
+                                  <ChevronUp className="w-4 h-4" />
+                                  Daralt
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="w-4 h-4" />
+                                  Devamını gör
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs sm:text-sm text-muted">
+                            Bu yazılı için henüz taktik veya dikkat notu eklenmemiş.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenNoteEditor(exam)}
+                            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-medium text-accent hover:bg-accent-soft transition-colors whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Taktik / dikkat notu ekle
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {/* Card Footer Utilities */}

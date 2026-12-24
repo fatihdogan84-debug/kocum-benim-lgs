@@ -16,6 +16,7 @@ import {
   Flame,
   Gauge,
   Layers,
+  Lightbulb,
   MessageSquarePlus,
   Plus,
   Quote,
@@ -68,6 +69,7 @@ interface DashboardViewProps {
   onOpenPeriodSummary?: () => void;
   isCloudMode?: boolean;
   onOpenAssignedQuestionBanks?: () => void;
+  onOpenWrittenExam?: (examId: string) => void;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -93,6 +95,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenPeriodSummary,
   isCloudMode = false,
   onOpenAssignedQuestionBanks,
+  onOpenWrittenExam,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
@@ -990,6 +993,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <span className="font-semibold text-primary truncate">
                         {nextUpcomingExamBeyond14d.exam.examName}
                       </span>
+                      {Boolean(nextUpcomingExamBeyond14d.exam.strategyNote?.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenWrittenExam
+                              ? onOpenWrittenExam(nextUpcomingExamBeyond14d.exam.id)
+                              : onNavigate('written-exams')
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold hover:opacity-85 transition-opacity whitespace-nowrap"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            color: 'var(--accent-text)',
+                          }}
+                        >
+                          <Lightbulb className="w-3 h-3 shrink-0" />
+                          Taktik notu var
+                        </button>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-xs shrink-0">
                       <span className="text-muted">
@@ -1025,6 +1046,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="mt-4 divide-y divide-[var(--border-subtle)]">
                 {upcomingExams14d.map(({ exam, daysLeft, progress }) => {
                   const subjBadge = getSubjectBadgeStyle(exam.subject);
+                  const hasStrategyNote = Boolean(exam.strategyNote?.trim());
                   const urgencyStyle: React.CSSProperties =
                     daysLeft === 0
                       ? { backgroundColor: 'rgba(220, 38, 38, 0.14)', color: '#dc2626' }
@@ -1054,6 +1076,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <span className="text-base font-semibold text-primary">
                               {exam.examName}
                             </span>
+                            {hasStrategyNote && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenWrittenExam
+                                    ? onOpenWrittenExam(exam.id)
+                                    : onNavigate('written-exams')
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold hover:opacity-85 transition-opacity whitespace-nowrap"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent-text)',
+                                }}
+                              >
+                                <Lightbulb className="w-3 h-3 shrink-0" />
+                                Taktik notu var
+                              </button>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-muted mt-1.5 font-mono tabular-nums">
                             <span>{formatTurkishDate(exam.date)}</span>

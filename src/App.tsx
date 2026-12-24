@@ -90,6 +90,8 @@ export default function App() {
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [periodSummaryOpen, setPeriodSummaryOpen] = useState(false);
   const [qbAssignedNonce, setQbAssignedNonce] = useState(0);
+  const [focusWrittenExamId, setFocusWrittenExamId] = useState<string | null>(null);
+  const [focusWrittenExamNonce, setFocusWrittenExamNonce] = useState(0);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [appMode, setAppMode] = useState<AppMode>('loading');
@@ -701,6 +703,11 @@ export default function App() {
                 setQbAssignedNonce((n) => n + 1);
                 setActiveTab('question-banks');
               }}
+              onOpenWrittenExam={(examId) => {
+                setFocusWrittenExamId(examId);
+                setFocusWrittenExamNonce((n) => n + 1);
+                setActiveTab('written-exams');
+              }}
             />
           )}
           {activeTab === 'study-log' && (
@@ -724,7 +731,12 @@ export default function App() {
             />
           )}
           {activeTab === 'written-exams' && (
-            <WrittenExamsView data={effectiveData} onUpdateData={handleUpdateData} />
+            <WrittenExamsView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              focusExamId={focusWrittenExamId}
+              focusExamNonce={focusWrittenExamNonce}
+            />
           )}
           {activeTab === 'mock-exams' && (
             <MockExamsView data={effectiveData} onUpdateData={handleUpdateData} />

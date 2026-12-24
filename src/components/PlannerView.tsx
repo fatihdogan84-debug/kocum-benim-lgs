@@ -320,9 +320,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     goal > 0 ? Math.min(100, Math.round((actual / goal) * 100)) : 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <p className="text-sm text-muted">
             {data.role === 'coach'
               ? 'Ebeveyn / Koç Program Yönetimi'
@@ -332,7 +332,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             Haftalık Planlayıcı ve Hedefler
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="text-sm font-mono tabular-nums text-secondary">
             Tamamlanan: <span className="font-bold text-primary">{completedCount}</span> /{' '}
             {data.plannerTasks.length} görev
@@ -343,7 +343,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               onClick={onOpenPeriodSummary}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
             >
-              <CalendarRange className="w-4 h-4 text-accent" />
+              <CalendarRange className="w-4 h-4 text-accent shrink-0" />
               Dönem Özeti
             </button>
           )}

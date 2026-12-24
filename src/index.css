@@ -9,6 +9,7 @@
 /* 1. Minimal Aydınlık */
 :root,
 [data-theme="minimal-light"] {
+  color-scheme: light;
   --bg-canvas: #f8fafc;
   --bg-surface: #ffffff;
   --bg-surface-muted: #f1f5f9;
@@ -35,6 +36,7 @@
 
 /* 2. Derin Uzay */
 [data-theme="deep-space"] {
+  color-scheme: dark;
   --bg-canvas: #0b1120;
   --bg-surface: #111a2e;
   --bg-surface-muted: #18233a;
@@ -61,6 +63,7 @@
 
 /* 3. Orman & Odak */
 [data-theme="forest-focus"] {
+  color-scheme: light;
   --bg-canvas: #f3f6f2;
   --bg-surface: #fbfcf9;
   --bg-surface-muted: #e8efe7;
@@ -87,6 +90,7 @@
 
 /* 4. Dinamik Akademi */
 [data-theme="dynamic-academy"] {
+  color-scheme: light;
   --bg-canvas: #f7f6fb;
   --bg-surface: #ffffff;
   --bg-surface-muted: #efedf8;
@@ -111,6 +115,114 @@
   --chart-axis: #676296;
 }
 
+/* 5. Gün Batımı (Açık) */
+[data-theme="sunset-warm"] {
+  color-scheme: light;
+  --bg-canvas: #fff7f2;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #ffefe5;
+  --bg-surface-hover: #fde4d4;
+  --border-subtle: #f2ded2;
+  --border-strong: #e3c2b0;
+  --text-primary: #2d1c16;
+  --text-secondary: #5c4036;
+  --text-muted: #826256;
+  --accent: #ea580c;
+  --accent-hover: #c2410c;
+  --accent-soft: #ffedd5;
+  --accent-fg: #ffffff;
+  --accent-text: #c2410c;
+  --success: #15803d;
+  --success-soft: #ecfdf3;
+  --warning: #b45309;
+  --warning-soft: #fef3c7;
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+  --chart-grid: #f2ded2;
+  --chart-axis: #826256;
+}
+
+/* 6. Lavanta & Pastel (Açık) */
+[data-theme="lavender-pastel"] {
+  color-scheme: light;
+  --bg-canvas: #f8f6ff;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f1ecfe;
+  --bg-surface-hover: #e6defc;
+  --border-subtle: #e5def7;
+  --border-strong: #cfc2ee;
+  --text-primary: #231b38;
+  --text-secondary: #4e426b;
+  --text-muted: #70648f;
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --accent-soft: #f1ecfe;
+  --accent-fg: #ffffff;
+  --accent-text: #6d28d9;
+  --success: #0d9488;
+  --success-soft: #e6faf6;
+  --warning: #b45309;
+  --warning-soft: #fef6e4;
+  --info: #4338ca;
+  --info-soft: #eef2ff;
+  --chart-grid: #e5def7;
+  --chart-axis: #70648f;
+}
+
+/* 7. Okyanus & Nane (Açık) */
+[data-theme="ocean-mint"] {
+  color-scheme: light;
+  --bg-canvas: #f2f9fc;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #e6f3f8;
+  --bg-surface-hover: #d7ebf3;
+  --border-subtle: #d6eaf2;
+  --border-strong: #b4d5e4;
+  --text-primary: #0f2537;
+  --text-secondary: #32526a;
+  --text-muted: #52748c;
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-soft: #e0f2fe;
+  --accent-fg: #ffffff;
+  --accent-text: #0369a1;
+  --success: #0d9488;
+  --success-soft: #e6f9f6;
+  --warning: #b45309;
+  --warning-soft: #fef7e6;
+  --info: #0891b2;
+  --info-soft: #ecfeff;
+  --chart-grid: #d6eaf2;
+  --chart-axis: #52748c;
+}
+
+/* 8. Siber Gece (Koyu) */
+[data-theme="cyber-night"] {
+  color-scheme: dark;
+  --bg-canvas: #12101f;
+  --bg-surface: #1b1830;
+  --bg-surface-muted: #24203f;
+  --bg-surface-hover: #2f2a52;
+  --border-subtle: #302b50;
+  --border-strong: #463f73;
+  --text-primary: #f3f1ff;
+  --text-secondary: #cfc9ec;
+  --text-muted: #9e97c4;
+  --accent: #22d3ee;
+  --accent-hover: #06b6d4;
+  --accent-soft: rgba(34, 211, 238, 0.14);
+  --accent-fg: #0b2430;
+  --accent-text: #67e8f9;
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.13);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --info: #c084fc;
+  --info-soft: rgba(192, 132, 252, 0.14);
+  --chart-grid: #302b50;
+  --chart-axis: #9e97c4;
+}
+
 html,
 body {
   background-color: var(--bg-canvas);
@@ -120,8 +232,52 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-[data-theme="deep-space"] body {
+[data-theme="deep-space"] body,
+[data-theme="cyber-night"] body {
   letter-spacing: 0.008em;
+}
+
+select option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Subtle pure-CSS notebook & canvas textures (device-local personalization) */
+[data-bg-texture="dots"] .bg-canvas-textured {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--text-muted) 22%, transparent) 1.15px,
+    transparent 1.15px
+  );
+  background-size: 22px 22px;
+}
+
+[data-bg-texture="grid"] .bg-canvas-textured {
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--border-strong) 34%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--border-strong) 34%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 28px 28px;
+}
+
+[data-bg-texture="glow"] .bg-canvas-textured {
+  background-image:
+    radial-gradient(
+      640px circle at 12% 6%,
+      color-mix(in srgb, var(--accent) 11%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      560px circle at 92% 14%,
+      color-mix(in srgb, var(--info) 9%, transparent),
+      transparent 60%
+    );
 }
 
 h1,
@@ -203,8 +359,10 @@ h4,
   }
 
   html,
-  body {
+  body,
+  .bg-canvas-textured {
     background: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;

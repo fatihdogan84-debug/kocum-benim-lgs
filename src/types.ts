@@ -4,7 +4,11 @@ export type ThemeId =
   | 'minimal-light'
   | 'deep-space'
   | 'forest-focus'
-  | 'dynamic-academy';
+  | 'dynamic-academy'
+  | 'sunset-warm'
+  | 'lavender-pastel'
+  | 'ocean-mint'
+  | 'cyber-night';
 
 export type NavTab =
   | 'dashboard'

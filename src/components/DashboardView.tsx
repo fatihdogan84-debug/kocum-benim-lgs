@@ -75,6 +75,7 @@ import {
   syncSolveTestInAppData,
 } from '../services/questionBankSync';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
+import { getAvatarOption, PersonalizationPrefs } from '../utils/personalization';
 
 interface DashboardViewProps {
   data: AppData;
@@ -86,6 +87,7 @@ interface DashboardViewProps {
   onOpenAssignedQuestionBanks?: () => void;
   onOpenWrittenExam?: (examId: string) => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
+  personalization?: PersonalizationPrefs;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -113,6 +115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenAssignedQuestionBanks,
   onOpenWrittenExam,
   onCelebrate,
+  personalization,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
@@ -847,22 +850,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     </div>
   );
 
+  const avatarOption = personalization ? getAvatarOption(personalization.avatarId) : null;
+  const AvatarIcon = avatarOption?.icon ?? null;
+  const studentNickname = personalization?.nickname?.trim() || '';
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Role contextual welcome & primary quick action */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-sm text-muted">
-            {formatTurkishDate(todayISO)} ·{' '}
-            {isCoach ? 'Ebeveyn / Koç Değerlendirme Paneli' : 'Öğrenci Günlük Odak Paneli'}
-          </p>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
-            {isCoach
-              ? 'Strateji, Hız ve İstikrar Özeti'
-              : 'Bugün Seni Bekleyenler'}
-          </h1>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 min-w-0">
+        <div className="flex items-start gap-3 min-w-0">
+          {!isCoach && avatarOption && AvatarIcon && (
+            <span
+              className="w-11 h-11 rounded-xl inline-flex items-center justify-center shrink-0 mt-1 border border-subtle"
+              style={{ backgroundColor: avatarOption.bg, color: avatarOption.color }}
+              title={studentNickname || avatarOption.label}
+              aria-hidden="true"
+            >
+              <AvatarIcon className="w-5 h-5" />
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="text-sm text-muted">
+              {formatTurkishDate(todayISO)} ·{' '}
+              {isCoach
+                ? 'Ebeveyn / Koç Değerlendirme Paneli'
+                : studentNickname
+                ? `Merhaba ${studentNickname} · Öğrenci Günlük Odak Paneli`
+                : 'Öğrenci Günlük Odak Paneli'}
+            </p>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
+              {isCoach
+                ? 'Strateji, Hız ve İstikrar Özeti'
+                : 'Bugün Seni Bekleyenler'}
+            </h1>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
           {onOpenPeriodSummary && isCoach && (
             <button
               type="button"

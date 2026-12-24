@@ -561,16 +561,16 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <p className="text-sm text-muted">MEB Açık Uçlu Sınav Formatı & Gün Gün Hazırlık</p>
+    <div className="space-y-6 min-w-0">
+      <div className="space-y-4 min-w-0">
+        <div className="min-w-0">
+          <p className="text-sm text-muted">MEB Açık Uçlu Sınav Formatı &amp; Gün Gün Hazırlık</p>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Okul Yazılıları ve Çalışma Programı
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {upcomingExams.length > 0 && (
             <button
               type="button"
@@ -580,9 +580,9 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
                   selectedForAi.length ? selectedForAi : upcomingExams.map((e) => e.id)
                 )
               }
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-4 h-4 shrink-0" />
               {aiLoading
                 ? 'Program Üretiliyor...'
                 : selectedForAi.length
@@ -596,9 +596,9 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
               setShowAddForm(false);
               setShowBatchForm((v) => !v);
             }}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
-            <Layers className="w-4 h-4 text-accent" />
+            <Layers className="w-4 h-4 text-accent shrink-0" />
             {dynamicBatchCount}&apos;lük Yazılı Programı Oluştur
           </button>
           <button
@@ -607,9 +607,9 @@ export const WrittenExamsView: React.FC<WrittenExamsViewProps> = ({
               setShowBatchForm(false);
               setShowAddForm((v) => !v);
             }}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             Yeni Yazılı Ekle
           </button>
         </div>

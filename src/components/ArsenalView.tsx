@@ -39,12 +39,14 @@ import {
   getTodayISO,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
+import { playSuccessDing } from '../utils/personalization';
 import { aiService } from '../services/aiService';
 
 interface ArsenalViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
+  soundEnabled?: boolean;
 }
 
 type ArsenalViewMode = 'cards' | 'list';
@@ -144,6 +146,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
   data,
   onUpdateData,
   onCelebrate,
+  soundEnabled = false,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -639,6 +642,9 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
     const isCorrect = Boolean(q.options[optionIdx]?.isCorrect);
     setQuizSelectedIdx(optionIdx);
     setQuizAnswers((prev) => [...prev, { card: q.card, isCorrect }]);
+    if (isCorrect && soundEnabled) {
+      playSuccessDing(false);
+    }
   };
 
   const handleNextQuizQuestion = () => {
@@ -837,13 +843,13 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
     const compact = Boolean(options?.compact);
 
     return (
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col h-full min-w-0 gap-2.5">
         <div
-          className="[perspective:1200px] w-full"
+          className="[perspective:1200px] w-full flex-1 flex"
           style={{ minHeight: compact ? '210px' : '248px' }}
         >
           <div
-            className={`relative grid w-full h-full transition-transform duration-500 ease-out [transform-style:preserve-3d] motion-reduce:transition-opacity ${
+            className={`relative grid w-full min-h-full transition-transform duration-500 ease-out [transform-style:preserve-3d] motion-reduce:transition-opacity ${
               isFlipped ? '[transform:rotateY(180deg)] motion-reduce:[transform:none]' : ''
             }`}
           >
@@ -905,7 +911,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                 </div>
               </div>
 
-              <div className="py-4 text-center space-y-2">
+              <div className="my-auto py-4 text-center space-y-2">
                 <h3
                   className={`${
                     compact ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
@@ -920,7 +926,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                 )}
               </div>
 
-              <div className="pt-2 border-t border-subtle flex items-center justify-center gap-1.5 text-xs sm:text-sm font-medium text-accent">
+              <div className="mt-auto pt-2.5 border-t border-subtle flex items-center justify-center gap-1.5 text-xs sm:text-sm font-medium text-accent">
                 <RotateCw className="w-3.5 h-3.5 shrink-0" />
                 <span>Cevabı görmek için dokun</span>
               </div>
@@ -976,7 +982,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
               </div>
 
               {/* Lightweight localStorage practice buttons + optional Firestore status for daily cards */}
-              <div className="pt-2.5 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
+              <div className="mt-auto pt-2.5 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -1034,7 +1040,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
 
         {/* Preserve Firestore status quick-save strip under Daily flip cards */}
         {options?.onNextCard && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -1100,7 +1106,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
     const SubjIcon = subjId.icon;
     return (
       <article
-        className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5"
+        className="h-full min-w-0 bg-surface border border-subtle rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5"
         style={{ borderLeftWidth: '4px', borderLeftColor: subjId.stripe }}
       >
         <div className="space-y-3.5">
@@ -1206,10 +1212,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Top Production + Audit Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      {/* Header (full-width stacked) & Full-width Wrapping Toolbar */}
+      <div className="space-y-4 min-w-0">
+        <div className="min-w-0">
           <p className="text-sm text-muted">
             Günlük 2 Kart Mikro Öğrenme · MEB LGS Deyim, TDK, İngilizce, Almanca &amp; Hız-Tuzak Havuzu
           </p>
@@ -1218,10 +1224,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {/* View Mode Segmented Switch: Kart Modu (Çevirmeli) vs Liste Modu (Açık) */}
           <div
-            className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle"
+            className="inline-flex flex-wrap items-center max-w-full p-0.5 rounded-lg bg-surface-muted border border-subtle"
             role="tablist"
             aria-label="Cephanelik görünüm modu"
           >
@@ -1264,19 +1270,19 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                 ? `Anında 5 soruluk mini quiz başlat (${miniQuizEligible.scopeLabel})`
                 : miniQuizEligible.reason || undefined
             }
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[42px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors disabled:opacity-50 whitespace-nowrap"
           >
-            <HelpCircle className="w-4 h-4" />
+            <HelpCircle className="w-4 h-4 shrink-0" />
             <span>5 Soruluk Mini Quiz</span>
           </button>
 
           <button
             type="button"
             onClick={handleStartAudit}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
-            <Eye className="w-4 h-4 text-accent" />
-            Hızlı Yoklama (3 Kart)
+            <Eye className="w-4 h-4 text-accent shrink-0" />
+            <span>Hızlı Yoklama (3 Kart)</span>
           </button>
           <button
             type="button"
@@ -1284,10 +1290,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
               setShowAddForm((v) => !v);
               setShowAiGenerator(false);
             }}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            Yeni Kart Ekle
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Yeni Kart Ekle</span>
           </button>
           <button
             type="button"
@@ -1295,10 +1301,10 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
               setShowAiGenerator((v) => !v);
               setShowAddForm(false);
             }}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-medium rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
           >
-            <Sparkles className="w-4 h-4" />
-            YZ ile 5 Yeni Kart Üret
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>YZ ile 5 Yeni Kart Üret</span>
           </button>
         </div>
       </div>
@@ -1637,15 +1643,15 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
         </div>
 
         {/* Filters */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0">
             <h2 className="text-lg font-bold text-primary">Kontrol Tablosu</h2>
             <p className="text-sm text-muted mt-0.5 font-mono tabular-nums">
               {filteredTableCards.length} kart listeleniyor
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 min-w-0">
             <div className="relative">
               <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input

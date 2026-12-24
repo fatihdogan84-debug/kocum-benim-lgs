@@ -401,9 +401,9 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <p className="text-sm text-muted">
             Anonim Metrik Tabanlı Rehberlik · Hız, Hata Kök Nedeni ve Yazılı Stratejisi
           </p>
@@ -411,7 +411,7 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
             Gemini YZ Koç
           </h1>
         </div>
-        <div className="inline-flex items-center gap-2 text-sm text-muted">
+        <div className="inline-flex items-center gap-2 text-sm text-muted min-w-0">
           <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
           <span>Kişisel kimlik bilgisi gönderilmez; rapor ve sohbet geçmişi yalnızca bu cihazda saklanır.</span>
         </div>

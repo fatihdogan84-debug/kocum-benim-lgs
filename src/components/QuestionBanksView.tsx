@@ -1601,13 +1601,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0">
       {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="space-y-3.5 min-w-0">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <BookMarked className="w-6 h-6 text-accent shrink-0" />
-            <h1 className="font-display font-bold text-2xl text-primary tracking-tight">
+            <h1 className="font-display font-bold text-2xl sm:text-3xl text-primary tracking-tight">
               Soru Bankaları
             </h1>
           </div>
@@ -1619,7 +1619,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
         </div>
 
         {/* Header Actions */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {isCoach ? (
             <>
               <button
@@ -1677,7 +1677,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             </>
           ) : (
             <div
-              className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-subtle"
+              className="inline-flex flex-wrap items-center max-w-full p-1 rounded-xl bg-surface-muted border border-subtle"
               role="tablist"
               aria-label="Öğrenci soru bankası görünümü"
             >

@@ -61,6 +61,14 @@ import { SettingsView } from './components/SettingsView';
 import { PeriodSummaryModal } from './components/PeriodSummaryModal';
 import { FocusTimerOverlay, FocusTimerState } from './components/FocusTimerOverlay';
 import { CelebrationEvent, MicroCelebration } from './components/MicroCelebration';
+import {
+  getAvatarOption,
+  getThemeCatalogItem,
+  loadPersonalizationPrefs,
+  PersonalizationPrefs,
+  playSuccessDing,
+  savePersonalizationPrefs,
+} from './utils/personalization';
 
 type AppMode = 'loading' | 'login' | 'unauthorized' | 'onboarding' | 'cloud' | 'local';
 
@@ -95,9 +103,25 @@ export default function App() {
   const [focusWrittenExamId, setFocusWrittenExamId] = useState<string | null>(null);
   const [focusWrittenExamNonce, setFocusWrittenExamNonce] = useState(0);
   const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
+  const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() =>
+    loadPersonalizationPrefs()
+  );
+
+  const handleUpdatePersonalization = (patch: Partial<PersonalizationPrefs>) => {
+    setPersonalization((prev) => {
+      const next = { ...prev, ...patch };
+      savePersonalizationPrefs(next);
+      return next;
+    });
+  };
 
   const handleCelebrate = (message: string, subtitle?: string) => {
-    setCelebration({ id: Date.now() + Math.random(), message, subtitle });
+    if (personalization.soundEnabled) {
+      playSuccessDing(Boolean(subtitle));
+    }
+    if (personalization.confettiEnabled) {
+      setCelebration({ id: Date.now() + Math.random(), message, subtitle });
+    }
   };
 
   // In-memory Focus Timer state (never written to localStorage/Firestore on discard -> zero zombie lock)
@@ -181,10 +205,23 @@ export default function App() {
   const pendingForceReplaceRef = useRef<boolean>(false);
   const localPreviewRequestedRef = useRef<boolean>(false);
 
-  // Keep document theme synced immediately (even on Login / Onboarding screens)
+  // Keep document theme & browser theme-color synced immediately (even on Login / Onboarding screens)
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', data.settings.theme);
+    const themeMeta = getThemeCatalogItem(data.settings.theme);
+    let metaTag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!metaTag) {
+      metaTag = document.createElement('meta');
+      metaTag.name = 'theme-color';
+      document.head.appendChild(metaTag);
+    }
+    metaTag.content = themeMeta.themeColor;
   }, [data.settings.theme]);
+
+  // Keep device-local background texture attribute synced
+  useEffect(() => {
+    document.documentElement.setAttribute('data-bg-texture', personalization.bgTexture);
+  }, [personalization.bgTexture]);
 
   // If parentPinHash was removed (e.g., reset in Firebase Console), relock coach view safely
   useEffect(() => {
@@ -559,10 +596,14 @@ export default function App() {
     );
   }
 
+  const activeAvatar = getAvatarOption(personalization.avatarId);
+  const ActiveAvatarIcon = activeAvatar.icon;
+  const trimmedNickname = personalization.nickname.trim();
+
   return (
     <>
       <div
-        className={`min-h-screen bg-canvas text-primary flex ${
+        className={`min-h-screen bg-canvas bg-canvas-textured text-primary flex ${
           periodSummaryOpen ? 'no-print' : ''
         }`}
       >
@@ -575,7 +616,30 @@ export default function App() {
           </span>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto" aria-label="Ana menü">
+        {/* Device-local personal mascot & optional nickname badge */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('settings')}
+          title="Kişisel tarzını ve maskotunu değiştir"
+          className="mx-3 mt-3 px-3 py-2 rounded-xl border border-subtle bg-canvas/70 hover:bg-surface-hover transition-colors flex items-center gap-2.5 text-left min-w-0"
+        >
+          <span
+            className="w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0"
+            style={{ backgroundColor: activeAvatar.bg, color: activeAvatar.color }}
+          >
+            <ActiveAvatarIcon className="w-4 h-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-primary truncate">
+              {trimmedNickname || activeAvatar.label}
+            </div>
+            <div className="text-[11px] text-muted truncate">
+              {viewRole === 'coach' ? 'Ebeveyn / Koç Modu' : 'Kişisel Tarzım'}
+            </div>
+          </div>
+        </button>
+
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto" aria-label="Ana menü">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -657,14 +721,20 @@ export default function App() {
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-[272px]">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip lg:pl-[272px]">
         {/* Top Bar (Clean 3-zone structure, compact height + iOS safe-area top support) */}
         <header className="sticky top-0 z-20 min-h-15 pt-[env(safe-area-inset-top)] bg-surface/95 backdrop-blur border-b border-subtle px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
           {/* Left Zone: Brand on mobile, current section on desktop */}
           <div className="flex items-center gap-2 min-w-0">
-            <GraduationCap className="w-5 h-5 text-accent lg:hidden shrink-0" />
-            <span className="font-display font-bold text-lg text-primary lg:hidden whitespace-nowrap">
-              KOÇum Benim
+            <span
+              className="lg:hidden w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0"
+              style={{ backgroundColor: activeAvatar.bg, color: activeAvatar.color }}
+              aria-hidden="true"
+            >
+              <ActiveAvatarIcon className="w-4 h-4" />
+            </span>
+            <span className="font-display font-bold text-lg text-primary lg:hidden truncate">
+              {trimmedNickname ? `${trimmedNickname}` : 'KOÇum Benim'}
             </span>
             <span className="hidden lg:inline text-base font-semibold text-primary whitespace-nowrap">
               {activeNavMeta.label}
@@ -785,6 +855,7 @@ export default function App() {
                 setActiveTab('written-exams');
               }}
               onCelebrate={handleCelebrate}
+              personalization={personalization}
             />
           )}
           {activeTab === 'study-log' && (
@@ -837,6 +908,7 @@ export default function App() {
               data={effectiveData}
               onUpdateData={handleUpdateData}
               onCelebrate={handleCelebrate}
+              soundEnabled={personalization.soundEnabled}
             />
           )}
           {activeTab === 'ai-coach' && (
@@ -860,6 +932,8 @@ export default function App() {
               onSwitchToCloudLogin={handleSwitchToCloudLogin}
               onRequestCoachUnlock={() => handleRoleSwitch('coach')}
               onLockCoachSession={handleLockCoachSession}
+              personalization={personalization}
+              onUpdatePersonalization={handleUpdatePersonalization}
             />
           )}
         </main>

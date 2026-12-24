@@ -930,9 +930,9 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     formEffectiveTotalQuestions !== formBranchQuestionSum;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <p className="text-sm text-muted">
             Resmi 6 Branş LGS Yapısı · Değişken Soru &amp; Süre Destekli Net, Başarı (%) ve Hız Analizi
           </p>
@@ -940,7 +940,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             Deneme Sınavı ve Analiz
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
           <button
             type="button"
             onClick={() => {
@@ -949,15 +949,15 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             }}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
           >
-            <RotateCcw className="w-4 h-4 text-accent" />
+            <RotateCcw className="w-4 h-4 text-accent shrink-0" />
             Yanlış Tekrara Ekle
           </button>
           <button
             type="button"
             onClick={handleOpenNewForm}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] text-sm sm:text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             Yeni Deneme Ekle
           </button>
         </div>

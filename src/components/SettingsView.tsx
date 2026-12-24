@@ -13,17 +13,31 @@ import {
   EyeOff,
   KeyRound,
   Laptop,
+  Layers,
   Lock,
   LogOut,
   Palette,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Shuffle,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { AppData, DashboardCardOrder, Season, Subject, ThemeId } from '../types';
+import {
+  AVATAR_OPTIONS,
+  BG_TEXTURE_OPTIONS,
+  MAX_NICKNAME_LENGTH,
+  PersonalizationPrefs,
+  playSuccessDing,
+  sanitizeNickname,
+  THEME_CATALOG,
+} from '../utils/personalization';
 import {
   DEFAULT_PACE_TARGETS,
   DEFAULT_SEASONS,
@@ -71,39 +85,9 @@ interface SettingsViewProps {
   onSwitchToCloudLogin: () => void;
   onRequestCoachUnlock: () => void;
   onLockCoachSession: () => void;
+  personalization: PersonalizationPrefs;
+  onUpdatePersonalization: (patch: Partial<PersonalizationPrefs>) => void;
 }
-
-const THEMES: Array<{
-  id: ThemeId;
-  name: string;
-  desc: string;
-  swatches: [string, string, string];
-}> = [
-  {
-    id: 'minimal-light',
-    name: 'Minimal Aydınlık',
-    desc: 'Temiz beyaz ve açık gri tonlar, yüksek okunabilirlik',
-    swatches: ['#f8fafc', '#ffffff', '#2563eb'],
-  },
-  {
-    id: 'deep-space',
-    name: 'Derin Uzay',
-    desc: 'Modern koyu lacivert ve slate karanlık mod',
-    swatches: ['#0b1120', '#111a2e', '#38bdf8'],
-  },
-  {
-    id: 'forest-focus',
-    name: 'Orman & Odak',
-    desc: 'Göz yormayan yumuşak yeşil ve krem tonları',
-    swatches: ['#f3f6f2', '#fbfcf9', '#1f6f4a'],
-  },
-  {
-    id: 'dynamic-academy',
-    name: 'Dinamik Akademi',
-    desc: 'Sıcak indigo vurgulu modern akademik arayüz',
-    swatches: ['#f7f6fb', '#ffffff', '#4f46e5'],
-  },
-];
 
 function buildPaceDrafts(paceTargets: Record<Subject, number>): Record<Subject, string> {
   const drafts = {} as Record<Subject, string>;
@@ -124,6 +108,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSwitchToCloudLogin,
   onRequestCoachUnlock,
   onLockCoachSession,
+  personalization,
+  onUpdatePersonalization,
 }) => {
   const isCoach = data.role === 'coach';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -273,6 +259,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         theme,
       },
     }));
+  };
+
+  const handleSurpriseTheme = () => {
+    const others = THEME_CATALOG.filter((t) => t.id !== data.settings.theme);
+    if (!others.length) return;
+    const picked = others[Math.floor(Math.random() * others.length)];
+    handleThemeChange(picked.id);
+    showMessage('success', `Sürpriz tema uygulandı: ${picked.name}`);
   };
 
   const handleDashboardCardOrderChange = (dashboardCardOrder: DashboardCardOrder) => {
@@ -622,8 +616,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const sanitizePinInput = (val: string) => val.replace(/\D/g, '').slice(0, 6);
 
   return (
-    <div className="space-y-6">
-      <div>
+    <div className="space-y-6 min-w-0">
+      <div className="min-w-0">
         <p className="text-sm text-muted">
           Kişiselleştirme, LGS Hedef Tarihi, Bulut Senkronizasyonu ve Veri Yönetimi
         </p>
@@ -661,64 +655,153 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Student Mode Protection Notice */}
       {!isCoach && (
         <div className="bg-surface border border-subtle rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
             <Lock className="w-5 h-5 text-accent shrink-0 mt-0.5" />
             <div className="text-sm text-secondary leading-relaxed">
-              <span className="font-semibold text-primary">Öğrenci Görünümü Aktif:</span> Tema seçebilir ve JSON yedeği alabilirsin. Hedef LGS tarihi, hız bantları, sezon tarihleri, yedek geri yükleme ve veri sıfırlama ayarları yalnızca{' '}
+              <span className="font-semibold text-primary">Öğrenci Görünümü Aktif:</span> Tema ve kişisel tarzını seçebilir, kart sırasını ayarlayabilir ve JSON yedeği alabilirsin. Hedef LGS tarihi, hız bantları, sezon tarihleri, yedek geri yükleme ve veri sıfırlama ayarları yalnızca{' '}
               <strong className="text-primary">Ebeveyn / Koç</strong> görünümünde düzenlenebilir.
             </div>
           </div>
           <button
             type="button"
             onClick={onRequestCoachUnlock}
-            className="px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
+            className="px-4 py-2 min-h-[42px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap shrink-0"
           >
             Ebeveyn / Koç Kilidini Aç
           </button>
         </div>
       )}
 
-      {/* 1. Theme Selector (4 Themes — always accessible) */}
-      <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Palette className="w-5 h-5 text-accent" />
-          <h2 className="text-lg font-bold text-primary">Görünüm Teması</h2>
+      {/* 1. Theme Selector (8 Themes — always accessible, 4x2 desktop grid) */}
+      <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Palette className="w-5 h-5 text-accent shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-primary">Görünüm Teması</h2>
+              <p className="text-xs sm:text-sm text-muted">
+                8 göz dostu tema · İstediğin an tek tıkla değiştirebilirsin
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSurpriseTheme}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg border border-accent/40 bg-accent-soft text-accent text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
+          >
+            <Shuffle className="w-4 h-4 shrink-0" />
+            <span>Sürpriz Tema</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {THEMES.map((t) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {THEME_CATALOG.map((t) => {
             const active = data.settings.theme === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => handleThemeChange(t.id)}
-                className={`p-4 rounded-xl border text-left transition-colors ${
+                aria-pressed={active}
+                className={`p-3.5 rounded-xl border text-left transition-colors flex flex-col justify-between gap-2.5 min-w-0 ${
                   active
-                    ? 'border-accent bg-accent-soft'
+                    ? 'border-accent bg-accent-soft ring-1 ring-[var(--accent)]'
                     : 'border-subtle bg-canvas hover:bg-surface-hover'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-1.5">
-                    {t.swatches.map((hex, i) => (
-                      <span
-                        key={i}
-                        className="w-5 h-5 rounded-md border border-black/10"
-                        style={{ backgroundColor: hex }}
-                      />
-                    ))}
+                {/* Miniature pure HTML/CSS live theme preview */}
+                <div
+                  className="w-full h-16 rounded-lg border overflow-hidden flex p-1.5 gap-1.5"
+                  style={{
+                    backgroundColor: t.preview.canvas,
+                    borderColor: t.preview.border,
+                  }}
+                  aria-hidden="true"
+                >
+                  {/* Mini sidebar */}
+                  <div
+                    className="w-6 rounded-sm p-1 flex flex-col gap-1 shrink-0 border"
+                    style={{
+                      backgroundColor: t.preview.sidebar,
+                      borderColor: t.preview.border,
+                    }}
+                  >
+                    <span
+                      className="h-1.5 w-full rounded-xs"
+                      style={{ backgroundColor: t.preview.accent }}
+                    />
+                    <span
+                      className="h-1 w-3/4 rounded-xs opacity-60"
+                      style={{ backgroundColor: t.preview.muted }}
+                    />
+                    <span
+                      className="h-1 w-2/3 rounded-xs opacity-45"
+                      style={{ backgroundColor: t.preview.muted }}
+                    />
                   </div>
-                  {active && <Check className="w-4 h-4 text-accent" />}
+                  {/* Mini main card */}
+                  <div
+                    className="flex-1 rounded-sm p-1.5 flex flex-col justify-between border min-w-0"
+                    style={{
+                      backgroundColor: t.preview.surface,
+                      borderColor: t.preview.border,
+                    }}
+                  >
+                    <div className="space-y-1">
+                      <div
+                        className="h-1.5 w-3/5 rounded-xs"
+                        style={{ backgroundColor: t.preview.text, opacity: 0.85 }}
+                      />
+                      <div
+                        className="h-1 w-4/5 rounded-xs"
+                        style={{ backgroundColor: t.preview.muted, opacity: 0.5 }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="h-2.5 w-9 rounded-xs"
+                        style={{ backgroundColor: t.preview.accent }}
+                      />
+                      <span
+                        className="h-2 w-6 rounded-xs"
+                        style={{ backgroundColor: t.preview.accentSoft }}
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div className="text-base font-bold text-primary">{t.name}</div>
-                <div className="text-sm text-muted mt-1 leading-snug">{t.desc}</div>
+
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-sm sm:text-base font-bold text-primary truncate">
+                      {t.name}
+                    </span>
+                    {active && <Check className="w-4 h-4 text-accent shrink-0" />}
+                  </div>
+                  <p className="text-xs text-muted leading-snug line-clamp-2">{t.desc}</p>
+                  <div className="pt-1 flex items-center gap-1.5 text-[11px] font-medium">
+                    <span className="px-1.5 py-0.5 rounded bg-surface-muted text-secondary">
+                      {t.mode === 'dark' ? 'Koyu' : 'Açık'}
+                    </span>
+                    {t.isNew && (
+                      <span
+                        className="px-1.5 py-0.5 rounded font-semibold"
+                        style={{
+                          backgroundColor: 'var(--info-soft)',
+                          color: 'var(--info)',
+                        }}
+                      >
+                        Yeni
+                      </span>
+                    )}
+                  </div>
+                </div>
               </button>
             );
           })}
         </div>
 
-        {/* Dashboard Card Order Setting (4-theme compatible, backwards compatible) */}
+        {/* Dashboard Card Order Setting (8-theme compatible, backwards compatible) */}
         <div className="pt-4 border-t border-subtle space-y-3">
           <div className="flex items-center gap-2">
             <ArrowUpDown className="w-4 h-4 text-accent shrink-0" />
@@ -770,6 +853,238 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      {/* 1B. Personal Style Card (Device-local only, ZERO Firestore writes, always unlocked for Student) */}
+      <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Sparkles className="w-5 h-5 text-accent shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-primary">Kişisel Tarzım</h2>
+              <p className="text-xs sm:text-sm text-muted">
+                Maskotunu, arka plan dokusunu ve kutlama tercihlerini ayarla · Yalnızca bu cihazda saklanır
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-surface-muted text-secondary shrink-0">
+            Sadece Bu Cihaz
+          </span>
+        </div>
+
+        {/* 1. Mascot / Avatar Picker (10 lucide-react icons) */}
+        <div className="space-y-2.5">
+          <div className="text-sm font-semibold text-primary">Maskot / Avatar Seç</div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {AVATAR_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const active = personalization.avatarId === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdatePersonalization({ avatarId: opt.id })}
+                  aria-pressed={active}
+                  className={`min-h-[48px] px-3 py-2.5 rounded-xl border text-left transition-colors flex items-center gap-2.5 min-w-0 ${
+                    active
+                      ? 'border-accent bg-accent-soft ring-1 ring-[var(--accent)]'
+                      : 'border-subtle bg-canvas hover:bg-surface-hover'
+                  }`}
+                >
+                  <span
+                    className="w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: opt.bg, color: opt.color }}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
+                  <span className="text-sm font-semibold text-primary truncate flex-1">
+                    {opt.label}
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 2. Optional Short Nickname (max 20 chars, privacy reminder) */}
+        <div className="pt-4 border-t border-subtle space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="personal-nickname-input"
+              className="text-sm font-semibold text-primary"
+            >
+              Kısa Takma Ad <span className="font-normal text-muted">(Opsiyonel)</span>
+            </label>
+            <span className="text-xs font-mono tabular-nums text-muted">
+              {personalization.nickname.length}/{MAX_NICKNAME_LENGTH}
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id="personal-nickname-input"
+              type="text"
+              maxLength={MAX_NICKNAME_LENGTH}
+              value={personalization.nickname}
+              onChange={(e) =>
+                onUpdatePersonalization({ nickname: sanitizeNickname(e.target.value) })
+              }
+              placeholder="Örn. Kaptan, Yıldız, Bilge..."
+              className="flex-1 min-h-[42px] px-3.5 py-2 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted"
+            />
+            {personalization.nickname.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onUpdatePersonalization({ nickname: '' })}
+                className="px-3.5 py-2 min-h-[42px] text-sm font-medium rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover whitespace-nowrap"
+              >
+                Temizle
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-muted">
+            Soyadı, okul veya telefon yazmayın; yalnızca bu cihazda saklanır.
+          </p>
+        </div>
+
+        {/* 3. Notebook & Background Texture (4 pure-CSS options) */}
+        <div className="pt-4 border-t border-subtle space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-accent shrink-0" />
+            <span className="text-sm font-semibold text-primary">
+              Defter &amp; Arka Plan Dokusu
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {BG_TEXTURE_OPTIONS.map((tex) => {
+              const active = personalization.bgTexture === tex.id;
+              const previewStyle: React.CSSProperties | undefined =
+                tex.id === 'dots'
+                  ? {
+                      backgroundImage:
+                        'radial-gradient(color-mix(in srgb, var(--text-muted) 38%, transparent) 1.25px, transparent 1.25px)',
+                      backgroundSize: '12px 12px',
+                    }
+                  : tex.id === 'grid'
+                  ? {
+                      backgroundImage:
+                        'linear-gradient(to right, color-mix(in srgb, var(--border-strong) 55%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border-strong) 55%, transparent) 1px, transparent 1px)',
+                      backgroundSize: '14px 14px',
+                    }
+                  : tex.id === 'glow'
+                  ? {
+                      backgroundImage:
+                        'radial-gradient(60px circle at 20% 25%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 70%), radial-gradient(60px circle at 85% 75%, color-mix(in srgb, var(--info) 22%, transparent), transparent 70%)',
+                    }
+                  : undefined;
+
+              return (
+                <button
+                  key={tex.id}
+                  type="button"
+                  onClick={() => onUpdatePersonalization({ bgTexture: tex.id })}
+                  aria-pressed={active}
+                  className={`p-3 rounded-xl border text-left transition-colors flex flex-col gap-2 min-w-0 ${
+                    active
+                      ? 'border-accent bg-accent-soft ring-1 ring-[var(--accent)]'
+                      : 'border-subtle bg-canvas hover:bg-surface-hover'
+                  }`}
+                >
+                  <div
+                    className="w-full h-11 rounded-lg border border-subtle bg-canvas"
+                    style={previewStyle}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-sm font-semibold text-primary truncate">
+                        {tex.label}
+                      </span>
+                      {active && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
+                    </div>
+                    <div className="text-xs text-muted truncate mt-0.5">{tex.desc}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 4. Effects & Sound Preferences */}
+        <div className="pt-4 border-t border-subtle space-y-3">
+          <div className="text-sm font-semibold text-primary">Efekt &amp; Ses Tercihleri</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Confetti Toggle */}
+            <div className="p-3.5 rounded-xl border border-subtle bg-canvas flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-primary">Kutlama Konfetisi</div>
+                <p className="text-xs text-muted mt-0.5 leading-snug">
+                  Görev/test bitince veya Mini Quiz 4/5+ olunca mikro kutlama efekti
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={personalization.confettiEnabled}
+                onClick={() =>
+                  onUpdatePersonalization({
+                    confettiEnabled: !personalization.confettiEnabled,
+                  })
+                }
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  personalization.confettiEnabled
+                    ? 'bg-accent text-accent-fg border-accent'
+                    : 'bg-surface text-secondary border-subtle hover:bg-surface-hover'
+                }`}
+              >
+                {personalization.confettiEnabled ? 'Açık' : 'Kapalı'}
+              </button>
+            </div>
+
+            {/* Mini Success Sound Toggle + Preview */}
+            <div className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-primary">
+                  {personalization.soundEnabled ? (
+                    <Volume2 className="w-4 h-4 text-accent shrink-0" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-muted shrink-0" />
+                  )}
+                  <span>Mini Başarı Sesi</span>
+                </div>
+                <p className="text-xs text-muted mt-0.5 leading-snug">
+                  Görev bitişinde veya Mini Quiz doğrusunda hafif çınlama (varsayılan kapalı)
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => playSuccessDing(false)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                >
+                  Sesi Dene
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={personalization.soundEnabled}
+                  onClick={() => {
+                    const nextVal = !personalization.soundEnabled;
+                    onUpdatePersonalization({ soundEnabled: nextVal });
+                    if (nextVal) playSuccessDing(false);
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    personalization.soundEnabled
+                      ? 'bg-accent text-accent-fg border-accent'
+                      : 'bg-surface text-secondary border-subtle hover:bg-surface-hover'
+                  }`}
+                >
+                  {personalization.soundEnabled ? 'Açık' : 'Kapalı'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </section>

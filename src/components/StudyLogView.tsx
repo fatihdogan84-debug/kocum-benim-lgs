@@ -556,18 +556,18 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Header & Entry Mode Switcher */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <p className="text-sm text-muted">Hız (Pace) & Hata Kök Nedeni Takibi</p>
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 min-w-0">
+        <div className="min-w-0">
+          <p className="text-sm text-muted">Hız (Pace) &amp; Hata Kök Nedeni Takibi</p>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-primary mt-1">
             Çalışma ve Okuma Kaydı
           </h1>
         </div>
 
         {/* Interactive segmented tabs */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-subtle self-start max-w-full overflow-x-auto">
+        <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-surface-muted border border-subtle self-start max-w-full">
           <button
             type="button"
             onClick={() => setActiveTab('form')}

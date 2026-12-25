@@ -23,11 +23,13 @@ import {
   List,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
 import {
   AppData,
+  DailyFreeTimeTag,
   DayOfWeekKey,
   MockExamTaskPrefill,
   MockExamType,
@@ -38,18 +40,27 @@ import {
 } from '../types';
 import {
   addDaysISO,
+  applyWeekFreeTimeOverrideInAppData,
   calculateMockSummary,
+  clearDailyFreeTimeOverrideInAppData,
   computeInterTaskBreakMinutes,
+  computeWeekDensitySummary,
   DAY_SHORT_LABELS,
   DAYS_OF_WEEK,
+  evaluateDayDensity,
+  formatDensityPct,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishMonthYear,
   formatTurkishShortDate,
   formatTurkishWeekRange,
   getCurrentWeekDays,
+  getDailyFreeTimeTagLabel,
   getDayCapacityLevel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getDensityVisualStyle,
+  getEffectiveDensityPercentThresholds,
   getExamTypeLabel,
   getMonthCalendarCells,
   getTodayISO,
@@ -58,6 +69,7 @@ import {
   isDateMarkedRest,
   isMockExamTask,
   resolvePlannerTaskDateISO,
+  setDailyFreeTimeOverrideInAppData,
   shiftYearMonth,
   TASK_BREAK_MINUTES,
   toggleRestDayInAppData,
@@ -85,6 +97,7 @@ import {
 } from '../services/questionBankSync';
 import { QuestionBankSolveModal } from './QuestionBankSolveModal';
 import { PlannerTaskModal } from './PlannerTaskModal';
+import { DayFreeTimeModal } from './DayFreeTimeModal';
 import {
   StudentTaskDetailModal,
   StudentTaskDetailTarget,
@@ -232,6 +245,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [modalInitialTab, setModalInitialTab] = useState<'free' | 'qb' | 'mock'>('free');
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
+  // Coach-only date-specific free-time override modal state
+  const [editingFreeTimeDateISO, setEditingFreeTimeDateISO] = useState<string | null>(null);
+
   // Student-only Task Detail Pop-up & manual D/Y completion modal state
   const [studentDetailTaskId, setStudentDetailTaskId] = useState<string | null>(null);
   const [manualCompleteContext, setManualCompleteContext] =
@@ -278,6 +294,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       setDraggingTaskId(null);
       setDragOverDay(null);
       setPendingCompletedRemoveTask(null);
+      setEditingFreeTimeDateISO(null);
     }
   }, [isCoach]);
 
@@ -497,6 +514,66 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     return map;
   }, [data, displayedWeekDays, currentWeekDateSet, testLookup, archivedSet, todayISO]);
 
+  // Weekly percentage density balance summary (for the VIEWED week — works for past/current/future weeks)
+  const weekDensitySummary = useMemo(() => {
+    const loads = displayedWeekDays
+      .map((wd) => weekLoadByDay[wd.dayKey])
+      .filter(Boolean);
+    return computeWeekDensitySummary(loads, getEffectiveDensityPercentThresholds(data));
+  }, [displayedWeekDays, weekLoadByDay, data]);
+
+  // Active target load & week dates for Coach-only DayFreeTimeModal (works from board, daily, and month views)
+  const editingFreeTimeDayLoad = useMemo(() => {
+    if (!editingFreeTimeDateISO) return null;
+    return getDayLoadSummary(data, editingFreeTimeDateISO, {
+      currentWeekDateSet,
+      testLookup,
+      archivedSet,
+      todayISO,
+    });
+  }, [editingFreeTimeDateISO, data, currentWeekDateSet, testLookup, archivedSet, todayISO]);
+
+  const editingFreeTimeWeekISOs = useMemo(() => {
+    if (!editingFreeTimeDateISO) return [];
+    return getWeekDaysForDate(editingFreeTimeDateISO, todayISO).map((d) => d.dateISO);
+  }, [editingFreeTimeDateISO, todayISO]);
+
+  const handleSaveSingleDayFreeTime = (
+    dateISO: string,
+    payload: { minutes: number; tag?: DailyFreeTimeTag; note?: string }
+  ) => {
+    if (!isCoach) return;
+    onUpdateData((prev) => setDailyFreeTimeOverrideInAppData(prev, dateISO, payload));
+    showNotice(
+      `${formatTurkishShortDate(dateISO)} ${DAY_SHORT_LABELS[getDayOfWeekKey(dateISO)]} serbest zamanı ${
+        payload.minutes === 0 ? 'Mola (0 dk)' : formatMinutesReadable(payload.minutes)
+      } olarak güncellendi.`
+    );
+  };
+
+  const handleApplyWeekFreeTime = (
+    weekDateISOs: string[],
+    payload: { minutes: number; tag?: DailyFreeTimeTag; note?: string }
+  ) => {
+    if (!isCoach || weekDateISOs.length === 0) return;
+    onUpdateData((prev) => applyWeekFreeTimeOverrideInAppData(prev, weekDateISOs, payload));
+    showNotice(
+      `Haftanın tüm günlerinin (${formatTurkishShortDate(weekDateISOs[0])} – ${formatTurkishShortDate(
+        weekDateISOs[weekDateISOs.length - 1]
+      )}) serbest zamanı ${
+        payload.minutes === 0 ? 'Mola (0 dk)' : formatMinutesReadable(payload.minutes)
+      } olarak ayarlandı.`
+    );
+  };
+
+  const handleResetDayFreeTimeToTemplate = (dateISO: string) => {
+    if (!isCoach) return;
+    onUpdateData((prev) => clearDailyFreeTimeOverrideInAppData(prev, dateISO));
+    showNotice(
+      `${formatTurkishShortDate(dateISO)} ${DAY_SHORT_LABELS[getDayOfWeekKey(dateISO)]} özel ayarı kaldırıldı, haftalık şablona dönüldü.`
+    );
+  };
+
   // Written exams & UNLINKED Mock exams indexed by dateISO inside the VIEWED week
   // (Double-badge protection: mock exams already linked to a scheduled PlannerTask are NOT shown again here)
   const examsByDate = useMemo(() => {
@@ -631,6 +708,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         writtenCount: number;
         mockCount: number;
         isRest: boolean;
+        load: ReturnType<typeof getDayLoadSummary>;
       }
     >();
     if (monthCells.length === 0) return map;
@@ -639,12 +717,19 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     const maxISO = monthCells[monthCells.length - 1].dateISO;
 
     for (const cell of monthCells) {
+      const cellLoad = getDayLoadSummary(data, cell.dateISO, {
+        currentWeekDateSet,
+        testLookup,
+        archivedSet,
+        todayISO,
+      });
       map.set(cell.dateISO, {
         totalTasks: 0,
         completedTasks: 0,
         writtenCount: 0,
         mockCount: 0,
-        isRest: isDateMarkedRest(data, cell.dateISO, cell.dayKey, currentWeekDateSet),
+        isRest: cellLoad.isRest,
+        load: cellLoad,
       });
     }
 
@@ -674,13 +759,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     return map;
   }, [
     monthCells,
-    data.plannerTasks,
-    data.writtenExams,
-    data.mockExams,
-    data.restDays,
-    data.weeklyRestDayKeys,
-    data.restDayExclusions,
+    data,
     currentWeekDateSet,
+    testLookup,
+    archivedSet,
     todayISO,
     linkedMockExamIds,
   ]);
@@ -1087,7 +1169,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         ? data.questionBankProgress?.[currentTask.sourceTestId]?.at
         : undefined);
 
-    // Non-blocking capacity/Mola advisory for the destination day (including 10-min transition break)
+    // Non-blocking percentage density & Mola advisory for the destination day (including 10-min transition break)
     let moveWarning: string | undefined;
     if (nextDay !== 'pool' && targetISO) {
       const destLoad = getDayLoadSummary(data, targetISO, {
@@ -1101,11 +1183,30 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         destLoad.studyMinutes + Math.max(0, currentTask.estimatedMinutes || 0);
       const projectedBreak = computeInterTaskBreakMinutes(destLoad.activeTaskCount + 1);
       const projectedMinutes = Math.round(projectedStudy + projectedBreak);
-      const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
-      if (destLoad.isRest) {
-        moveWarning = `${nextDay} (${formatTurkishShortDate(targetISO)}) Mola (Hafif Gün) olarak işaretli.`;
-      } else if (projectedCap.level === 'yogun') {
-        moveWarning = `${nextDay} günlük kapasite yoğun (~${projectedMinutes} dk / ${destLoad.dailyTargetMinutes} dk).`;
+      const projectedDensity = evaluateDayDensity(
+        projectedMinutes,
+        destLoad.freeTimeMinutes,
+        destLoad.densityThresholds
+      );
+      const beforeStr = `${formatDensityPct(destLoad.utilizationPct)} ${destLoad.densityLabel}`;
+      const afterStr = `${formatDensityPct(projectedDensity.utilizationPct)} ${projectedDensity.densityLabel}`;
+      if (destLoad.freeTimeMinutes === 0 || destLoad.isRest) {
+        moveWarning = `${nextDay} (${formatTurkishShortDate(targetISO)}) Mola günü (0 dk serbest zaman) → ${afterStr}.`;
+      } else if (
+        projectedDensity.densityLevel === 'busy' ||
+        projectedDensity.densityLevel === 'very_busy' ||
+        projectedDensity.densityLevel === 'exceeded'
+      ) {
+        const remSuffix =
+          projectedDensity.remainingFreeMinutes >= 0
+            ? `Kalan: ${formatMinutesReadable(projectedDensity.remainingFreeMinutes)}`
+            : `${Math.abs(projectedDensity.remainingFreeMinutes)} dk aşım`;
+        moveWarning = `${nextDay}: ${beforeStr} → ${afterStr} (${remSuffix})`;
+      } else {
+        const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
+        if (projectedCap.level === 'yogun') {
+          moveWarning = `${nextDay}: ${beforeStr} → ${afterStr} (Kalan: ${formatMinutesReadable(projectedDensity.remainingFreeMinutes)})`;
+        }
       }
     }
 
@@ -1677,6 +1778,93 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       )}
 
+      {/* Weekly Balance Summary Bar (Hafta Panosu & Günlük Detay — works for past/current/future weeks) */}
+      {viewMode !== 'month' && (() => {
+        const weekStyle = getDensityVisualStyle(weekDensitySummary.densityLevel, data.settings.theme);
+        const weekBarPct =
+          weekDensitySummary.utilizationPct === null
+            ? 100
+            : Math.min(100, Math.max(0, Math.round(weekDensitySummary.utilizationPct)));
+        return (
+          <section
+            className="rounded-xl border p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-bold font-mono tabular-nums whitespace-nowrap"
+                style={{
+                  backgroundColor: weekStyle.bg,
+                  borderColor: weekStyle.border,
+                  color: weekStyle.text,
+                }}
+              >
+                <span>Haftalık Denge: {formatDensityPct(weekDensitySummary.utilizationPct)}</span>
+                <span>·</span>
+                <span className="font-sans">{weekDensitySummary.densityLabel}</span>
+              </span>
+              <span className="text-xs sm:text-sm font-mono tabular-nums text-secondary">
+                Planlı:{' '}
+                <strong className="text-primary">
+                  {formatMinutesReadable(weekDensitySummary.totalPlannedMinutes)}
+                </strong>{' '}
+                / Serbest:{' '}
+                <strong className="text-primary">
+                  {formatMinutesReadable(weekDensitySummary.totalFreeMinutes)}
+                </strong>
+              </span>
+              {weekDensitySummary.remainingFreeMinutes >= 0 ? (
+                <span className="text-xs font-mono tabular-nums text-muted">
+                  (Kalan: {formatMinutesReadable(weekDensitySummary.remainingFreeMinutes)})
+                </span>
+              ) : (
+                <span
+                  className="text-xs font-mono tabular-nums font-semibold"
+                  style={{ color: weekStyle.text }}
+                >
+                  ({Math.abs(weekDensitySummary.remainingFreeMinutes)} dk aşım)
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted min-w-0">
+              {weekDensitySummary.busiestDay && (
+                <span>
+                  En yoğun:{' '}
+                  <strong className="text-primary">
+                    {DAY_SHORT_LABELS[weekDensitySummary.busiestDay.dayKey]}{' '}
+                    {formatDensityPct(weekDensitySummary.busiestDay.utilizationPct)}
+                  </strong>
+                </span>
+              )}
+              {weekDensitySummary.lightestDay &&
+                weekDensitySummary.lightestDay.dateISO !==
+                  weekDensitySummary.busiestDay?.dateISO && (
+                  <span>
+                    En rahat:{' '}
+                    <strong className="text-primary">
+                      {DAY_SHORT_LABELS[weekDensitySummary.lightestDay.dayKey]}{' '}
+                      {formatDensityPct(weekDensitySummary.lightestDay.utilizationPct)}
+                    </strong>
+                  </span>
+                )}
+              <div className="w-24 sm:w-28 h-2 rounded-full bg-surface-muted overflow-hidden shrink-0">
+                <div
+                  className="h-full rounded-full transition-all duration-200"
+                  style={{
+                    width: `${weekBarPct}%`,
+                    backgroundColor: weekStyle.bar,
+                  }}
+                />
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
       {/* VIEW 0: MONTHLY CALENDAR OVERVIEW (Aylık Takvim) */}
       {viewMode === 'month' && (
         <section className="bg-surface border border-subtle rounded-xl p-4 sm:p-5 space-y-4 min-w-0">
@@ -1743,8 +1931,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             </span>
             <span className="inline-flex items-center gap-1">
               <Coffee className="w-3.5 h-3.5 text-accent" />
-              Mola / Hafif Gün
+              Mola / Dinlenme
             </span>
+            {isCoach && (
+              <span className="inline-flex items-center gap-1 text-secondary">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                Günün serbest zamanını ayarlamak için köşedeki ayar ikonuna tıklayın
+              </span>
+            )}
           </div>
 
           {/* Mon–Sun 7-Column Month Grid */}
@@ -1760,15 +1954,44 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
             {monthCells.map((cell) => {
               const st = monthStatsByDate.get(cell.dateISO);
+              const cellLoad = st?.load;
               const allDone =
                 st && st.totalTasks > 0 && st.completedTasks === st.totalTasks;
+              const cellStyle = cellLoad
+                ? getDensityVisualStyle(cellLoad.densityLevel, data.settings.theme)
+                : null;
+              const cellBarPct =
+                !cellLoad
+                  ? 0
+                  : cellLoad.utilizationPct === null
+                    ? 100
+                    : Math.min(100, Math.max(0, Math.round(cellLoad.utilizationPct)));
+              const overrideShortTag = cellLoad?.overrideTag
+                ? getDailyFreeTimeTagLabel(cellLoad.overrideTag, true)
+                : '';
+
               return (
-                <button
+                <div
                   key={cell.dateISO}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => jumpToDate(cell.dateISO, { openWeekView: true })}
-                  title={`${cell.dayKey}, ${formatTurkishShortDate(cell.dateISO)} — haftasını aç`}
-                  className={`min-h-[72px] sm:min-h-[92px] rounded-xl border p-1.5 sm:p-2 text-left flex flex-col justify-between gap-1 transition-all hover:border-accent ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      jumpToDate(cell.dateISO, { openWeekView: true });
+                    }
+                  }}
+                  title={
+                    cellLoad
+                      ? `${cell.dayKey}, ${formatTurkishShortDate(cell.dateISO)} — ${formatDensityPct(
+                          cellLoad.utilizationPct
+                        )} ${cellLoad.densityLabel} (${Math.round(
+                          cellLoad.totalPlannedMinutes
+                        )}/${cellLoad.freeTimeMinutes} dk) · haftasını aç`
+                      : `${cell.dayKey}, ${formatTurkishShortDate(cell.dateISO)} — haftasını aç`
+                  }
+                  className={`min-h-[80px] sm:min-h-[104px] rounded-xl border p-1.5 sm:p-2 text-left flex flex-col justify-between gap-1 transition-all hover:border-accent cursor-pointer min-w-0 ${
                     cell.isToday
                       ? 'border-accent ring-1 ring-accent bg-accent-soft/25'
                       : cell.inCurrentMonth
@@ -1776,7 +1999,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         : 'border-subtle/50 bg-surface-muted/35 opacity-55'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center justify-between gap-1 min-w-0">
                     <span
                       className={`text-xs sm:text-sm font-mono tabular-nums font-bold ${
                         cell.isToday ? 'text-accent' : 'text-primary'
@@ -1784,13 +2007,72 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     >
                       {cell.dayOfMonth}
                     </span>
-                    {st?.isRest && (
-                      <Coffee
-                        className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-accent shrink-0"
-                        aria-label="Mola günü"
-                      />
-                    )}
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {cellLoad?.isOverride && (
+                        <span
+                          className="hidden sm:inline-block px-1 py-0.5 rounded text-[9px] font-mono font-bold bg-accent-soft text-accent leading-none truncate max-w-[54px]"
+                          title={
+                            overrideShortTag
+                              ? `Özel: ${overrideShortTag} (${formatMinutesReadable(cellLoad.freeTimeMinutes)})`
+                              : `Özel serbest zaman: ${formatMinutesReadable(cellLoad.freeTimeMinutes)}`
+                          }
+                        >
+                          {overrideShortTag ||
+                            (cellLoad.freeTimeMinutes === 0
+                              ? 'Mola'
+                              : `${Math.round((cellLoad.freeTimeMinutes / 60) * 10) / 10}sa`)}
+                        </span>
+                      )}
+                      {st?.isRest && !cellLoad?.isOverride && (
+                        <Coffee
+                          className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-accent shrink-0"
+                          aria-label="Mola günü"
+                        />
+                      )}
+                      {isCoach && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingFreeTimeDateISO(cell.dateISO);
+                          }}
+                          title={`${formatTurkishShortDate(cell.dateISO)} serbest zamanını düzenle`}
+                          aria-label={`${formatTurkishShortDate(cell.dateISO)} serbest zamanını düzenle`}
+                          className="w-6 h-6 rounded-md inline-flex items-center justify-center text-muted hover:text-accent hover:bg-surface-hover transition-colors"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Compact percentage density & bar */}
+                  {cellLoad && cellStyle && (
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums leading-none">
+                        <span className="font-bold truncate" style={{ color: cellStyle.text }}>
+                          {cellLoad.freeTimeMinutes === 0
+                            ? 'Mola'
+                            : cellLoad.totalPlannedMinutes > 0
+                              ? formatDensityPct(cellLoad.utilizationPct)
+                              : '%0'}
+                        </span>
+                        <span className="hidden md:inline text-[9px] text-muted truncate">
+                          {cellLoad.densityLabel}
+                        </span>
+                      </div>
+                      <div className="h-1 w-full rounded-full bg-surface-muted overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${cellBarPct}%`,
+                            backgroundColor: cellStyle.bar,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-1">
                     {st && st.totalTasks > 0 && (
@@ -1836,7 +2118,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       </span>
                     )}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -1880,11 +2162,20 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   const dayTasks = tasksByDay[dayKey] || [];
                   const dayExams = examsByDate.get(wd.dateISO);
                   const isDropTarget = isCoach && dragOverDay === dayKey;
-                  const loadBarPct =
-                    load && load.dailyTargetMinutes > 0
-                      ? Math.min(100, Math.round((load.totalMinutes / load.dailyTargetMinutes) * 100))
-                      : 0;
-                  const barColor = load ? getCapacityBarColor(load.capacityLevel) : 'var(--accent)';
+                  const densityStyle = load
+                    ? getDensityVisualStyle(load.densityLevel, data.settings.theme)
+                    : getDensityVisualStyle('empty', data.settings.theme);
+                  const densityBarPct =
+                    !load
+                      ? 0
+                      : load.utilizationPct === null
+                        ? 100
+                        : Math.min(100, Math.max(0, Math.round(load.utilizationPct)));
+                  const isOverflowDensity =
+                    load?.densityLevel === 'exceeded' || load?.densityLevel === 'rest_load';
+                  const overrideTagShort = load?.overrideTag
+                    ? getDailyFreeTimeTagLabel(load.overrideTag, true)
+                    : '';
 
                   return (
                     <div
@@ -1902,7 +2193,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             : 'border-subtle bg-canvas/75'
                       }`}
                     >
-                      {/* Column Top: Day Header + Load Bar + Read-only Exam Badges + Task Cards */}
+                      {/* Column Top: Day Header + Dynamic Percentage Density Bar + Read-only Exam Badges + Task Cards */}
                       <div className="p-2.5 space-y-2 flex-1 flex flex-col min-w-0">
                         {/* Column Header */}
                         <div className="space-y-1.5 pb-2 border-b border-subtle">
@@ -1935,65 +2226,140 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               </div>
                             </button>
 
-                            {canAddInActiveWeek && (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleRestDay(dayKey)}
-                                title={
-                                  load?.isRest
-                                    ? 'Mola (Hafif Gün) işaretini kaldır'
-                                    : 'Mola (Hafif Gün) olarak işaretle'
-                                }
-                                aria-label={`${dayKey} mola günü değiştir`}
-                                className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors ${
-                                  load?.isRest
-                                    ? 'bg-accent-soft text-accent'
-                                    : 'text-muted hover:text-primary hover:bg-surface-hover'
-                                }`}
-                              >
-                                <Coffee className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {isCoach && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingFreeTimeDateISO(wd.dateISO)}
+                                  title="Bu günün serbest zamanını düzenle"
+                                  aria-label={`${dayKey} serbest zamanını düzenle`}
+                                  className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors ${
+                                    load?.isOverride
+                                      ? 'bg-accent-soft text-accent'
+                                      : 'text-muted hover:text-primary hover:bg-surface-hover'
+                                  }`}
+                                >
+                                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {canAddInActiveWeek && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleRestDay(dayKey)}
+                                  title={
+                                    load?.isRest
+                                      ? 'Mola (Hafif Gün) işaretini kaldır'
+                                      : 'Mola (Hafif Gün) olarak işaretle'
+                                  }
+                                  aria-label={`${dayKey} mola günü değiştir`}
+                                  className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors ${
+                                    load?.isRest
+                                      ? 'bg-accent-soft text-accent'
+                                      : 'text-muted hover:text-primary hover:bg-surface-hover'
+                                  }`}
+                                >
+                                  <Coffee className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </div>
 
-                          {load?.isRest && (
-                            <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-accent-soft text-accent">
-                              <span>Mola / Hafif Gün</span>
+                          {/* Override Tag / Mola chips */}
+                          {(load?.isOverride || load?.isRest) && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {load.isOverride && (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-accent-soft text-accent truncate max-w-full"
+                                  title={load.overrideNote || 'Bu güne özel serbest zaman ayarlı'}
+                                >
+                                  {overrideTagShort || 'Özel Süre'}
+                                </span>
+                              )}
+                              {load.isRest && !overrideTagShort && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-surface-muted text-secondary">
+                                  Mola / Dinlenme
+                                </span>
+                              )}
                             </div>
                           )}
 
-                          {/* Shared single-source capacity mini bar (study + 10-min inter-task breaks) */}
+                          {/* Dynamic percentage density strip (clickable for Coach to edit free time) */}
                           {load && (
                             <div
-                              className="space-y-1"
-                              title={
-                                load.breakMinutes > 0
-                                  ? `Günlük yük: ${Math.round(load.totalPlannedMinutes)} / ${load.dailyTargetMinutes} dk (${Math.round(load.studyMinutes)} dk + ${load.breakMinutes} dk ara · ${load.capacityLabel})`
-                                  : `Günlük yük: ${Math.round(load.totalPlannedMinutes)} / ${load.dailyTargetMinutes} dk (${load.capacityLabel})`
+                              role={isCoach ? 'button' : undefined}
+                              tabIndex={isCoach ? 0 : undefined}
+                              onClick={
+                                isCoach ? () => setEditingFreeTimeDateISO(wd.dateISO) : undefined
                               }
+                              onKeyDown={
+                                isCoach
+                                  ? (e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setEditingFreeTimeDateISO(wd.dateISO);
+                                      }
+                                    }
+                                  : undefined
+                              }
+                              className={`space-y-1 rounded-lg p-1.5 border transition-colors ${
+                                isCoach ? 'cursor-pointer hover:opacity-95' : ''
+                              }`}
+                              style={{
+                                backgroundColor: densityStyle.bg,
+                                borderColor: isOverflowDensity
+                                  ? densityStyle.border
+                                  : 'var(--border-subtle)',
+                              }}
+                              title={`${load.feedbackText}${
+                                isCoach ? ' · Düzenlemek için tıklayın' : ''
+                              }`}
                             >
-                              <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-muted">
-                                <span>
-                                  {Math.round(load.totalPlannedMinutes)} / {load.dailyTargetMinutes} dk
+                              <div className="flex items-center justify-between gap-1 text-[10px] font-bold leading-tight">
+                                <span
+                                  className="font-mono tabular-nums"
+                                  style={{ color: densityStyle.text }}
+                                >
+                                  {formatDensityPct(load.utilizationPct)}
                                 </span>
-                                <span className="font-sans font-semibold" style={{ color: barColor }}>
-                                  {load.capacityLabel}
+                                <span
+                                  className="truncate text-right"
+                                  style={{ color: densityStyle.text }}
+                                >
+                                  {load.densityLabel}
                                 </span>
                               </div>
-                              {load.breakMinutes > 0 && (
-                                <div className="text-[10px] font-mono tabular-nums text-muted/85 leading-tight truncate">
-                                  {Math.round(load.studyMinutes)} dk + {load.breakMinutes} dk ara
-                                </div>
-                              )}
-                              <div className="h-1.5 w-full rounded-full bg-surface-muted overflow-hidden">
+
+                              <div
+                                className={`h-1.5 w-full rounded-full bg-surface overflow-hidden ${
+                                  isOverflowDensity ? 'ring-1 ring-rose-500/60' : ''
+                                }`}
+                              >
                                 <div
                                   className="h-full rounded-full transition-all duration-200"
                                   style={{
-                                    width: `${loadBarPct}%`,
-                                    backgroundColor: barColor,
+                                    width: `${densityBarPct}%`,
+                                    backgroundColor: densityStyle.bar,
                                   }}
                                 />
                               </div>
+
+                              <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-secondary leading-tight">
+                                <span className="truncate">
+                                  {Math.round(load.totalPlannedMinutes)} / {load.freeTimeMinutes} dk
+                                </span>
+                              </div>
+
+                              <div className="text-[10px] font-mono tabular-nums text-muted leading-tight truncate">
+                                {load.remainingFreeMinutes >= 0
+                                  ? `Kalan: ${formatMinutesReadable(load.remainingFreeMinutes)}`
+                                  : `Aşım: ${Math.abs(load.remainingFreeMinutes)} dk`}
+                              </div>
+
+                              {load.breakMinutes > 0 && (
+                                <div className="text-[9px] font-mono tabular-nums text-muted/90 leading-tight truncate">
+                                  {Math.round(load.studyMinutes)} dk + {load.breakMinutes} dk ara
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -2519,11 +2885,23 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               })}
             </div>
 
-            {/* Selected Day Header + Capacity Info + Mola Toggle */}
+            {/* Selected Day Header + Dynamic Percentage Density Card + Mola Toggle */}
             {(() => {
               const wd = displayedWeekDays.find((d) => d.dayKey === selectedDay);
               const load = weekLoadByDay[selectedDay];
               const dayExams = wd ? examsByDate.get(wd.dateISO) : undefined;
+              const dStyle = load
+                ? getDensityVisualStyle(load.densityLevel, data.settings.theme)
+                : null;
+              const dBarPct = !load
+                ? 0
+                : load.utilizationPct === null
+                  ? 100
+                  : Math.min(100, Math.max(0, Math.round(load.utilizationPct)));
+              const tagLabel = load?.overrideTag
+                ? getDailyFreeTimeTagLabel(load.overrideTag, false)
+                : '';
+
               return (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-subtle">
@@ -2535,28 +2913,29 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             {formatTurkishShortDate(wd.dateISO)}
                           </span>
                         )}
-                        {load && (
-                          <span
-                            className="px-2 py-0.5 rounded-md text-xs font-mono tabular-nums font-semibold"
-                            style={{
-                              backgroundColor: 'var(--bg-surface-muted)',
-                              color: getCapacityBarColor(load.capacityLevel),
-                            }}
-                          >
-                            {Math.round(load.totalPlannedMinutes)} / {load.dailyTargetMinutes} dk ·{' '}
-                            {load.capacityLabel}
+                        {load?.isOverride && (
+                          <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent">
+                            {tagLabel || 'Özel Serbest Zaman'}
                           </span>
                         )}
                       </div>
                       <p className="text-sm text-muted mt-0.5">
-                        {load?.isRest
-                          ? 'Bu gün Mola (Hafif Gün) olarak işaretli — dilersen hafif tempo görev ekleyebilirsin.'
-                          : load && load.breakMinutes > 0
-                            ? `${activeDayTasks.length} planlı görev · ${Math.round(load.studyMinutes)} dk çalışma + ${load.breakMinutes} dk ara`
-                            : `${activeDayTasks.length} planlı görev`}
+                        {load && load.breakMinutes > 0
+                          ? `${activeDayTasks.length} planlı görev · ${Math.round(load.studyMinutes)} dk çalışma + ${load.breakMinutes} dk ara`
+                          : `${activeDayTasks.length} planlı görev`}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {isCoach && wd && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingFreeTimeDateISO(wd.dateISO)}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg border border-accent/40 bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                          <span>Serbest Zamanı Düzenle</span>
+                        </button>
+                      )}
                       {canAddInActiveWeek && (
                         <button
                           type="button"
@@ -2583,6 +2962,71 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {/* Top Percentage Density Card */}
+                  {load && dStyle && (
+                    <div
+                      className="rounded-xl border p-4 space-y-2.5"
+                      style={{
+                        backgroundColor: dStyle.bg,
+                        borderColor: dStyle.border,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-baseline gap-2.5 flex-wrap">
+                          <span
+                            className="text-2xl sm:text-3xl font-extrabold font-mono tabular-nums leading-none"
+                            style={{ color: dStyle.text }}
+                          >
+                            {formatDensityPct(load.utilizationPct)}
+                          </span>
+                          <span
+                            className="px-2.5 py-0.5 rounded-md text-xs sm:text-sm font-bold border"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: dStyle.border,
+                              color: dStyle.text,
+                            }}
+                          >
+                            {load.densityLabel}
+                          </span>
+                        </div>
+
+                        <div className="text-right text-xs sm:text-sm font-mono tabular-nums">
+                          <div className="font-semibold text-primary">
+                            {Math.round(load.totalPlannedMinutes)} dk /{' '}
+                            {load.freeTimeMinutes === 0
+                              ? '0 dk (Mola)'
+                              : formatMinutesReadable(load.freeTimeMinutes)}
+                          </div>
+                          <div className="text-xs text-secondary">
+                            {load.remainingFreeMinutes >= 0
+                              ? `Kalan Boş Zaman: ${formatMinutesReadable(load.remainingFreeMinutes)}`
+                              : `Serbest Zaman Aşımı: ${Math.abs(load.remainingFreeMinutes)} dk`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
+                        <div
+                          className="h-full rounded-full transition-all duration-200"
+                          style={{
+                            width: `${dBarPct}%`,
+                            backgroundColor: dStyle.bar,
+                          }}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-medium" style={{ color: dStyle.text }}>
+                          {load.feedbackText}
+                        </span>
+                        {load.overrideNote && (
+                          <span className="text-secondary italic">Not: {load.overrideNote}</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Read-only Exam Badges for Selected Day */}
                   {dayExams && (dayExams.written.length > 0 || dayExams.mocks.length > 0) && (
@@ -3115,14 +3559,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               )}
             </section>
 
-            {/* Compact 7-day load summary (shared single-source capacity math + 10-min breaks) */}
+            {/* Compact 7-day load summary (dynamic free-time percentage density + 10-min breaks) */}
             <section className="bg-surface border border-subtle rounded-xl p-5">
               <h3 className="text-base font-bold text-primary mb-3">Haftalık Yoğunluk Özeti</h3>
               <div className="divide-y divide-[var(--border-subtle)]">
                 {displayedWeekDays.map((wd) => {
                   const day = wd.dayKey;
                   const load = weekLoadByDay[day];
-                  const dayCount = (tasksByDay[day] || []).length;
+                  const dStyle = load
+                    ? getDensityVisualStyle(load.densityLevel, data.settings.theme)
+                    : null;
                   return (
                     <button
                       key={wd.dateISO}
@@ -3130,23 +3576,29 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       onClick={() => setSelectedDay(day)}
                       className="w-full py-2.5 flex items-center justify-between gap-2 text-sm hover:text-accent transition-colors"
                     >
-                      <span className="font-medium text-primary flex items-center gap-1.5">
-                        <span>
+                      <span className="font-medium text-primary flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">
                           {DAY_SHORT_LABELS[day]} {formatTurkishShortDate(wd.dateISO)}
                         </span>
-                        {load?.isRest && <Coffee className="w-4 h-4 text-accent" />}
+                        {load?.isRest && <Coffee className="w-3.5 h-3.5 text-accent shrink-0" />}
                       </span>
-                      <span className="font-mono tabular-nums text-xs text-muted text-right">
-                        {load?.isRest && dayCount === 0
-                          ? 'Mola (Hafif Gün)'
-                          : `${dayCount} görev · ${Math.round(load?.totalPlannedMinutes || 0)}/${
-                              load?.dailyTargetMinutes || 68
-                            } dk${
-                              load && load.breakMinutes > 0
-                                ? ` (+${load.breakMinutes} ara)`
-                                : ''
-                            }`}
-                      </span>
+                      {load && dStyle && (
+                        <span className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-xs">
+                          <span className="text-muted">
+                            {Math.round(load.totalPlannedMinutes)}/{load.freeTimeMinutes} dk
+                          </span>
+                          <span
+                            className="px-1.5 py-0.5 rounded font-bold border"
+                            style={{
+                              backgroundColor: dStyle.bg,
+                              borderColor: dStyle.border,
+                              color: dStyle.text,
+                            }}
+                          >
+                            {formatDensityPct(load.utilizationPct)} · {load.densityLabel}
+                          </span>
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -3510,6 +3962,21 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Coach-only Date-Specific Free-Time Quick Edit Modal */}
+      {isCoach && (
+        <DayFreeTimeModal
+          isOpen={Boolean(editingFreeTimeDateISO)}
+          dateISO={editingFreeTimeDateISO}
+          weekDateISOs={editingFreeTimeWeekISOs}
+          data={data}
+          dayLoad={editingFreeTimeDayLoad}
+          onClose={() => setEditingFreeTimeDateISO(null)}
+          onSaveSingleDay={handleSaveSingleDayFreeTime}
+          onApplyToWeek={handleApplyWeekFreeTime}
+          onResetToTemplate={handleResetDayFreeTimeToTemplate}
+        />
       )}
     </div>
   );

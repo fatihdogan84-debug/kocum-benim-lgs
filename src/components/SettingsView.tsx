@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Calendar,
+  CalendarClock,
   Check,
   ChevronDown,
   Cloud,
@@ -16,7 +17,9 @@ import {
   Layers,
   Lock,
   LogOut,
+  Minus,
   Palette,
+  Plus,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -28,7 +31,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { AppData, DashboardCardOrder, Season, Subject, ThemeId } from '../types';
+import { AppData, DashboardCardOrder, DayOfWeekKey, Season, Subject, ThemeId } from '../types';
 import {
   AVATAR_OPTIONS,
   BG_TEXTURE_OPTIONS,
@@ -39,19 +42,28 @@ import {
   THEME_CATALOG,
 } from '../utils/personalization';
 import {
+  DAY_SHORT_LABELS,
+  DAYS_OF_WEEK,
+  DEFAULT_DENSITY_PERCENT_THRESHOLDS,
   DEFAULT_PACE_TARGETS,
   DEFAULT_SEASONS,
+  DEFAULT_WEEKLY_FREE_TIME_TEMPLATE,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishLongDate,
   getBackupReminderStatus,
   getDailyTargetMinutes,
   getDaysToLgs,
+  getDensityVisualStyle,
   getEffectiveCapacityThresholds,
+  getEffectiveDensityPercentThresholds,
+  getEffectiveWeeklyFreeTimeTemplate,
   getSubjectTargetPace,
   getSuggestedCapacityThresholds,
   getWeeklyGoalMinutes,
   parseTRNumber,
   SUBJECTS,
+  validateDensityPercentThresholds,
   validateSeasons,
 } from '../utils/calculations';
 import {
@@ -160,6 +172,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setDengeliDraft(String(effectiveThresholds.dengeliMaxMin));
     setCapacityError(null);
   }, [effectiveThresholds.rahatMaxMin, effectiveThresholds.dengeliMaxMin]);
+
+  // Dynamic weekly free-time template & percentage density thresholds
+  const effectiveFreeTemplate = useMemo(
+    () => getEffectiveWeeklyFreeTimeTemplate(data),
+    [data.weeklyFreeTimeTemplate]
+  );
+  const weeklyFreeTimeTotalMin = useMemo(
+    () => DAYS_OF_WEEK.reduce((sum, day) => sum + effectiveFreeTemplate[day], 0),
+    [effectiveFreeTemplate]
+  );
+  const effectiveDensityPctThresholds = useMemo(
+    () => getEffectiveDensityPercentThresholds(data),
+    [data.densityPercentThresholds]
+  );
+  const [relaxedPctDraft, setRelaxedPctDraft] = useState<string>(() =>
+    String(effectiveDensityPctThresholds.relaxedMaxPct)
+  );
+  const [balancedPctDraft, setBalancedPctDraft] = useState<string>(() =>
+    String(effectiveDensityPctThresholds.balancedMaxPct)
+  );
+  const [busyPctDraft, setBusyPctDraft] = useState<string>(() =>
+    String(effectiveDensityPctThresholds.busyMaxPct)
+  );
+  const [densityPctError, setDensityPctError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRelaxedPctDraft(String(effectiveDensityPctThresholds.relaxedMaxPct));
+    setBalancedPctDraft(String(effectiveDensityPctThresholds.balancedMaxPct));
+    setBusyPctDraft(String(effectiveDensityPctThresholds.busyMaxPct));
+    setDensityPctError(null);
+  }, [
+    effectiveDensityPctThresholds.relaxedMaxPct,
+    effectiveDensityPctThresholds.balancedMaxPct,
+    effectiveDensityPctThresholds.busyMaxPct,
+  ]);
 
   // JSON Import Preview confirmation
   const [importPreview, setImportPreview] = useState<ImportPreviewResult | null>(null);
@@ -507,6 +554,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
   }, [rahatDraft, dengeliDraft, effectiveThresholds]);
 
+  const handleTemplateDayFreeTimeChange = (day: DayOfWeekKey, nextMinutes: number) => {
+    if (!isCoach) return;
+    const clamped = Math.min(720, Math.max(0, Math.round(nextMinutes)));
+    onUpdateData((prev) => {
+      const current = getEffectiveWeeklyFreeTimeTemplate(prev);
+      return {
+        ...prev,
+        weeklyFreeTimeTemplate: {
+          ...current,
+          [day]: clamped,
+        },
+      };
+    });
+  };
+
+  const handleResetWeeklyFreeTemplate = () => {
+    if (!isCoach) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      weeklyFreeTimeTemplate: { ...DEFAULT_WEEKLY_FREE_TIME_TEMPLATE },
+    }));
+    showMessage(
+      'success',
+      'Haftalık serbest zaman şablonu varsayılana döndürüldü (Hafta içi 4 sa · Hafta sonu 8 sa).'
+    );
+  };
+
+  const parsedDensityPctPreview = useMemo(() => {
+    const r = parseTRNumber(relaxedPctDraft);
+    const b = parseTRNumber(balancedPctDraft);
+    const y = parseTRNumber(busyPctDraft);
+    const res = validateDensityPercentThresholds({
+      relaxedMaxPct: r,
+      balancedMaxPct: b,
+      busyMaxPct: y,
+    });
+    if (res.ok) {
+      return { ...res.value, valid: true };
+    }
+    return { ...effectiveDensityPctThresholds, valid: false };
+  }, [relaxedPctDraft, balancedPctDraft, busyPctDraft, effectiveDensityPctThresholds]);
+
+  const handleSaveDensityPctThresholds = () => {
+    if (!isCoach) return;
+    const res = validateDensityPercentThresholds({
+      relaxedMaxPct: parseTRNumber(relaxedPctDraft),
+      balancedMaxPct: parseTRNumber(balancedPctDraft),
+      busyMaxPct: parseTRNumber(busyPctDraft),
+    });
+    if (!res.ok) {
+      setDensityPctError(res.error);
+      return;
+    }
+    setDensityPctError(null);
+    setRelaxedPctDraft(String(res.value.relaxedMaxPct));
+    setBalancedPctDraft(String(res.value.balancedMaxPct));
+    setBusyPctDraft(String(res.value.busyMaxPct));
+    onUpdateData((prev) => ({
+      ...prev,
+      densityPercentThresholds: res.value,
+    }));
+    showMessage(
+      'success',
+      `Yüzdesel yoğunluk eşikleri kaydedildi (Rahat ≤ %${res.value.relaxedMaxPct} · Dengeli ≤ %${res.value.balancedMaxPct} · Yoğun ≤ %${res.value.busyMaxPct}).`
+    );
+  };
+
+  const handleResetDensityPctThresholds = () => {
+    if (!isCoach) return;
+    setDensityPctError(null);
+    onUpdateData((prev) => ({
+      ...prev,
+      densityPercentThresholds: { ...DEFAULT_DENSITY_PERCENT_THRESHOLDS },
+    }));
+    showMessage('success', 'Yüzdesel yoğunluk eşikleri varsayılana döndürüldü (%30 / %55 / %75).');
+  };
+
   const handleChangePin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isCoach) return;
@@ -608,12 +732,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const executeSmartReset = () => {
     if (!isCoach) return;
-    const clean = createCleanData(data.settings, data.arsenalCards);
+    const clean: AppData = {
+      ...createCleanData(data.settings, data.arsenalCards),
+      ...(data.weeklyFreeTimeTemplate
+        ? { weeklyFreeTimeTemplate: data.weeklyFreeTimeTemplate }
+        : {}),
+      ...(data.densityPercentThresholds
+        ? { densityPercentThresholds: data.densityPercentThresholds }
+        : {}),
+    };
     onReplaceAllData(clean);
     setCleanStep(0);
     showMessage(
       'success',
-      'Tüm deneme/örnek kayıtlar temizlendi. Ayarların, PIN kilidin, yerel API anahtarın ve LGS Cephaneliği kartları ("Yeni" durumunda) korundu.'
+      'Tüm deneme/örnek kayıtlar temizlendi. Ayarların, serbest zaman şablonun, PIN kilidin, yerel API anahtarın ve LGS Cephaneliği kartları ("Yeni" durumunda) korundu.'
     );
   };
 
@@ -1235,6 +1367,291 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* 3a. Dynamic Weekly Free-Time Template & Percentage Density Thresholds (Coach PIN Protected) */}
+      <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <CalendarClock className="w-5 h-5 text-accent shrink-0" />
+              <h2 className="text-lg font-bold text-primary">
+                Günlük Serbest Zaman ve Yoğunluk Eşikleri
+              </h2>
+              {!isCoach && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-surface-muted text-muted border border-subtle">
+                  <Lock className="w-3 h-3" />
+                  <span>Ebeveyn PIN Korumalı</span>
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-muted mt-1">
+              Her günün okul dışı serbest çalışma/dinlenme kapasitesini belirleyin. Planlı çalışma + 10 dk geçiş araları bu süreye bölünerek günlük yoğunluk yüzdesi canlı hesaplanır.
+            </p>
+            <p className="text-xs text-secondary mt-1">
+              Özel tarih belirlenmemiş tüm geçmiş ve gelecek haftalar bu şablonu kullanır.
+            </p>
+          </div>
+          {isCoach && (
+            <button
+              type="button"
+              onClick={handleResetWeeklyFreeTemplate}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Şablonu Varsayılana Dön</span>
+            </button>
+          )}
+        </div>
+
+        {/* 7-Day Free-Time Template */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-primary">
+              Haftalık Varsayılan Serbest Zaman Şablonu
+            </h3>
+            <span className="px-3 py-1 rounded-lg bg-accent-soft text-accent text-xs sm:text-sm font-bold font-mono tabular-nums">
+              Haftalık toplam: {formatMinutesReadable(weeklyFreeTimeTotalMin)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {DAYS_OF_WEEK.map((day) => {
+              const mins = effectiveFreeTemplate[day];
+              const isWeekend = day === 'Cumartesi' || day === 'Pazar';
+              return (
+                <div
+                  key={day}
+                  className="rounded-xl border border-subtle bg-canvas p-3.5 space-y-2.5 min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-sm font-bold text-primary">{day}</span>
+                      <span className="ml-1.5 text-[11px] font-medium text-muted">
+                        ({DAY_SHORT_LABELS[day]}{isWeekend ? ' · Hafta sonu' : ''})
+                      </span>
+                    </div>
+                    <span className="text-sm font-bold font-mono tabular-nums text-accent shrink-0">
+                      {mins === 0 ? 'Mola (0)' : formatMinutesReadable(mins)}
+                    </span>
+                  </div>
+
+                  {isCoach ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleTemplateDayFreeTimeChange(day, mins - 30)}
+                          disabled={mins <= 0}
+                          aria-label={`${day} serbest zamanı 30 dk azalt`}
+                          className="min-h-[38px] flex-1 px-2 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-40 inline-flex items-center justify-center gap-1 text-xs font-semibold"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                          <span>30 dk</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTemplateDayFreeTimeChange(day, mins + 30)}
+                          disabled={mins >= 720}
+                          aria-label={`${day} serbest zamanı 30 dk artır`}
+                          className="min-h-[38px] flex-1 px-2 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-40 inline-flex items-center justify-center gap-1 text-xs font-semibold"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>30 dk</span>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {[0, 120, 180, 240, 300, 360, 480, 600].map((chipMin) => {
+                          const active = mins === chipMin;
+                          return (
+                            <button
+                              key={chipMin}
+                              type="button"
+                              onClick={() => handleTemplateDayFreeTimeChange(day, chipMin)}
+                              className={`min-h-[30px] px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono tabular-nums transition-colors ${
+                                active
+                                  ? 'bg-accent text-accent-fg border-accent'
+                                  : 'bg-surface text-secondary border-subtle hover:text-primary hover:bg-surface-hover'
+                              }`}
+                            >
+                              {chipMin === 0 ? '0' : `${chipMin / 60}sa`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs text-muted">
+                      Günlük serbest kapasite (salt okunur)
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Percentage Density Thresholds */}
+        <div className="pt-4 border-t border-subtle space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-primary">
+                Yüzdesel Yoğunluk Eşikleri (%)
+              </h3>
+              <p className="text-xs sm:text-sm text-muted mt-0.5">
+                Planlı yükün günlük serbest zamana oranına göre renk ve geri bildirim bantları (0 &lt; Rahat &lt; Dengeli &lt; Yoğun ≤ 100).
+              </p>
+            </div>
+            {isCoach && (
+              <button
+                type="button"
+                onClick={handleResetDensityPctThresholds}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-accent/40 bg-accent-soft text-accent text-xs sm:text-sm font-semibold hover:opacity-90 whitespace-nowrap"
+              >
+                Varsayılan (%30 / %55 / %75)
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <div>
+              <label
+                htmlFor="density-pct-relaxed-input"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Rahat ≤ %
+              </label>
+              <input
+                id="density-pct-relaxed-input"
+                type="text"
+                inputMode="numeric"
+                disabled={!isCoach}
+                value={relaxedPctDraft}
+                onChange={(e) => {
+                  setRelaxedPctDraft(e.target.value);
+                  setDensityPctError(null);
+                }}
+                className="w-full min-h-[42px] px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60 disabled:cursor-not-allowed"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="density-pct-balanced-input"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Dengeli ≤ %
+              </label>
+              <input
+                id="density-pct-balanced-input"
+                type="text"
+                inputMode="numeric"
+                disabled={!isCoach}
+                value={balancedPctDraft}
+                onChange={(e) => {
+                  setBalancedPctDraft(e.target.value);
+                  setDensityPctError(null);
+                }}
+                className="w-full min-h-[42px] px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60 disabled:cursor-not-allowed"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="density-pct-busy-input"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Yoğun ≤ %
+              </label>
+              <input
+                id="density-pct-busy-input"
+                type="text"
+                inputMode="numeric"
+                disabled={!isCoach}
+                value={busyPctDraft}
+                onChange={(e) => {
+                  setBusyPctDraft(e.target.value);
+                  setDensityPctError(null);
+                }}
+                className="w-full min-h-[42px] px-3 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary disabled:opacity-60 disabled:cursor-not-allowed"
+              />
+            </div>
+
+            <div>
+              {isCoach ? (
+                <button
+                  type="button"
+                  onClick={handleSaveDensityPctThresholds}
+                  className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  Yüzde Eşiklerini Kaydet
+                </button>
+              ) : (
+                <div className="text-xs text-muted py-2">
+                  Değiştirmek için Ebeveyn/Koç kilidini açın.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {densityPctError && (
+            <div
+              className="px-3.5 py-2.5 rounded-lg border text-sm font-medium flex items-center gap-2"
+              style={{
+                backgroundColor: 'var(--danger-soft)',
+                borderColor: 'var(--danger)',
+                color: 'var(--danger)',
+              }}
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{densityPctError}</span>
+            </div>
+          )}
+
+          {/* Colored 6-band Preview (Theme-Safe across all 8 themes) */}
+          <div className="rounded-xl bg-canvas border border-subtle p-3.5 flex flex-wrap items-center gap-2">
+            {(
+              [
+                { level: 'empty' as const, label: 'Boş %0' },
+                {
+                  level: 'relaxed' as const,
+                  label: `Rahat %1–${parsedDensityPctPreview.relaxedMaxPct}`,
+                },
+                {
+                  level: 'balanced' as const,
+                  label: `Dengeli %${parsedDensityPctPreview.relaxedMaxPct + 1}–${parsedDensityPctPreview.balancedMaxPct}`,
+                },
+                {
+                  level: 'busy' as const,
+                  label: `Yoğun %${parsedDensityPctPreview.balancedMaxPct + 1}–${parsedDensityPctPreview.busyMaxPct}`,
+                },
+                {
+                  level: 'very_busy' as const,
+                  label:
+                    parsedDensityPctPreview.busyMaxPct < 100
+                      ? `Çok Yoğun %${parsedDensityPctPreview.busyMaxPct + 1}–100`
+                      : 'Çok Yoğun %100',
+                },
+                { level: 'exceeded' as const, label: 'Aşıldı >%100' },
+              ]
+            ).map((band) => {
+              const st = getDensityVisualStyle(band.level, data.settings.theme);
+              return (
+                <span
+                  key={band.level}
+                  className="px-2.5 py-1 rounded-md border text-xs font-semibold font-mono tabular-nums"
+                  style={{
+                    backgroundColor: st.bg,
+                    borderColor: st.border,
+                    color: st.text,
+                  }}
+                >
+                  {band.label}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      </section>
 
       {/* 3b. Daily Capacity Thresholds (Rahat / Dengeli / Yoğun — Coach PIN Protected) */}
       <section className="bg-surface border border-subtle rounded-xl p-6 space-y-4">

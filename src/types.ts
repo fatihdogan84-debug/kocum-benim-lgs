@@ -260,6 +260,29 @@ export interface CapacityThresholds {
   dengeliMaxMin: number;
 }
 
+export type DailyFreeTimeTag =
+  | 'okul_gunu'
+  | 'okul_yok'
+  | 'sinav_haftasi'
+  | 'etkinlik'
+  | 'mola'
+  | 'ozel';
+
+export interface DailyFreeTimeOverride {
+  minutes: number;
+  tag?: DailyFreeTimeTag;
+  note?: string; // max 100 chars
+  updatedAt?: string;
+}
+
+export type WeeklyFreeTimeTemplate = Record<DayOfWeekKey, number>;
+
+export interface DensityPercentThresholds {
+  relaxedMaxPct: number;
+  balancedMaxPct: number;
+  busyMaxPct: number;
+}
+
 export interface AppSettings {
   theme: ThemeId;
   lgsDate: string; // 2028-06-11
@@ -395,6 +418,9 @@ export interface AppData {
   restDays: string[]; // YYYY-MM-DD dates marked as Rest / Recovery Day
   weeklyRestDayKeys: DayOfWeekKey[]; // Selected rest day(s) weekly template
   restDayExclusions?: string[]; // Optional YYYY-MM-DD explicit overrides turning off weekly template on specific dates
+  weeklyFreeTimeTemplate?: Partial<Record<DayOfWeekKey, number>>; // Optional default daily free time in minutes (Pazartesi–Pazar)
+  dailyFreeTimeOverrides?: Record<string, DailyFreeTimeOverride>; // Optional YYYY-MM-DD date-specific free time overrides (only diffs from template)
+  densityPercentThresholds?: DensityPercentThresholds; // Optional percentage thresholds (defaults 30 / 55 / 75)
   writtenExams: WrittenExam[];
   mockExams: MockExam[];
   dailyCheckIns: Record<string, DailyCheckIn>;

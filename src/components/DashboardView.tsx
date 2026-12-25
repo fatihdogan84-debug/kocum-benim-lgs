@@ -52,13 +52,17 @@ import {
   calculateMockSummary,
   calculateWeeklyStreak,
   daysBetweenISO,
+  formatDensityPct,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishDate,
   formatTurkishShortDate,
   getActiveSeasonInfo,
   getBackupReminderStatus,
+  getDailyFreeTimeTagLabel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getDensityVisualStyle,
   getExamPrepProgress,
   getExamTypeLabel,
   getSubjectTargetPace,
@@ -1115,6 +1119,89 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Today's Free-Time & Percentage Density Strip (Visible in BOTH Student & Coach modes; read-only in Student mode) */}
+      {(() => {
+        const todayStyle = getDensityVisualStyle(todayLoad.densityLevel, data.settings.theme);
+        const todayBarPct =
+          todayLoad.utilizationPct === null
+            ? 100
+            : Math.min(100, Math.max(0, Math.round(todayLoad.utilizationPct)));
+        const todayTagLabel = todayLoad.overrideTag
+          ? getDailyFreeTimeTagLabel(todayLoad.overrideTag, false)
+          : '';
+        return (
+          <section
+            className="rounded-xl border p-4 space-y-2.5"
+            style={{
+              backgroundColor: todayStyle.bg,
+              borderColor: todayStyle.border,
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-bold font-mono tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: todayStyle.border,
+                    color: todayStyle.text,
+                  }}
+                >
+                  <Gauge className="w-4 h-4 shrink-0" />
+                  <span>Bugün: {formatDensityPct(todayLoad.utilizationPct)}</span>
+                  <span>·</span>
+                  <span className="font-sans">{todayLoad.densityLabel}</span>
+                </span>
+                {todayLoad.isOverride && todayTagLabel && (
+                  <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-surface text-accent border border-subtle">
+                    {todayTagLabel}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-mono tabular-nums">
+                <span className="text-primary font-semibold">
+                  Planlı: {Math.round(todayLoad.totalPlannedMinutes)} dk /{' '}
+                  {todayLoad.freeTimeMinutes === 0
+                    ? '0 dk (Mola)'
+                    : formatMinutesReadable(todayLoad.freeTimeMinutes)}
+                </span>
+                {isCoach && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('planner')}
+                    className="font-sans text-xs font-semibold text-accent hover:underline whitespace-nowrap"
+                  >
+                    Planda Düzenle →
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${todayBarPct}%`,
+                  backgroundColor: todayStyle.bar,
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+              <span className="font-medium" style={{ color: todayStyle.text }}>
+                {todayLoad.feedbackText}
+              </span>
+              {todayLoad.breakMinutes > 0 && (
+                <span className="text-xs font-mono tabular-nums text-secondary">
+                  ({Math.round(todayLoad.studyMinutes)} dk çalışma + {todayLoad.breakMinutes} dk ara)
+                </span>
+              )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* STUDENT MODE TOP HERO: "Bugün Seni Bekleyenler" + "Günün Okuma Hedefi" */}
       {!isCoach && (

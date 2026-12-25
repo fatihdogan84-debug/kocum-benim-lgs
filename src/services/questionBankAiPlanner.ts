@@ -10,10 +10,11 @@ import {
   DayCapacityLevel,
   DayLoadSummary,
   daysBetweenISO,
+  DensityEvaluation,
+  evaluateDayDensity,
   getCurrentWeekDays,
   getDayCapacityLevel,
   getDayLoadSummary,
-  getDayOfWeekKey,
   getEffectiveCapacityThresholds,
   getTodayISO,
 } from '../utils/calculations';
@@ -47,6 +48,10 @@ export interface QuestionBankAiDayPromptItem {
   untimedTaskCount: number;
   currentLevel: 'Rahat' | 'Dengeli' | 'Yoğun';
   targetCeilingMin: number;
+  // Strictly numerical planning capacity fields (NEVER personal notes)
+  freeTimeMinutes: number;
+  remainingFreeMinutes: number;
+  utilizationPct: number | null;
 }
 
 export interface QuestionBankAiDraftItem {
@@ -81,6 +86,7 @@ export interface SimulatedDraftDayLoad {
   afterLevel: DayCapacityLevel;
   afterLabel: 'Rahat' | 'Dengeli' | 'Yoğun';
   afterPctOfDailyTarget: number;
+  afterDensity: DensityEvaluation;
   exceedsDengeli: boolean;
   hasRestDayAdditions: boolean;
 }
@@ -279,6 +285,17 @@ export function buildAiSevenDayPromptSummary(params: {
       archivedSet,
       todayISO,
     });
+    const pctCapRatio =
+      targetIntensity === 'rahat'
+        ? load.densityThresholds.relaxedMaxPct / 100
+        : load.densityThresholds.balancedMaxPct / 100;
+    const freeBasedCeiling =
+      load.freeTimeMinutes > 0
+        ? Math.max(15, Math.round(load.freeTimeMinutes * pctCapRatio))
+        : 0;
+    const effectiveCeiling =
+      load.freeTimeMinutes > 0 ? Math.min(freeBasedCeiling, Math.max(targetCeilingMin, freeBasedCeiling)) : 0;
+
     return {
       date: dateISO,
       gunAdi: load.dayKey,
@@ -286,7 +303,10 @@ export function buildAiSevenDayPromptSummary(params: {
       currentMinutes: Math.round(load.totalMinutes * 10) / 10,
       untimedTaskCount: load.untimedPlannerTaskCount,
       currentLevel: load.capacityLabel,
-      targetCeilingMin,
+      targetCeilingMin: effectiveCeiling,
+      freeTimeMinutes: load.freeTimeMinutes,
+      remainingFreeMinutes: load.remainingFreeMinutes,
+      utilizationPct: load.utilizationPct,
     };
   });
 }
@@ -482,6 +502,11 @@ export function simulateDraftSevenDayLoads(params: {
       beforeLoad.dailyTargetMinutes > 0
         ? Math.round((afterMinutes / beforeLoad.dailyTargetMinutes) * 100)
         : 0;
+    const afterDensity = evaluateDayDensity(
+      afterMinutes,
+      beforeLoad.freeTimeMinutes,
+      beforeLoad.densityThresholds
+    );
 
     return {
       dateISO,
@@ -496,7 +521,12 @@ export function simulateDraftSevenDayLoads(params: {
       afterLevel: afterCap.level,
       afterLabel: afterCap.label,
       afterPctOfDailyTarget,
-      exceedsDengeli: afterCap.level === 'yogun',
+      afterDensity,
+      exceedsDengeli:
+        afterDensity.densityLevel === 'busy' ||
+        afterDensity.densityLevel === 'very_busy' ||
+        afterDensity.densityLevel === 'exceeded' ||
+        afterDensity.densityLevel === 'rest_load',
       hasRestDayAdditions: beforeLoad.isRest && addedTestCount > 0,
     };
   });

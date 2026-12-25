@@ -2,7 +2,10 @@ import {
   AppData,
   AppSettings,
   CapacityThresholds,
+  DailyFreeTimeOverride,
+  DailyFreeTimeTag,
   DayOfWeekKey,
+  DensityPercentThresholds,
   ErrorRootCause,
   MockBranch,
   MockBranchResult,
@@ -15,7 +18,9 @@ import {
   Season,
   StudyLog,
   Subject,
+  ThemeId,
   TieredExamPriority,
+  WeeklyFreeTimeTemplate,
   WrongReview,
   WrittenExam,
 } from '../types';
@@ -198,6 +203,42 @@ export const DEFAULT_CAPACITY_THRESHOLDS: CapacityThresholds = {
   rahatMaxMin: 50,
   dengeliMaxMin: 80,
 };
+
+export const DEFAULT_WEEKLY_FREE_TIME_TEMPLATE: WeeklyFreeTimeTemplate = {
+  Pazartesi: 240,
+  Salı: 240,
+  Çarşamba: 240,
+  Perşembe: 240,
+  Cuma: 240,
+  Cumartesi: 480,
+  Pazar: 480,
+};
+
+export const DEFAULT_DENSITY_PERCENT_THRESHOLDS: DensityPercentThresholds = {
+  relaxedMaxPct: 30,
+  balancedMaxPct: 55,
+  busyMaxPct: 75,
+};
+
+export const DAILY_FREE_TIME_TAGS: Array<{
+  id: DailyFreeTimeTag;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: 'okul_gunu', label: 'Okul Günü', shortLabel: 'Okul Günü' },
+  { id: 'okul_yok', label: 'Okul Yok / Tatil', shortLabel: 'Okul Yok' },
+  { id: 'sinav_haftasi', label: 'Yazılı Haftası', shortLabel: 'Yazılı Haftası' },
+  { id: 'etkinlik', label: 'Etkinlik', shortLabel: 'Etkinlik' },
+  { id: 'mola', label: 'Mola', shortLabel: 'Mola' },
+  { id: 'ozel', label: 'Özel', shortLabel: 'Özel' },
+];
+
+export function getDailyFreeTimeTagLabel(tag?: DailyFreeTimeTag, short = false): string {
+  if (!tag) return '';
+  const found = DAILY_FREE_TIME_TAGS.find((t) => t.id === tag);
+  if (!found) return '';
+  return short ? found.shortLabel : found.label;
+}
 
 export function getSubjectTargetPace(
   subject: Subject,
@@ -1684,6 +1725,33 @@ export function formatMinutesReadable(minutes: number): string {
 
 export type DayCapacityLevel = 'rahat' | 'dengeli' | 'yogun';
 
+export type DensityLevel =
+  | 'rest'
+  | 'rest_load'
+  | 'empty'
+  | 'relaxed'
+  | 'balanced'
+  | 'busy'
+  | 'very_busy'
+  | 'exceeded';
+
+export interface DensityEvaluation {
+  utilizationPct: number | null;
+  densityLevel: DensityLevel;
+  densityLabel: string;
+  feedbackText: string;
+  remainingFreeMinutes: number;
+  thresholds: DensityPercentThresholds;
+}
+
+export interface DayFreeTimeResolution {
+  freeTimeMinutes: number;
+  isOverride: boolean;
+  isRestDay: boolean;
+  overrideTag?: DailyFreeTimeTag;
+  overrideNote?: string;
+}
+
 export interface DayLoadTestMeta {
   book: QuestionBankBook;
   unitName: string;
@@ -1709,6 +1777,434 @@ export interface DayLoadSummary {
   capacityLabel: 'Rahat' | 'Dengeli' | 'Yoğun';
   dailyTargetMinutes: number;
   thresholds: CapacityThresholds;
+  // Dynamic free-time & percentage density fields (planning-only; NEVER added to actual study stats)
+  freeTimeMinutes: number;
+  remainingFreeMinutes: number;
+  isOverride: boolean;
+  overrideTag?: DailyFreeTimeTag;
+  overrideNote?: string;
+  utilizationPct: number | null;
+  densityLevel: DensityLevel;
+  densityLabel: string;
+  feedbackText: string;
+  densityThresholds: DensityPercentThresholds;
+}
+
+export function getEffectiveWeeklyFreeTimeTemplate(
+  data?: Pick<AppData, 'weeklyFreeTimeTemplate'>
+): WeeklyFreeTimeTemplate {
+  const raw = data?.weeklyFreeTimeTemplate;
+  const result = { ...DEFAULT_WEEKLY_FREE_TIME_TEMPLATE };
+  if (!raw || typeof raw !== 'object') return result;
+  for (const day of DAYS_OF_WEEK) {
+    const val = raw[day];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 840) {
+      result[day] = Math.round(val);
+    }
+  }
+  return result;
+}
+
+export function validateDensityPercentThresholds(
+  raw: Partial<DensityPercentThresholds>
+): { ok: true; value: DensityPercentThresholds } | { ok: false; error: string } {
+  const r = Number(raw.relaxedMaxPct);
+  const b = Number(raw.balancedMaxPct);
+  const y = Number(raw.busyMaxPct);
+  if (!Number.isFinite(r) || !Number.isFinite(b) || !Number.isFinite(y)) {
+    return { ok: false, error: 'Lütfen tüm yüzdesel eşikler için geçerli tam sayı girin.' };
+  }
+  const relaxedMaxPct = Math.round(r);
+  const balancedMaxPct = Math.round(b);
+  const busyMaxPct = Math.round(y);
+  if (relaxedMaxPct <= 0) {
+    return { ok: false, error: 'Rahat üst sınırı %0’dan büyük olmalıdır.' };
+  }
+  if (relaxedMaxPct >= balancedMaxPct) {
+    return { ok: false, error: 'Rahat üst sınırı, Dengeli üst sınırından küçük olmalıdır.' };
+  }
+  if (balancedMaxPct >= busyMaxPct) {
+    return { ok: false, error: 'Dengeli üst sınırı, Yoğun üst sınırından küçük olmalıdır.' };
+  }
+  if (busyMaxPct > 100) {
+    return { ok: false, error: 'Yoğun üst sınırı en fazla %100 olabilir.' };
+  }
+  return { ok: true, value: { relaxedMaxPct, balancedMaxPct, busyMaxPct } };
+}
+
+export function getEffectiveDensityPercentThresholds(
+  data?: Pick<AppData, 'densityPercentThresholds'>
+): DensityPercentThresholds {
+  const raw = data?.densityPercentThresholds;
+  if (!raw) return { ...DEFAULT_DENSITY_PERCENT_THRESHOLDS };
+  const check = validateDensityPercentThresholds(raw);
+  return check.ok ? check.value : { ...DEFAULT_DENSITY_PERCENT_THRESHOLDS };
+}
+
+/**
+ * Resolves effective daily free time (in minutes) for any YYYY-MM-DD date:
+ * 1) Explicit `dailyFreeTimeOverrides[dateISO]` wins.
+ * 2) Otherwise, if marked as Rest / Recovery Day -> 0 dk (`isRestDay = true`).
+ * 3) Otherwise -> `weeklyFreeTimeTemplate[dayKey]`.
+ */
+export function resolveDayFreeTime(
+  data: Pick<
+    AppData,
+    'weeklyFreeTimeTemplate' | 'dailyFreeTimeOverrides' | 'restDays' | 'weeklyRestDayKeys' | 'restDayExclusions'
+  >,
+  dateISO: string,
+  dayKey?: DayOfWeekKey,
+  currentWeekDateSet?: Set<string>
+): DayFreeTimeResolution {
+  const resolvedDayKey = dayKey || getDayOfWeekKey(dateISO);
+  const override = data.dailyFreeTimeOverrides?.[dateISO];
+  if (
+    override &&
+    typeof override.minutes === 'number' &&
+    Number.isFinite(override.minutes) &&
+    override.minutes >= 0
+  ) {
+    const mins = Math.min(840, Math.max(0, Math.round(override.minutes)));
+    return {
+      freeTimeMinutes: mins,
+      isOverride: true,
+      isRestDay: mins === 0 || override.tag === 'mola',
+      ...(override.tag ? { overrideTag: override.tag } : {}),
+      ...(override.note && override.note.trim() ? { overrideNote: override.note.trim() } : {}),
+    };
+  }
+
+  const isRest = isDateMarkedRest(data, dateISO, resolvedDayKey, currentWeekDateSet);
+  if (isRest) {
+    return {
+      freeTimeMinutes: 0,
+      isOverride: false,
+      isRestDay: true,
+    };
+  }
+
+  const template = getEffectiveWeeklyFreeTimeTemplate(data);
+  return {
+    freeTimeMinutes: template[resolvedDayKey],
+    isOverride: false,
+    isRestDay: template[resolvedDayKey] === 0,
+  };
+}
+
+export function formatDensityPct(utilizationPct: number | null): string {
+  if (utilizationPct === null) return 'Mola';
+  if (Number.isInteger(utilizationPct)) {
+    return `%${formatTRNumber(utilizationPct, 0)}`;
+  }
+  return `%${formatTRNumber(utilizationPct, 1)}`;
+}
+
+/**
+ * Single-source percentage density evaluator for any planned load against free time.
+ */
+export function evaluateDayDensity(
+  totalPlannedMinutes: number,
+  freeTimeMinutes: number,
+  thresholdsInput?: DensityPercentThresholds
+): DensityEvaluation {
+  const thresholds = thresholdsInput
+    ? validateDensityPercentThresholds(thresholdsInput).ok
+      ? thresholdsInput
+      : { ...DEFAULT_DENSITY_PERCENT_THRESHOLDS }
+    : { ...DEFAULT_DENSITY_PERCENT_THRESHOLDS };
+
+  const safePlanned = Math.max(0, Math.round(Number.isFinite(totalPlannedMinutes) ? totalPlannedMinutes : 0));
+  const safeFree = Math.max(0, Math.round(Number.isFinite(freeTimeMinutes) ? freeTimeMinutes : 0));
+  const remainingFreeMinutes = safeFree - safePlanned;
+
+  if (safeFree === 0) {
+    if (safePlanned === 0) {
+      return {
+        utilizationPct: 0,
+        densityLevel: 'rest',
+        densityLabel: 'Mola / Dinlenme',
+        feedbackText: 'Bugün dinlenme günü olarak ayrılmış.',
+        remainingFreeMinutes: 0,
+        thresholds,
+      };
+    }
+    return {
+      utilizationPct: null,
+      densityLevel: 'rest_load',
+      densityLabel: 'Mola Gününde Yük',
+      feedbackText: `0 dk serbest zaman (Mola) olan güne ${safePlanned} dk görev atanmış; başka güne veya havuza taşıyabilirsiniz.`,
+      remainingFreeMinutes,
+      thresholds,
+    };
+  }
+
+  const rawPct = (safePlanned / safeFree) * 100;
+  const utilizationPct =
+    safePlanned === 0
+      ? 0
+      : rawPct < 1
+        ? Math.max(0.1, Math.round(rawPct * 10) / 10)
+        : Math.round(rawPct);
+
+  if (safePlanned === 0) {
+    return {
+      utilizationPct: 0,
+      densityLevel: 'empty',
+      densityLabel: 'Boş',
+      feedbackText: `Planlı görev yok · ${formatMinutesReadable(safeFree)} serbest zaman mevcut.`,
+      remainingFreeMinutes: safeFree,
+      thresholds,
+    };
+  }
+
+  if (rawPct <= thresholds.relaxedMaxPct) {
+    return {
+      utilizationPct,
+      densityLevel: 'relaxed',
+      densityLabel: 'Rahat',
+      feedbackText: `Hafif tempo · ${formatMinutesReadable(remainingFreeMinutes)} dinlenme/boş zaman kalıyor.`,
+      remainingFreeMinutes,
+      thresholds,
+    };
+  }
+
+  if (rawPct <= thresholds.balancedMaxPct) {
+    return {
+      utilizationPct,
+      densityLevel: 'balanced',
+      densityLabel: 'Dengeli',
+      feedbackText: `İdeal denge · ${formatMinutesReadable(remainingFreeMinutes)} serbest zaman kalıyor.`,
+      remainingFreeMinutes,
+      thresholds,
+    };
+  }
+
+  if (rawPct <= thresholds.busyMaxPct) {
+    return {
+      utilizationPct,
+      densityLevel: 'busy',
+      densityLabel: 'Yoğun',
+      feedbackText: `Sıkışık gün · Sadece ${formatMinutesReadable(remainingFreeMinutes)} boş zaman kalıyor; ek görev önerilmez.`,
+      remainingFreeMinutes,
+      thresholds,
+    };
+  }
+
+  if (rawPct <= 100) {
+    return {
+      utilizationPct,
+      densityLevel: 'very_busy',
+      densityLabel: 'Çok Yoğun',
+      feedbackText: 'Dinlenme payı kritik · Bir görevi başka güne veya havuza kaydırmayı düşünün.',
+      remainingFreeMinutes,
+      thresholds,
+    };
+  }
+
+  const overflowMin = Math.max(1, safePlanned - safeFree);
+  return {
+    utilizationPct,
+    densityLevel: 'exceeded',
+    densityLabel: 'Serbest Zaman Aşıldı',
+    feedbackText: `Tanımlanan serbest zaman ${overflowMin} dk aşıldı · Görev azaltın veya serbest zamanı artırın.`,
+    remainingFreeMinutes,
+    thresholds,
+  };
+}
+
+export function isDarkThemeId(theme?: ThemeId): boolean {
+  return theme === 'deep-space' || theme === 'cyber-night';
+}
+
+export function getDensityVisualStyle(
+  level: DensityLevel,
+  theme?: ThemeId
+): { bg: string; text: string; border: string; bar: string } {
+  const dark = isDarkThemeId(theme);
+  switch (level) {
+    case 'empty':
+      return {
+        bg: 'var(--bg-surface-muted)',
+        text: 'var(--text-secondary)',
+        border: 'var(--border-subtle)',
+        bar: 'var(--border-strong)',
+      };
+    case 'rest':
+      return {
+        bg: 'var(--info-soft)',
+        text: 'var(--info)',
+        border: 'var(--info)',
+        bar: 'var(--info)',
+      };
+    case 'relaxed':
+      return {
+        bg: 'var(--success-soft)',
+        text: 'var(--success)',
+        border: 'var(--success)',
+        bar: 'var(--success)',
+      };
+    case 'balanced':
+      return {
+        bg: 'var(--accent-soft)',
+        text: 'var(--accent-text)',
+        border: 'var(--accent)',
+        bar: 'var(--accent)',
+      };
+    case 'busy':
+      return {
+        bg: 'var(--warning-soft)',
+        text: 'var(--warning)',
+        border: 'var(--warning)',
+        bar: 'var(--warning)',
+      };
+    case 'very_busy':
+      return {
+        bg: dark ? 'rgba(249, 115, 22, 0.18)' : '#fff7ed',
+        text: dark ? '#fdba74' : '#c2410c',
+        border: dark ? '#fb923c' : '#ea580c',
+        bar: dark ? '#fb923c' : '#ea580c',
+      };
+    case 'exceeded':
+    case 'rest_load':
+      return {
+        bg: dark ? 'rgba(244, 63, 94, 0.2)' : '#fff1f2',
+        text: dark ? '#fda4af' : '#be123c',
+        border: dark ? '#fb7185' : '#e11d48',
+        bar: dark ? '#fb7185' : '#e11d48',
+      };
+  }
+}
+
+export function setDailyFreeTimeOverrideInAppData(
+  prev: AppData,
+  dateISO: string,
+  payload: { minutes: number; tag?: DailyFreeTimeTag; note?: string }
+): AppData {
+  const safeMinutes = Math.min(840, Math.max(0, Math.round(Number(payload.minutes) || 0)));
+  const cleanNote = (payload.note || '').trim().slice(0, 100);
+  const tag = payload.tag;
+
+  const dayKey = getDayOfWeekKey(dateISO);
+  const template = getEffectiveWeeklyFreeTimeTemplate(prev);
+  const isRest = isDateMarkedRest(prev, dateISO, dayKey);
+  const baselineMinutes = isRest ? 0 : template[dayKey];
+
+  const existing = { ...(prev.dailyFreeTimeOverrides || {}) };
+  // Keep Firestore doc compact: if identical to baseline with no tag & no note, remove override key
+  if (safeMinutes === baselineMinutes && !tag && !cleanNote) {
+    delete existing[dateISO];
+    return {
+      ...prev,
+      dailyFreeTimeOverrides: existing,
+    };
+  }
+
+  const entry: DailyFreeTimeOverride = {
+    minutes: safeMinutes,
+    ...(tag ? { tag } : {}),
+    ...(cleanNote ? { note: cleanNote } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  existing[dateISO] = entry;
+  return {
+    ...prev,
+    dailyFreeTimeOverrides: existing,
+  };
+}
+
+export function clearDailyFreeTimeOverrideInAppData(
+  prev: AppData,
+  dateISO: string
+): AppData {
+  const existing = { ...(prev.dailyFreeTimeOverrides || {}) };
+  delete existing[dateISO];
+  return {
+    ...prev,
+    dailyFreeTimeOverrides: existing,
+  };
+}
+
+export function applyWeekFreeTimeOverrideInAppData(
+  prev: AppData,
+  weekDateISOs: string[],
+  payload: { minutes: number; tag?: DailyFreeTimeTag; note?: string }
+): AppData {
+  let next = prev;
+  for (const dateISO of weekDateISOs) {
+    next = setDailyFreeTimeOverrideInAppData(next, dateISO, payload);
+  }
+  return next;
+}
+
+export interface WeekDensitySummary {
+  totalPlannedMinutes: number;
+  totalStudyMinutes: number;
+  totalBreakMinutes: number;
+  totalFreeMinutes: number;
+  remainingFreeMinutes: number;
+  utilizationPct: number | null;
+  densityLevel: DensityLevel;
+  densityLabel: string;
+  busiestDay: DayLoadSummary | null;
+  lightestDay: DayLoadSummary | null;
+}
+
+export function computeWeekDensitySummary(
+  loads: DayLoadSummary[],
+  thresholds: DensityPercentThresholds
+): WeekDensitySummary {
+  let totalPlannedMinutes = 0;
+  let totalStudyMinutes = 0;
+  let totalBreakMinutes = 0;
+  let totalFreeMinutes = 0;
+
+  let busiestDay: DayLoadSummary | null = null;
+  let lightestDay: DayLoadSummary | null = null;
+
+  for (const l of loads) {
+    totalPlannedMinutes += l.totalPlannedMinutes;
+    totalStudyMinutes += l.studyMinutes;
+    totalBreakMinutes += l.breakMinutes;
+    totalFreeMinutes += l.freeTimeMinutes;
+
+    if (l.totalPlannedMinutes > 0) {
+      if (!busiestDay) {
+        busiestDay = l;
+      } else {
+        const curScore = l.utilizationPct === null ? 9999 : l.utilizationPct;
+        const bestScore = busiestDay.utilizationPct === null ? 9999 : busiestDay.utilizationPct;
+        if (
+          curScore > bestScore ||
+          (curScore === bestScore && l.totalPlannedMinutes > busiestDay.totalPlannedMinutes)
+        ) {
+          busiestDay = l;
+        }
+      }
+    }
+
+    if (l.freeTimeMinutes > 0) {
+      if (
+        !lightestDay ||
+        l.remainingFreeMinutes > lightestDay.remainingFreeMinutes
+      ) {
+        lightestDay = l;
+      }
+    }
+  }
+
+  const evalRes = evaluateDayDensity(totalPlannedMinutes, totalFreeMinutes, thresholds);
+  return {
+    totalPlannedMinutes: Math.round(totalPlannedMinutes),
+    totalStudyMinutes: Math.round(totalStudyMinutes),
+    totalBreakMinutes: Math.round(totalBreakMinutes),
+    totalFreeMinutes: Math.round(totalFreeMinutes),
+    remainingFreeMinutes: evalRes.remainingFreeMinutes,
+    utilizationPct: evalRes.utilizationPct,
+    densityLevel: evalRes.densityLevel,
+    densityLabel: evalRes.densityLabel,
+    busiestDay,
+    lightestDay,
+  };
 }
 
 /**
@@ -1897,6 +2393,15 @@ export function getDayLoadSummary(
     data.settings
   );
 
+  // Dynamic daily free-time & percentage density evaluation (planning-only)
+  const freeTimeInfo = resolveDayFreeTime(data, dateISO, dayKey, currentWeekDateSet);
+  const densityThresholds = getEffectiveDensityPercentThresholds(data);
+  const densityEval = evaluateDayDensity(
+    totalPlannedMinutes,
+    freeTimeInfo.freeTimeMinutes,
+    densityThresholds
+  );
+
   return {
     dateISO,
     dayKey,
@@ -1911,11 +2416,21 @@ export function getDayLoadSummary(
     breakMinutes,
     totalPlannedMinutes,
     totalMinutes,
-    isRest,
+    isRest: freeTimeInfo.isRestDay,
     capacityLevel,
     capacityLabel,
     dailyTargetMinutes,
     thresholds,
+    freeTimeMinutes: freeTimeInfo.freeTimeMinutes,
+    remainingFreeMinutes: densityEval.remainingFreeMinutes,
+    isOverride: freeTimeInfo.isOverride,
+    ...(freeTimeInfo.overrideTag ? { overrideTag: freeTimeInfo.overrideTag } : {}),
+    ...(freeTimeInfo.overrideNote ? { overrideNote: freeTimeInfo.overrideNote } : {}),
+    utilizationPct: densityEval.utilizationPct,
+    densityLevel: densityEval.densityLevel,
+    densityLabel: densityEval.densityLabel,
+    feedbackText: densityEval.feedbackText,
+    densityThresholds,
   };
 }
 

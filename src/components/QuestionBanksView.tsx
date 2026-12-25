@@ -68,15 +68,19 @@ import {
   addDaysISO,
   DAY_SHORT_LABELS,
   DayCapacityLevel,
+  formatDensityPct,
   formatMinutesReadable,
   formatTRNumber,
   formatTurkishShortDate,
   formatTurkishWeekRange,
   getCurrentWeekDays,
+  getDailyFreeTimeTagLabel,
   getDailyTargetMinutes,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getDensityVisualStyle,
   getEffectiveCapacityThresholds,
+  getEffectiveDensityPercentThresholds,
   getTodayISO,
   getWeekDaysForDate,
   SUBJECTS,
@@ -448,6 +452,10 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     () => getEffectiveCapacityThresholds(data.settings),
     [data.settings]
   );
+  const densityPercentThresholds = useMemo(
+    () => getEffectiveDensityPercentThresholds(data),
+    [data.densityPercentThresholds]
+  );
 
   const dayStripCards = useMemo(() => {
     const shiftedAnchorISO = addDaysISO(todayISO, dayStripWeekOffset * 7);
@@ -471,7 +479,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
           });
 
     return rawDays.map((d) => {
-      // Single-source daily load & capacity calculation (no hardcoded thresholds, no double counting)
+      // Single-source daily load & percentage density calculation (no double counting)
       const load = computeDailyLoadForDate(
         data,
         d.dateISO,
@@ -495,6 +503,14 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
         totalMinutes: load.totalMinutes,
         capacityLevel: load.capacityLevel,
         capacityLabel: load.capacityLabel,
+        freeTimeMinutes: load.freeTimeMinutes,
+        remainingFreeMinutes: load.remainingFreeMinutes,
+        isOverride: load.isOverride,
+        overrideTag: load.overrideTag,
+        utilizationPct: load.utilizationPct,
+        densityLevel: load.densityLevel,
+        densityLabel: load.densityLabel,
+        feedbackText: load.feedbackText,
       };
     });
   }, [
@@ -549,20 +565,38 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       .filter((m): m is QuestionBankTestMeta => Boolean(m));
     if (metas.length === 0) return;
 
-    const targetIsRest = selectedDayCard?.dateISO === targetDateISO && selectedDayCard.isRest;
-    if (targetIsRest) {
-      const simulated = syncAssignTestsInAppData(data, metas, targetDateISO);
-      const updatedLoad = getDayLoadSummary(simulated, targetDateISO, {
-        currentWeekDateSet,
-        testLookup,
-        archivedSet,
-        todayISO,
-      });
+    const beforeLoad = getDayLoadSummary(data, targetDateISO, {
+      currentWeekDateSet,
+      testLookup,
+      archivedSet,
+      todayISO,
+    });
+    const simulated = syncAssignTestsInAppData(data, metas, targetDateISO);
+    const updatedLoad = getDayLoadSummary(simulated, targetDateISO, {
+      currentWeekDateSet,
+      testLookup,
+      archivedSet,
+      todayISO,
+    });
+
+    const targetIsRest = beforeLoad.isRest || beforeLoad.freeTimeMinutes === 0;
+    const isHighDensity =
+      updatedLoad.densityLevel === 'busy' ||
+      updatedLoad.densityLevel === 'very_busy' ||
+      updatedLoad.densityLevel === 'exceeded' ||
+      updatedLoad.densityLevel === 'rest_load';
+
+    if (targetIsRest || isHighDensity) {
+      const remSuffix =
+        updatedLoad.remainingFreeMinutes >= 0
+          ? `Kalan: ${formatMinutesReadable(updatedLoad.remainingFreeMinutes)}`
+          : `Aşım: ${Math.abs(updatedLoad.remainingFreeMinutes)} dk`;
       triggerRestAssignToast(
-        `Mola/hafif güne atandı · Güncel yük: ${formatTRNumber(
-          Math.round(updatedLoad.totalMinutes),
-          0
-        )} dk`
+        `${formatTurkishShortDate(targetDateISO)} ${DAY_SHORT_LABELS[updatedLoad.dayKey]}: ${formatDensityPct(
+          beforeLoad.utilizationPct
+        )} ${beforeLoad.densityLabel} → ${formatDensityPct(updatedLoad.utilizationPct)} ${
+          updatedLoad.densityLabel
+        } (${remSuffix})`
       );
     }
 
@@ -2176,79 +2210,98 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
 
               <div className="text-[11px] font-mono text-muted flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>
-                  0–{capacityThresholds.rahatMaxMin} dk Rahat ·{' '}
-                  {capacityThresholds.rahatMaxMin + 1}–{capacityThresholds.dengeliMaxMin} dk
-                  Dengeli · {capacityThresholds.dengeliMaxMin + 1}+ dk Yoğun
+                  Rahat ≤%{densityPercentThresholds.relaxedMaxPct} · Dengeli ≤%
+                  {densityPercentThresholds.balancedMaxPct} · Yoğun ≤%
+                  {densityPercentThresholds.busyMaxPct} · Çok Yoğun &gt;%
+                  {densityPercentThresholds.busyMaxPct}
                 </span>
-                <span>· Kesikli kenarlık: Mola (Hafif Gün)</span>
+                <span>· Kesikli kenarlık: Mola / Dinlenme</span>
+                <span className="hidden xl:inline opacity-75">
+                  (Ref: {capacityThresholds.rahatMaxMin}/{capacityThresholds.dengeliMaxMin} dk)
+                </span>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                 {dayStripCards.map((card) => {
                   const selected = card.dateISO === selectedTargetDate;
+                  const dStyle = getDensityVisualStyle(card.densityLevel, data.settings.theme);
+                  const dBarPct =
+                    card.utilizationPct === null
+                      ? 100
+                      : Math.min(100, Math.max(0, Math.round(card.utilizationPct)));
+                  const tagShort = card.overrideTag
+                    ? getDailyFreeTimeTagLabel(card.overrideTag, true)
+                    : '';
                   return (
                     <button
                       key={card.dateISO}
                       type="button"
                       onClick={() => setSelectedTargetDate(card.dateISO)}
-                      className={`min-h-[76px] rounded-xl border p-2 text-left transition-all flex flex-col justify-between gap-1 ${renderCapacityStyles(
-                        card.capacityLevel,
-                        card.isRest,
-                        selected
-                      )}`}
+                      title={card.feedbackText}
+                      className={`min-h-[86px] rounded-xl border p-2 text-left transition-all flex flex-col justify-between gap-1 ${
+                        card.isRest ? 'border-dashed' : ''
+                      } ${selected ? 'ring-2 ring-[var(--accent)] shadow-xs' : 'hover:opacity-95'}`}
+                      style={{
+                        backgroundColor: dStyle.bg,
+                        borderColor: selected ? 'var(--accent)' : dStyle.border,
+                      }}
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-xs font-bold text-primary truncate">
                           {card.shortLabel}
                           {card.isToday ? ' · Bugün' : ''}
                         </span>
-                        {renderCapacityLabel(card.capacityLevel, card.capacityLabel)}
+                        <span
+                          className="text-[11px] font-mono tabular-nums font-bold shrink-0"
+                          style={{ color: dStyle.text }}
+                        >
+                          {formatDensityPct(card.utilizationPct)}
+                        </span>
                       </div>
 
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[11px] font-mono text-muted">
+                        <span className="text-[11px] font-mono text-muted truncate">
                           {formatTurkishShortDate(card.dateISO)}
                         </span>
-                        {card.isRest && (
-                          <span
-                            title="Mola (Hafif Gün)"
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface/80 border border-subtle text-[10px] font-semibold text-secondary whitespace-nowrap shrink-0"
-                          >
-                            <Coffee className="w-2.5 h-2.5 shrink-0" />
-                            <span>Hafif</span>
-                          </span>
-                        )}
+                        <span
+                          className="text-[10px] font-semibold truncate"
+                          style={{ color: dStyle.text }}
+                        >
+                          {card.densityLabel}
+                        </span>
                       </div>
 
-                      <div className="text-[11px] font-mono text-secondary leading-tight space-y-0.5">
-                        <div>
-                          {card.qbQuestionCount > 0 ? (
-                            <>
-                              <strong className="text-primary">{card.qbQuestionCount}</strong> soru
-                              {' · '}
-                              {formatTRNumber(card.qbEstMinutes, 1)} dk
-                            </>
-                          ) : (
-                            <span className="text-muted">0 soru</span>
+                      <div className="h-1.5 w-full rounded-full bg-surface/80 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${dBarPct}%`,
+                            backgroundColor: dStyle.bar,
+                          }}
+                        />
+                      </div>
+
+                      <div className="text-[10px] font-mono tabular-nums text-secondary leading-tight space-y-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate">
+                            {Math.round(card.totalPlannedMinutes)}/{card.freeTimeMinutes} dk
+                          </span>
+                          {card.isOverride && (
+                            <span className="px-1 py-0.2 rounded bg-surface/80 text-accent font-sans font-semibold text-[9px] truncate max-w-[56px]">
+                              {tagShort || 'Özel'}
+                            </span>
+                          )}
+                          {card.isRest && !card.isOverride && (
+                            <Coffee className="w-2.5 h-2.5 text-accent shrink-0" />
                           )}
                         </div>
-                        {(card.plannerTaskCount > 0 || card.untimedPlannerTaskCount > 0) && (
-                          <div className="text-[10px] text-muted truncate">
-                            Plan: {card.plannerTaskCount} görev
-                            {card.plannerMinutes > 0 ? ` (${card.plannerMinutes} dk)` : ''}
-                            {card.untimedPlannerTaskCount > 0
-                              ? ` · +${card.untimedPlannerTaskCount} süresiz`
-                              : ''}
-                          </div>
-                        )}
-                        {card.breakMinutes > 0 && (
-                          <div
-                            className="text-[10px] text-muted/90 truncate"
-                            title={`${Math.round(card.studyMinutes)} dk çalışma + ${card.breakMinutes} dk ara = ${Math.round(card.totalPlannedMinutes)} dk`}
-                          >
-                            {Math.round(card.studyMinutes)} dk + {card.breakMinutes} dk ara
-                          </div>
-                        )}
+                        <div className="text-[10px] text-muted truncate">
+                          {card.qbQuestionCount > 0
+                            ? `${card.qbQuestionCount} soru`
+                            : '0 soru'}
+                          {card.plannerTaskCount > 0 ? ` · ${card.plannerTaskCount} görev` : ''}
+                          {card.breakMinutes > 0 ? ` · +${card.breakMinutes} ara` : ''}
+                        </div>
                       </div>
                     </button>
                   );

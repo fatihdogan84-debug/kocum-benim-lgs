@@ -27,10 +27,12 @@ import {
 import {
   DAY_SHORT_LABELS,
   DayCapacityLevel,
+  formatDensityPct,
   formatTRNumber,
   formatTurkishShortDate,
   getDailyTargetMinutes,
   getDayOfWeekKey,
+  getDensityVisualStyle,
   getEffectiveCapacityThresholds,
   getSubjectBadgeStyle,
   getTodayISO,
@@ -903,74 +905,96 @@ export const QuestionBankAIPlannerPanel: React.FC<QuestionBankAIPlannerPanelProp
                   7 Günlük Yük Önizlemesi (Mevcut → Taslakla Birlikte)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
-                  {simulatedDayLoads.map((day) => (
-                    <div
-                      key={day.dateISO}
-                      className={`rounded-xl border p-2.5 flex flex-col justify-between gap-1.5 ${renderCapacityCardBorder(
-                        day.afterLevel,
-                        day.beforeLoad.isRest
-                      )}`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-primary truncate">
-                          {day.shortLabel}
-                          {day.isToday ? ' · Bugün' : ''}
-                        </span>
-                        <span
-                          className={`text-[11px] font-semibold shrink-0 ${renderCapacityBadgeStyle(
-                            day.afterLevel
-                          )}`}
-                        >
-                          {day.afterLabel}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[11px] font-mono text-muted">
-                          {formatTurkishShortDate(day.dateISO)}
-                        </span>
-                        {day.beforeLoad.isRest && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-surface/80 border border-subtle text-[10px] font-semibold text-secondary">
-                            <Coffee className="w-2.5 h-2.5" />
-                            <span>Hafif</span>
+                  {simulatedDayLoads.map((day) => {
+                    const dStyle = getDensityVisualStyle(
+                      day.afterDensity.densityLevel,
+                      data.settings.theme
+                    );
+                    return (
+                      <div
+                        key={day.dateISO}
+                        className={`rounded-xl border p-2.5 flex flex-col justify-between gap-1.5 ${
+                          day.beforeLoad.isRest ? 'border-dashed' : ''
+                        }`}
+                        style={{
+                          backgroundColor: dStyle.bg,
+                          borderColor: dStyle.border,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-primary truncate">
+                            {day.shortLabel}
+                            {day.isToday ? ' · Bugün' : ''}
                           </span>
-                        )}
-                      </div>
+                          <span
+                            className="text-[11px] font-mono tabular-nums font-bold shrink-0"
+                            style={{ color: dStyle.text }}
+                          >
+                            {formatDensityPct(day.afterDensity.utilizationPct)}
+                          </span>
+                        </div>
 
-                      <div className="text-[11px] font-mono tabular-nums text-primary leading-snug">
-                        <div>
-                          {formatTRNumber(Math.round(day.beforeLoad.totalMinutes), 0)} →{' '}
-                          <strong>{formatTRNumber(Math.round(day.afterMinutes), 0)} dk</strong>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-mono text-muted">
+                            {formatTurkishShortDate(day.dateISO)}
+                          </span>
+                          <span
+                            className="text-[10px] font-semibold truncate"
+                            style={{ color: dStyle.text }}
+                          >
+                            {day.afterDensity.densityLabel}
+                          </span>
                         </div>
-                        <div className="text-[10px] text-secondary">
-                          %{day.afterPctOfDailyTarget} hedef
-                          {day.addedTestCount > 0 ? ` · +${day.addedTestCount} test` : ''}
+
+                        <div className="text-[11px] font-mono tabular-nums text-primary leading-snug">
+                          <div>
+                            {formatTRNumber(Math.round(day.beforeLoad.totalMinutes), 0)} →{' '}
+                            <strong>{formatTRNumber(Math.round(day.afterMinutes), 0)} dk</strong>
+                            <span className="text-muted">/{day.beforeLoad.freeTimeMinutes}</span>
+                          </div>
+                          <div className="text-[10px] text-secondary">
+                            {day.addedTestCount > 0 ? `+${day.addedTestCount} test` : 'Ek test yok'}
+                            {day.beforeLoad.isRest ? ' · Mola' : ''}
+                          </div>
+                          {day.beforeLoad.untimedPlannerTaskCount > 0 && (
+                            <div className="text-[10px] text-muted">
+                              +{day.beforeLoad.untimedPlannerTaskCount} süresiz
+                            </div>
+                          )}
                         </div>
-                        {day.beforeLoad.untimedPlannerTaskCount > 0 && (
-                          <div className="text-[10px] text-muted">
-                            +{day.beforeLoad.untimedPlannerTaskCount} süresiz
+
+                        {(day.exceedsDengeli || day.hasRestDayAdditions) && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {day.exceedsDengeli && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: dStyle.border,
+                                  color: dStyle.text,
+                                }}
+                              >
+                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                <span>{day.afterDensity.densityLabel}</span>
+                              </span>
+                            )}
+                            {day.hasRestDayAdditions && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--warning-soft)',
+                                  color: 'var(--warning)',
+                                }}
+                              >
+                                <Coffee className="w-2.5 h-2.5 shrink-0" />
+                                <span>Mola</span>
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
-
-                      {(day.exceedsDengeli || day.hasRestDayAdditions) && (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {day.exceedsDengeli && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-semibold">
-                              <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                              <span>Yoğun</span>
-                            </span>
-                          )}
-                          {day.hasRestDayAdditions && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                              <Coffee className="w-2.5 h-2.5 shrink-0" />
-                              <span>Mola günü</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1043,7 +1067,8 @@ export const QuestionBankAIPlannerPanel: React.FC<QuestionBankAIPlannerPanelProp
                               <strong className="text-primary">
                                 {formatTRNumber(Math.round(sim.afterMinutes), 0)} dk
                               </strong>{' '}
-                              ({sim.afterLabel})
+                              ({formatDensityPct(sim.afterDensity.utilizationPct)} ·{' '}
+                              {sim.afterDensity.densityLabel})
                             </span>
                           )}
                         </div>

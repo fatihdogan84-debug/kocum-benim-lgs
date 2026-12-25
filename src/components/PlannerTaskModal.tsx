@@ -28,11 +28,15 @@ import {
 import {
   calculateMockSummary,
   computeInterTaskBreakMinutes,
+  evaluateDayDensity,
+  formatDensityPct,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishShortDate,
   getDayCapacityLevel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getDensityVisualStyle,
   getExamTypeLabel,
   isMockExamTask,
   resolvePlannerTaskDateISO,
@@ -469,12 +473,18 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     const projectedMinutes = Math.round(projectedStudyMinutes + projectedBreakMinutes);
     const addedMinutes = Math.max(0, projectedMinutes - Math.round(baseLoad.totalPlannedMinutes));
     const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
+    const projectedDensity = evaluateDayDensity(
+      projectedMinutes,
+      baseLoad.freeTimeMinutes,
+      baseLoad.densityThresholds
+    );
     return {
       baseLoad,
       projectedMinutes,
       projectedStudyMinutes,
       projectedBreakMinutes,
       projectedCap,
+      projectedDensity,
       addedMinutes,
     };
   }, [
@@ -903,26 +913,46 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   )}
                 </div>
 
-                {/* Non-blocking Mola / Capacity advisory */}
-                {activeDayLoadInfo &&
-                  (activeDayLoadInfo.baseLoad.isRest ||
-                    activeDayLoadInfo.projectedCap.level === 'yogun') && (
+                {/* Live non-blocking percentage density impact preview (skipped in Pool mode) */}
+                {activeDayLoadInfo && (() => {
+                  const pStyle = getDensityVisualStyle(
+                    activeDayLoadInfo.projectedDensity.densityLevel,
+                    data.settings.theme
+                  );
+                  const beforeStr = `${formatDensityPct(activeDayLoadInfo.baseLoad.utilizationPct)} ${activeDayLoadInfo.baseLoad.densityLabel}`;
+                  const afterStr = `${formatDensityPct(activeDayLoadInfo.projectedDensity.utilizationPct)} ${activeDayLoadInfo.projectedDensity.densityLabel}`;
+                  const remText =
+                    activeDayLoadInfo.projectedDensity.remainingFreeMinutes >= 0
+                      ? `Kalan: ${formatMinutesReadable(activeDayLoadInfo.projectedDensity.remainingFreeMinutes)}`
+                      : `Aşım: ${Math.abs(activeDayLoadInfo.projectedDensity.remainingFreeMinutes)} dk`;
+                  return (
                     <div
-                      className="px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2"
+                      className="px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm space-y-1"
                       style={{
-                        backgroundColor: 'var(--warning-soft)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--warning)',
+                        backgroundColor: pStyle.bg,
+                        borderColor: pStyle.border,
+                        color: pStyle.text,
                       }}
                     >
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>
-                        {activeDayLoadInfo.baseLoad.isRest
-                          ? `${targetDay} günü Mola (Hafif Gün) olarak işaretli. İstersen yine de hafif bir görev ekleyebilirsin.`
-                          : `${targetDay} günü bu görevle ~${activeDayLoadInfo.projectedMinutes} dk / ${activeDayLoadInfo.baseLoad.dailyTargetMinutes} dk hedefine ulaşarak Yoğun bandına geçecek.`}
-                      </span>
+                      <div className="font-semibold flex flex-wrap items-center gap-1.5">
+                        {(activeDayLoadInfo.baseLoad.isRest ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'busy' ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'very_busy' ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'exceeded' ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'rest_load') && (
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          Eklendiğinde: <span className="font-mono tabular-nums">{beforeStr}</span> →{' '}
+                          <span className="font-mono tabular-nums">{afterStr}</span> olur ({remText})
+                        </span>
+                      </div>
+                      <div className="text-xs opacity-90">
+                        {activeDayLoadInfo.projectedDensity.feedbackText}
+                      </div>
                     </div>
-                  )}
+                  );
+                })()}
 
                 <div className="pt-2 border-t border-subtle flex flex-wrap justify-end gap-2">
                   <button
@@ -967,29 +997,52 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                           ))}
                         </select>
                       </div>
-                      {activeDayLoadInfo && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
-                          {activeDayLoadInfo.baseLoad.isRest && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-soft text-accent font-sans font-semibold">
-                              <Coffee className="w-3 h-3" />
-                              Mola / Hafif Gün
-                            </span>
-                          )}
-                          <span className="text-secondary">
-                            Yük:{' '}
-                            <strong className="text-primary">
-                              {Math.round(activeDayLoadInfo.baseLoad.totalMinutes)}
-                            </strong>
-                            {selectedTotalMinutes > 0 && (
-                              <span className="text-accent font-semibold">
-                                {' '}→ {activeDayLoadInfo.projectedMinutes}
+                      {activeDayLoadInfo && (() => {
+                        const qbStyle = getDensityVisualStyle(
+                          selectedRows.length > 0
+                            ? activeDayLoadInfo.projectedDensity.densityLevel
+                            : activeDayLoadInfo.baseLoad.densityLevel,
+                          data.settings.theme
+                        );
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                            {activeDayLoadInfo.baseLoad.isRest && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-soft text-accent font-sans font-semibold">
+                                <Coffee className="w-3 h-3" />
+                                Mola
                               </span>
-                            )}{' '}
-                            / {activeDayLoadInfo.baseLoad.dailyTargetMinutes} dk (
-                            {activeDayLoadInfo.projectedCap.label})
-                          </span>
-                        </div>
-                      )}
+                            )}
+                            <span
+                              className="px-2 py-0.5 rounded-md border font-semibold"
+                              style={{
+                                backgroundColor: qbStyle.bg,
+                                borderColor: qbStyle.border,
+                                color: qbStyle.text,
+                              }}
+                            >
+                              {formatDensityPct(activeDayLoadInfo.baseLoad.utilizationPct)}
+                              {selectedRows.length > 0 && (
+                                <>
+                                  {' '}→ {formatDensityPct(activeDayLoadInfo.projectedDensity.utilizationPct)}{' '}
+                                  <span className="font-sans">
+                                    {activeDayLoadInfo.projectedDensity.densityLabel}
+                                  </span>
+                                </>
+                              )}
+                              {selectedRows.length === 0 && (
+                                <span className="font-sans">
+                                  {' '}· {activeDayLoadInfo.baseLoad.densityLabel}
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-muted">
+                              ({Math.round(activeDayLoadInfo.baseLoad.totalPlannedMinutes)}
+                              {selectedRows.length > 0 ? `→${activeDayLoadInfo.projectedMinutes}` : ''}/
+                              {activeDayLoadInfo.baseLoad.freeTimeMinutes} dk)
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -1267,26 +1320,47 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
 
                 {/* Sticky Footer with Non-Blocking Warning & Atomic Save */}
                 <div className="px-4 sm:px-5 py-3.5 border-t border-subtle bg-surface space-y-2.5 shrink-0">
-                  {activeDayLoadInfo &&
-                    selectedRows.length > 0 &&
-                    (activeDayLoadInfo.baseLoad.isRest ||
-                      activeDayLoadInfo.projectedCap.level === 'yogun') && (
+                  {activeDayLoadInfo && selectedRows.length > 0 && (() => {
+                    const pStyle = getDensityVisualStyle(
+                      activeDayLoadInfo.projectedDensity.densityLevel,
+                      data.settings.theme
+                    );
+                    const remText =
+                      activeDayLoadInfo.projectedDensity.remainingFreeMinutes >= 0
+                        ? `Kalan: ${formatMinutesReadable(activeDayLoadInfo.projectedDensity.remainingFreeMinutes)}`
+                        : `Aşım: ${Math.abs(activeDayLoadInfo.projectedDensity.remainingFreeMinutes)} dk`;
+                    return (
                       <div
                         className="px-3 py-2 rounded-lg border text-xs flex items-start gap-2"
                         style={{
-                          backgroundColor: 'var(--warning-soft)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--warning)',
+                          backgroundColor: pStyle.bg,
+                          borderColor: pStyle.border,
+                          color: pStyle.text,
                         }}
                       >
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                        <span>
-                          {activeDayLoadInfo.baseLoad.isRest
-                            ? `${qbTargetDay} Mola (Hafif Gün) olarak işaretli — yine de atama yapabilirsin.`
-                            : `${qbTargetDay} günü seçilen testlerle ~${activeDayLoadInfo.projectedMinutes} dk'ya çıkarak Yoğun eşiğini (${activeDayLoadInfo.baseLoad.thresholds.dengeliMaxMin} dk) aşacak.`}
+                        {(activeDayLoadInfo.baseLoad.isRest ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'busy' ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'very_busy' ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'exceeded' ||
+                          activeDayLoadInfo.projectedDensity.densityLevel === 'rest_load') && (
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        )}
+                        <span className="font-medium">
+                          Eklendiğinde:{' '}
+                          <strong className="font-mono tabular-nums">
+                            {formatDensityPct(activeDayLoadInfo.baseLoad.utilizationPct)}{' '}
+                            {activeDayLoadInfo.baseLoad.densityLabel}
+                          </strong>{' '}
+                          →{' '}
+                          <strong className="font-mono tabular-nums">
+                            {formatDensityPct(activeDayLoadInfo.projectedDensity.utilizationPct)}{' '}
+                            {activeDayLoadInfo.projectedDensity.densityLabel}
+                          </strong>{' '}
+                          olur ({remText})
                         </span>
                       </div>
-                    )}
+                    );
+                  })()}
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs sm:text-sm text-secondary font-mono tabular-nums">
@@ -1474,40 +1548,51 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   />
                 </div>
 
-                {/* Live Load Summary & Non-blocking Mola / Capacity Warning (only in Belirli Güne Ata mode) */}
-                {activeDayLoadInfo && (
-                  <div className="space-y-2">
-                    <div className="px-3.5 py-2.5 rounded-xl bg-canvas border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
-                      <span className="font-sans text-secondary font-medium">
-                        {formatTurkishShortDate(mockExamDate)} ({getDayOfWeekKey(mockExamDate)}) Günlük Yük:
-                      </span>
-                      <span className="text-primary font-semibold">
-                        {Math.round(activeDayLoadInfo.baseLoad.totalPlannedMinutes)} →{' '}
-                        <span className="text-accent">{activeDayLoadInfo.projectedMinutes}</span> /{' '}
-                        {activeDayLoadInfo.baseLoad.dailyTargetMinutes} dk ({activeDayLoadInfo.projectedCap.label})
-                      </span>
-                    </div>
-
-                    {(activeDayLoadInfo.baseLoad.isRest ||
-                      activeDayLoadInfo.projectedCap.level === 'yogun') && (
-                      <div
-                        className="px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2"
-                        style={{
-                          backgroundColor: 'var(--warning-soft)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--warning)',
-                        }}
-                      >
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                {/* Live Percentage Density Preview (only in Belirli Güne Ata mode) */}
+                {activeDayLoadInfo && (() => {
+                  const mStyle = getDensityVisualStyle(
+                    activeDayLoadInfo.projectedDensity.densityLevel,
+                    data.settings.theme
+                  );
+                  const remText =
+                    activeDayLoadInfo.projectedDensity.remainingFreeMinutes >= 0
+                      ? `Kalan: ${formatMinutesReadable(activeDayLoadInfo.projectedDensity.remainingFreeMinutes)}`
+                      : `Aşım: ${Math.abs(activeDayLoadInfo.projectedDensity.remainingFreeMinutes)} dk`;
+                  return (
+                    <div
+                      className="px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm space-y-1"
+                      style={{
+                        backgroundColor: mStyle.bg,
+                        borderColor: mStyle.border,
+                        color: mStyle.text,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
                         <span>
-                          {activeDayLoadInfo.baseLoad.isRest
-                            ? `${formatTurkishShortDate(mockExamDate)} günü Mola (Hafif Gün) olarak işaretli. İstersen yine de denemeyi bu güne planlayabilirsin.`
-                            : `${formatTurkishShortDate(mockExamDate)} günü bu denemeyle ~${activeDayLoadInfo.projectedMinutes} dk'ya ulaşarak Yoğun bandına geçiyor (${activeDayLoadInfo.projectedBreakMinutes > 0 ? `${activeDayLoadInfo.projectedBreakMinutes} dk görev arası mola dahil` : 'günlük hedef üstü'}). Deneme gününe ekstra ağır görev eklememen önerilir.`}
+                          Eklendiğinde:{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatDensityPct(activeDayLoadInfo.baseLoad.utilizationPct)}{' '}
+                            {activeDayLoadInfo.baseLoad.densityLabel}
+                          </span>{' '}
+                          →{' '}
+                          <span className="font-mono tabular-nums">
+                            {formatDensityPct(activeDayLoadInfo.projectedDensity.utilizationPct)}{' '}
+                            {activeDayLoadInfo.projectedDensity.densityLabel}
+                          </span>{' '}
+                          olur ({remText})
+                        </span>
+                        <span className="text-xs font-mono tabular-nums opacity-90">
+                          {Math.round(activeDayLoadInfo.baseLoad.totalPlannedMinutes)}→
+                          {activeDayLoadInfo.projectedMinutes}/
+                          {activeDayLoadInfo.baseLoad.freeTimeMinutes} dk
                         </span>
                       </div>
-                    )}
-                  </div>
-                )}
+                      <div className="text-xs opacity-90">
+                        {activeDayLoadInfo.projectedDensity.feedbackText}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="pt-2 border-t border-subtle flex flex-wrap justify-end gap-2">
                   <button
@@ -1903,6 +1988,16 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                               const d = wd.dayKey;
                               const isCurrent =
                                 task.day !== 'pool' && resolvedTaskDate === wd.dateISO;
+                              const wdLoad = getDayLoadSummary(data, wd.dateISO, {
+                                currentWeekDateSet,
+                                testLookup,
+                                archivedSet,
+                                todayISO,
+                              });
+                              const wdStyle = getDensityVisualStyle(
+                                wdLoad.densityLevel,
+                                data.settings.theme
+                              );
                               return (
                                 <button
                                   key={wd.dateISO}
@@ -1916,14 +2011,22 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                                     onMoveTask(task.id, d);
                                     onClose();
                                   }}
-                                  className={`min-h-[40px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                  className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center gap-1 ${
                                     isCurrent
                                       ? 'bg-accent text-accent-fg border-accent cursor-default'
                                       : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
                                   }`}
-                                  title={`${d} (${formatTurkishShortDate(wd.dateISO)}) gününe taşı`}
+                                  title={`${d} (${formatTurkishShortDate(wd.dateISO)}) · ${formatDensityPct(wdLoad.utilizationPct)} ${wdLoad.densityLabel}`}
                                 >
-                                  {SHORT_DAY_LABELS[d]}
+                                  <span>{SHORT_DAY_LABELS[d]}</span>
+                                  {!isCurrent && (
+                                    <span
+                                      className="font-mono tabular-nums text-[10px]"
+                                      style={{ color: wdStyle.text }}
+                                    >
+                                      {formatDensityPct(wdLoad.utilizationPct)}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
@@ -1946,35 +2049,92 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
 
                           {/* Cross-week explicit date picker (Assign from Pool or Move to any YYYY-MM-DD) */}
                           {onMoveTaskToDate && (
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              <label className="text-xs font-medium text-secondary whitespace-nowrap">
-                                {task.day === 'pool' ? 'Belirli Güne Ata:' : 'Tarih Değiştir:'}
-                              </label>
-                              <input
-                                type="date"
-                                aria-label="Görevin taşınacağı tarih"
-                                value={detailDateInput}
-                                onChange={(e) => setDetailDateInput(e.target.value)}
-                                className="min-h-[40px] px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                              />
-                              <button
-                                type="button"
-                                disabled={
-                                  !detailDateInput ||
-                                  (task.day !== 'pool' && detailDateInput === resolvedTaskDate)
-                                }
-                                onClick={() => {
-                                  if (!detailDateInput || task.completed) return;
-                                  onMoveTaskToDate(task.id, detailDateInput);
-                                  onClose();
-                                }}
-                                className="min-h-[40px] px-3 py-1.5 rounded-lg border border-accent bg-accent-soft text-accent text-xs font-semibold hover:opacity-90 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
-                              >
-                                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                                <span>
-                                  {task.day === 'pool' ? 'Bu Tarihe Ata' : 'Bu Tarihe Taşı'}
-                                </span>
-                              </button>
+                            <div className="space-y-2 pt-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="text-xs font-medium text-secondary whitespace-nowrap">
+                                  {task.day === 'pool' ? 'Belirli Güne Ata:' : 'Tarih Değiştir:'}
+                                </label>
+                                <input
+                                  type="date"
+                                  aria-label="Görevin taşınacağı tarih"
+                                  value={detailDateInput}
+                                  onChange={(e) => setDetailDateInput(e.target.value)}
+                                  className="min-h-[40px] px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !detailDateInput ||
+                                    (task.day !== 'pool' && detailDateInput === resolvedTaskDate)
+                                  }
+                                  onClick={() => {
+                                    if (!detailDateInput || task.completed) return;
+                                    onMoveTaskToDate(task.id, detailDateInput);
+                                    onClose();
+                                  }}
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg border border-accent bg-accent-soft text-accent text-xs font-semibold hover:opacity-90 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {task.day === 'pool' ? 'Bu Tarihe Ata' : 'Bu Tarihe Taşı'}
+                                  </span>
+                                </button>
+                              </div>
+
+                              {/^\d{4}-\d{2}-\d{2}$/.test(detailDateInput) &&
+                                (task.day === 'pool' || detailDateInput !== resolvedTaskDate) &&
+                                (() => {
+                                  const destLoad = getDayLoadSummary(data, detailDateInput, {
+                                    currentWeekDateSet,
+                                    testLookup,
+                                    archivedSet,
+                                    excludeTestId: task.sourceTestId,
+                                    todayISO,
+                                  });
+                                  const taskEstMin = Math.max(0, Number(estimatedMinutes) || 0);
+                                  const projBreak = computeInterTaskBreakMinutes(
+                                    destLoad.activeTaskCount + 1
+                                  );
+                                  const projMin = Math.round(
+                                    destLoad.studyMinutes + taskEstMin + projBreak
+                                  );
+                                  const projDensity = evaluateDayDensity(
+                                    projMin,
+                                    destLoad.freeTimeMinutes,
+                                    destLoad.densityThresholds
+                                  );
+                                  const pStyle = getDensityVisualStyle(
+                                    projDensity.densityLevel,
+                                    data.settings.theme
+                                  );
+                                  const remText =
+                                    projDensity.remainingFreeMinutes >= 0
+                                      ? `Kalan: ${formatMinutesReadable(projDensity.remainingFreeMinutes)}`
+                                      : `Aşım: ${Math.abs(projDensity.remainingFreeMinutes)} dk`;
+                                  return (
+                                    <div
+                                      className="px-3 py-2 rounded-lg border text-xs font-medium"
+                                      style={{
+                                        backgroundColor: pStyle.bg,
+                                        borderColor: pStyle.border,
+                                        color: pStyle.text,
+                                      }}
+                                    >
+                                      {formatTurkishShortDate(detailDateInput)} (
+                                      {getDayOfWeekKey(detailDateInput)}):{' '}
+                                      <strong className="font-mono tabular-nums">
+                                        {formatDensityPct(destLoad.utilizationPct)}{' '}
+                                        {destLoad.densityLabel}
+                                      </strong>{' '}
+                                      →{' '}
+                                      <strong className="font-mono tabular-nums">
+                                        {formatDensityPct(projDensity.utilizationPct)}{' '}
+                                        {projDensity.densityLabel}
+                                      </strong>{' '}
+                                      ({remText})
+                                    </div>
+                                  );
+                                })()}
                             </div>
                           )}
 

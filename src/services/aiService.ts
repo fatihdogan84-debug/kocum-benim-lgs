@@ -594,6 +594,9 @@ ${(existingTitles || []).join(', ')}`,
       untimedTaskCount: number;
       currentLevel: string;
       targetCeilingMin: number;
+      freeTimeMinutes?: number;
+      remainingFreeMinutes?: number;
+      utilizationPct?: number | null;
     }>;
     candidates: Array<{
       testId: string;
@@ -641,7 +644,7 @@ KESİN KURALLAR:
 1. YALNIZCA verilen "candidates" dizisindeki gerçek "testId" değerlerini kullan. Asla yeni veya uydurma testId üretme.
 2. Aynı "testId" değerini asla birden fazla kez önerme.
 3. YALNIZCA verilen 7 günlük "days" dizisindeki "date" (YYYY-MM-DD) tarihlerini kullan.
-4. Her gün için "currentMinutes + yeni testlerin estMin toplamı" değerini mümkün olduğunca o günün "targetCeilingMin" sınırının altında tut ve "maxNewTestsPerDay" (${payload.preferences.maxNewTestsPerDay}) ek test sınırını aşma.
+4. Her gün için "currentMinutes + yeni testlerin estMin toplamı" değerini mümkün olduğunca o günün "targetCeilingMin" sınırının ve "freeTimeMinutes" / "remainingFreeMinutes" kapasitesinin altında tut (serbest zamanı az veya doluluk oranı yüksek günlere ek yük yığma) ve "maxNewTestsPerDay" (${payload.preferences.maxNewTestsPerDay}) ek test sınırını aşma.
 5. ${restRule}
 6. "durum: review_needed" testlerine, yaklaşan 14 gün içi okul yazılılarına ("upcomingExams14d"), sık hata kök nedeni görülen derslere ve açık yanlış tekrarı olan derslere dengeli öncelik ver; aynı güne hep aynı dersi yığma.
 7. Her öneri için en fazla 1 cümlelik kısa, somut Türkçe "reason" yaz. "summary" alanı 2–3 cümlelik kısa Türkçe özet olsun.`,

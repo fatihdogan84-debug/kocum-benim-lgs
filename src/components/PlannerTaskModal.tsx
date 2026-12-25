@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   BookMarked,
   Check,
   CheckCircle2,
   Circle,
+  ClipboardCheck,
   Coffee,
   Plus,
   Search,
@@ -16,18 +18,24 @@ import {
 import {
   AppData,
   DayOfWeekKey,
+  MockExamType,
   PlannerTask,
   QuestionBankBook,
   Subject,
 } from '../types';
 import {
+  calculateMockSummary,
   computeInterTaskBreakMinutes,
-  DAYS_OF_WEEK,
+  formatTRNumber,
   formatTurkishShortDate,
   getDayCapacityLevel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getExamTypeLabel,
+  isMockExamTask,
   resolvePlannerTaskDateISO,
+  STANDARD_LGS_TOTAL_MINUTES,
+  STANDARD_LGS_TOTAL_QUESTIONS,
   SUBJECTS,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -55,7 +63,7 @@ interface PlannerTaskModalProps {
   isOpen: boolean;
   mode: 'add' | 'detail';
   initialDay: DayOfWeekKey | 'pool';
-  initialTab?: 'free' | 'qb';
+  initialTab?: 'free' | 'qb' | 'mock';
   task: PlannerTask | null;
   data: AppData;
   isCoach: boolean;
@@ -78,6 +86,14 @@ interface PlannerTaskModalProps {
     targetDateISO: string,
     customDurationByTestId: Record<string, number>
   ) => void;
+  onAddMockExamTask?: (payload: {
+    name: string;
+    examType: MockExamType;
+    assignedDate: string;
+    targetQuestions?: number;
+    estimatedMinutes?: number;
+    note?: string;
+  }) => void;
   onMoveAssignedTestToDate: (meta: QuestionBankTestMeta, targetDateISO: string) => void;
   onUpdateTask: (
     taskId: string,
@@ -87,6 +103,8 @@ interface PlannerTaskModalProps {
       estimatedMinutes?: number;
       targetQuestions?: number;
       isWrittenExamPrep?: boolean;
+      examType?: MockExamType;
+      note?: string;
     }
   ) => void;
   onToggleTask: (taskId: string) => void;
@@ -94,6 +112,7 @@ interface PlannerTaskModalProps {
   onMoveTaskToDate?: (taskId: string, targetDateISO: string) => void;
   onSmartReschedule: (task: PlannerTask) => void;
   onDeleteTask: (taskId: string) => void;
+  onOpenMockExams?: (examId?: string) => void;
 }
 
 type TestRowStatus = 'unsolved' | 'assigned_here' | 'assigned_elsewhere' | 'solved';
@@ -122,6 +141,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   onClose,
   onAddFreeTask,
   onAddQuestionBankTests,
+  onAddMockExamTask,
   onMoveAssignedTestToDate,
   onUpdateTask,
   onToggleTask,
@@ -129,14 +149,15 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   onMoveTaskToDate,
   onSmartReschedule,
   onDeleteTask,
+  onOpenMockExams,
 }) => {
   const currentWeekDateSet = useMemo(
     () => new Set(currentWeekDays.map((d) => d.dateISO)),
     [currentWeekDays]
   );
 
-  // Add mode tabs: 'free' | 'qb' (qb strictly Coach-only)
-  const [addTab, setAddTab] = useState<'free' | 'qb'>('free');
+  // Add mode tabs: 'free' | 'qb' | 'mock' (qb & mock strictly Coach-only)
+  const [addTab, setAddTab] = useState<'free' | 'qb' | 'mock'>('free');
 
   // Free task form state (also used in detail mode for editing)
   const [title, setTitle] = useState('');
@@ -145,6 +166,18 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   const [estimatedMinutes, setEstimatedMinutes] = useState<number>(30);
   const [targetQuestions, setTargetQuestions] = useState<number>(0);
   const [isWrittenPrep, setIsWrittenPrep] = useState(false);
+
+  // Mock Exam task form state (Coach-only 3rd tab & detail editing)
+  const [mockExamType, setMockExamType] = useState<MockExamType>('standard_lgs');
+  const [mockExamName, setMockExamName] = useState('');
+  const [mockExamDate, setMockExamDate] = useState<string>(todayISO);
+  const [mockExamQuestionsStr, setMockExamQuestionsStr] = useState<string>(
+    String(STANDARD_LGS_TOTAL_QUESTIONS)
+  );
+  const [mockExamMinutesStr, setMockExamMinutesStr] = useState<string>(
+    String(STANDARD_LGS_TOTAL_MINUTES)
+  );
+  const [mockExamNote, setMockExamNote] = useState('');
 
   // Question Bank picker state (Coach-only)
   const [qbTargetDay, setQbTargetDay] = useState<DayOfWeekKey>('Pazartesi');
@@ -167,7 +200,8 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     setMoveGuardNotice(null);
 
     if (mode === 'add') {
-      const safeInitialTab = isCoach && initialTab === 'qb' ? 'qb' : 'free';
+      const safeInitialTab: 'free' | 'qb' | 'mock' =
+        isCoach && (initialTab === 'qb' || initialTab === 'mock') ? initialTab : 'free';
       setAddTab(safeInitialTab);
       setTitle('');
       setSubject('Matematik');
@@ -183,6 +217,17 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       setCustomDurations({});
       setSearchQuery('');
       setShowSolved(false);
+
+      const matchedInitialDate =
+        initialDay !== 'pool'
+          ? currentWeekDays.find((d) => d.dayKey === initialDay)?.dateISO || todayISO
+          : currentWeekDays[0]?.dateISO || todayISO;
+      setMockExamType('standard_lgs');
+      setMockExamName('');
+      setMockExamDate(matchedInitialDate);
+      setMockExamQuestionsStr(String(STANDARD_LGS_TOTAL_QUESTIONS));
+      setMockExamMinutesStr(String(STANDARD_LGS_TOTAL_MINUTES));
+      setMockExamNote('');
     } else if (task) {
       setTitle(task.title);
       setSubject(task.subject);
@@ -190,9 +235,11 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       setEstimatedMinutes(task.estimatedMinutes || 0);
       setTargetQuestions(task.targetQuestions || 0);
       setIsWrittenPrep(Boolean(task.isWrittenExamPrep));
+      setMockExamType(task.examType || 'standard_lgs');
+      setMockExamNote(task.note || '');
       setDetailDateInput(resolvePlannerTaskDateISO(task, todayISO) || todayISO);
     }
-  }, [isOpen, mode, initialDay, initialTab, task, isCoach, todayISO]);
+  }, [isOpen, mode, initialDay, initialTab, task, isCoach, todayISO, currentWeekDays]);
 
   // Active (non-archived) Question Bank books
   const activeBooks = useMemo(
@@ -362,9 +409,16 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     [selectedRows]
   );
 
-  // Target day load summary for Add Free or Add QB (shared single-source capacity math + 10-min breaks)
+  // Target day load summary for Add Free, Add QB, or Add Mock Exam (shared single-source capacity math + 10-min breaks)
   const activeDayLoadInfo = useMemo(() => {
-    const iso = addTab === 'qb' ? qbTargetDateISO : freeTargetDateISO;
+    const iso =
+      addTab === 'qb'
+        ? qbTargetDateISO
+        : addTab === 'mock'
+          ? /^\d{4}-\d{2}-\d{2}$/.test(mockExamDate)
+            ? mockExamDate
+            : null
+          : freeTargetDateISO;
     if (!iso) return null;
     const baseLoad = getDayLoadSummary(data, iso, {
       currentWeekDateSet,
@@ -373,10 +427,13 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       todayISO,
     });
     const addedCount = addTab === 'qb' ? selectedRows.length : 1;
+    const parsedMockMins = Math.max(0, Math.round(Number(mockExamMinutesStr) || 0));
     const addedStudyMinutes =
       addTab === 'qb'
         ? selectedTotalMinutes
-        : Math.max(0, Number(estimatedMinutes) || 0);
+        : addTab === 'mock'
+          ? parsedMockMins
+          : Math.max(0, Number(estimatedMinutes) || 0);
     const projectedBreakMinutes = computeInterTaskBreakMinutes(
       baseLoad.activeTaskCount + addedCount
     );
@@ -395,6 +452,8 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   }, [
     addTab,
     qbTargetDateISO,
+    mockExamDate,
+    mockExamMinutesStr,
     freeTargetDateISO,
     data,
     currentWeekDateSet,
@@ -468,6 +527,40 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     onClose();
   };
 
+  const handleSelectMockExamType = (nextType: MockExamType) => {
+    setMockExamType(nextType);
+    if (nextType === 'standard_lgs') {
+      setMockExamQuestionsStr(String(STANDARD_LGS_TOTAL_QUESTIONS));
+      setMockExamMinutesStr(String(STANDARD_LGS_TOTAL_MINUTES));
+    } else {
+      if (mockExamQuestionsStr === String(STANDARD_LGS_TOTAL_QUESTIONS)) {
+        setMockExamQuestionsStr('');
+      }
+      if (mockExamMinutesStr === String(STANDARD_LGS_TOTAL_MINUTES)) {
+        setMockExamMinutesStr('');
+      }
+    }
+  };
+
+  const handleSubmitMockExamAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isCoach || !onAddMockExamTask) return;
+    const trimmedName = mockExamName.trim();
+    if (!trimmedName || !/^\d{4}-\d{2}-\d{2}$/.test(mockExamDate)) return;
+    const parsedQ = Math.round(Number(mockExamQuestionsStr) || 0);
+    const parsedMin = Math.round(Number(mockExamMinutesStr) || 0);
+    const trimmedNote = mockExamNote.trim();
+    onAddMockExamTask({
+      name: trimmedName,
+      examType: mockExamType,
+      assignedDate: mockExamDate,
+      targetQuestions: parsedQ > 0 ? parsedQ : undefined,
+      estimatedMinutes: parsedMin > 0 ? parsedMin : undefined,
+      note: trimmedNote || undefined,
+    });
+    onClose();
+  };
+
   const handleSubmitDetailSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!task) return;
@@ -478,6 +571,22 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       }
       onUpdateTask(task.id, {
         estimatedMinutes: estimatedMinutes > 0 ? Math.round(estimatedMinutes) : undefined,
+      });
+      onClose();
+      return;
+    }
+
+    if (isMockExamTask(task)) {
+      if (!isCoach || !title.trim()) {
+        onClose();
+        return;
+      }
+      onUpdateTask(task.id, {
+        title: title.trim(),
+        examType: mockExamType,
+        estimatedMinutes: estimatedMinutes > 0 ? Math.round(estimatedMinutes) : undefined,
+        targetQuestions: targetQuestions > 0 ? Math.round(targetQuestions) : undefined,
+        note: mockExamNote.trim() || undefined,
       });
       onClose();
       return;
@@ -495,6 +604,14 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   };
 
   const detailMeta = task?.sourceTestId ? testLookup.get(task.sourceTestId) || null : null;
+  const detailIsMockExam = task ? isMockExamTask(task) : false;
+  const detailLinkedMock =
+    detailIsMockExam && task?.linkedExamId
+      ? data.mockExams.find((m) => m.id === task.linkedExamId) || null
+      : null;
+  const detailLinkedMockSummary = detailLinkedMock
+    ? calculateMockSummary(detailLinkedMock)
+    : null;
   const detailSubj = task ? getSubjectIdentity(task.subject) : null;
   const DetailSubjIcon = detailSubj?.icon ?? null;
 
@@ -517,7 +634,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
             </h2>
             {mode === 'add' && isCoach && (
               <p className="text-xs text-muted mt-0.5">
-                Serbest görev ekleyebilir veya Soru Bankasından bağlı test seçebilirsin.
+                Serbest görev ekleyebilir, Soru Bankasından test seçebilir veya Deneme Sınavı planlayabilirsin.
               </p>
             )}
           </div>
@@ -534,20 +651,20 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
         {/* Mode: ADD */}
         {mode === 'add' && (
           <>
-            {/* Two-tab switcher (Soru Bankasından Seç strictly Coach-only) */}
+            {/* Three-tab switcher (Soru Bankasından Seç & Deneme Sınavı strictly Coach-only) */}
             {isCoach && (
               <div className="px-4 sm:px-5 pt-3 shrink-0">
                 <div
                   role="tablist"
                   aria-label="Görev ekleme türü"
-                  className="inline-flex w-full sm:w-auto items-center p-1 rounded-xl bg-surface-muted border border-subtle"
+                  className="inline-flex flex-wrap w-full sm:w-auto items-center gap-1 p-1 rounded-xl bg-surface-muted border border-subtle"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={addTab === 'free'}
                     onClick={() => setAddTab('free')}
-                    className={`flex-1 sm:flex-none min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                    className={`flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
                       addTab === 'free'
                         ? 'bg-surface text-primary shadow-xs'
                         : 'text-secondary hover:text-primary'
@@ -560,7 +677,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                     role="tab"
                     aria-selected={addTab === 'qb'}
                     onClick={() => setAddTab('qb')}
-                    className={`flex-1 sm:flex-none min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+                    className={`flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
                       addTab === 'qb'
                         ? 'bg-surface text-primary shadow-xs'
                         : 'text-secondary hover:text-primary'
@@ -569,6 +686,25 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                     <BookMarked className="w-4 h-4 text-accent shrink-0" />
                     <span>Soru Bankasından Seç</span>
                   </button>
+                  {onAddMockExamTask && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={addTab === 'mock'}
+                      onClick={() => setAddTab('mock')}
+                      className={`flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+                        addTab === 'mock'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      <ClipboardCheck
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: 'var(--info)' }}
+                      />
+                      <span>Deneme Sınavı</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1075,6 +1211,189 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                 </div>
               </div>
             )}
+
+            {/* TAB C: Mock Exam Scheduling (Coach-only) */}
+            {addTab === 'mock' && isCoach && onAddMockExamTask && (
+              <form
+                onSubmit={handleSubmitMockExamAdd}
+                className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4"
+              >
+                {/* Segmented Mock Exam Type Picker */}
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium text-secondary">
+                    Deneme Türü
+                  </label>
+                  <div
+                    role="group"
+                    aria-label="Deneme türü seçici"
+                    className="inline-flex flex-wrap w-full sm:w-auto items-center gap-1 p-1 rounded-xl bg-surface-muted border border-subtle"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={mockExamType === 'standard_lgs'}
+                      onClick={() => handleSelectMockExamType('standard_lgs')}
+                      className={`flex-1 sm:flex-none min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                        mockExamType === 'standard_lgs'
+                          ? 'bg-accent text-accent-fg shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      Standart LGS
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={mockExamType === 'branch_custom'}
+                      onClick={() => handleSelectMockExamType('branch_custom')}
+                      className={`flex-1 sm:flex-none min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                        mockExamType === 'branch_custom'
+                          ? 'bg-accent text-accent-fg shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      AGİS / Özel
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted">
+                    {mockExamType === 'standard_lgs'
+                      ? 'Standart LGS seçildiğinde 90 soru ve 155 dk (Sözel 75 + Sayısal 80) otomatik dolar.'
+                      : 'AGİS / Özel seçildiğinde soru sayısını ve tahmini süreyi serbestçe belirleyebilirsin.'}
+                  </p>
+                </div>
+
+                {/* Name + Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-sm font-medium text-secondary mb-1.5">
+                      Deneme Adı / Kaynak <span style={{ color: 'var(--warning)' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={mockExamName}
+                      onChange={(e) => setMockExamName(e.target.value)}
+                      placeholder={
+                        mockExamType === 'standard_lgs'
+                          ? 'Örn: Özdebir 2, Töder 1...'
+                          : 'Örn: AGİS 4, Fen Özel Denemesi...'
+                      }
+                      className="w-full min-h-[44px] px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-secondary mb-1.5">
+                      Tarih <span style={{ color: 'var(--warning)' }}>*</span>
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={mockExamDate}
+                      onChange={(e) => setMockExamDate(e.target.value)}
+                      className="w-full min-h-[44px] px-3 py-2 text-sm sm:text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                {/* Question Count & Estimated Duration */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-secondary mb-1.5">
+                      Soru Sayısı {mockExamType === 'branch_custom' ? '(opsiyonel)' : ''}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={300}
+                      value={mockExamQuestionsStr}
+                      onChange={(e) => setMockExamQuestionsStr(e.target.value)}
+                      placeholder={mockExamType === 'standard_lgs' ? '90' : 'Örn: 54 veya 20'}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-secondary mb-1.5">
+                      Tahmini Süre (dk) {mockExamType === 'branch_custom' ? '(opsiyonel)' : ''}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={360}
+                      value={mockExamMinutesStr}
+                      onChange={(e) => setMockExamMinutesStr(e.target.value)}
+                      placeholder={mockExamType === 'standard_lgs' ? '155' : 'Örn: 135 veya 30'}
+                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                {/* Optional Short Note */}
+                <div>
+                  <label className="block text-sm font-medium text-secondary mb-1.5">
+                    Kısa Not (opsiyonel)
+                  </label>
+                  <input
+                    type="text"
+                    value={mockExamNote}
+                    onChange={(e) => setMockExamNote(e.target.value)}
+                    placeholder="Örn: Sözel sonrası 10 dk mola, optik formla çöz"
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                  />
+                </div>
+
+                {/* Live Load Summary & Non-blocking Mola / Capacity Warning */}
+                {activeDayLoadInfo && (
+                  <div className="space-y-2">
+                    <div className="px-3.5 py-2.5 rounded-xl bg-canvas border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                      <span className="font-sans text-secondary font-medium">
+                        {formatTurkishShortDate(mockExamDate)} ({getDayOfWeekKey(mockExamDate)}) Günlük Yük:
+                      </span>
+                      <span className="text-primary font-semibold">
+                        {Math.round(activeDayLoadInfo.baseLoad.totalPlannedMinutes)} →{' '}
+                        <span className="text-accent">{activeDayLoadInfo.projectedMinutes}</span> /{' '}
+                        {activeDayLoadInfo.baseLoad.dailyTargetMinutes} dk ({activeDayLoadInfo.projectedCap.label})
+                      </span>
+                    </div>
+
+                    {(activeDayLoadInfo.baseLoad.isRest ||
+                      activeDayLoadInfo.projectedCap.level === 'yogun') && (
+                      <div
+                        className="px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2"
+                        style={{
+                          backgroundColor: 'var(--warning-soft)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--warning)',
+                        }}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>
+                          {activeDayLoadInfo.baseLoad.isRest
+                            ? `${formatTurkishShortDate(mockExamDate)} günü Mola (Hafif Gün) olarak işaretli. İstersen yine de denemeyi bu güne planlayabilirsin.`
+                            : `${formatTurkishShortDate(mockExamDate)} günü bu denemeyle ~${activeDayLoadInfo.projectedMinutes} dk'ya ulaşarak Yoğun bandına geçiyor (${activeDayLoadInfo.projectedBreakMinutes > 0 ? `${activeDayLoadInfo.projectedBreakMinutes} dk görev arası mola dahil` : 'günlük hedef üstü'}). Deneme gününe ekstra ağır görev eklememen önerilir.`}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-subtle flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="min-h-[44px] px-4 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+                  >
+                    Vazgeç
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!mockExamName.trim() || !mockExamDate}
+                    className="min-h-[44px] px-5 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-45 inline-flex items-center gap-1.5"
+                  >
+                    <ClipboardCheck className="w-4 h-4" />
+                    <span>Denemeyi Plana Ekle</span>
+                  </button>
+                </div>
+              </form>
+            )}
           </>
         )}
 
@@ -1084,21 +1403,41 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
             onSubmit={handleSubmitDetailSave}
             className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4"
           >
-            {/* Status + Subject Header */}
+            {/* Status + Subject / Mock Exam Header */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                {detailSubj && DetailSubjIcon && (
-                  <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border"
-                    style={{
-                      backgroundColor: detailSubj.bg,
-                      color: detailSubj.text,
-                      borderColor: detailSubj.border,
-                    }}
-                  >
-                    <DetailSubjIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{task.subject}</span>
-                  </span>
+                {detailIsMockExam ? (
+                  <>
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border"
+                      style={{
+                        backgroundColor: 'var(--info-soft)',
+                        color: 'var(--info)',
+                        borderColor: 'var(--info)',
+                      }}
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Deneme Sınavı</span>
+                    </span>
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-accent-soft text-accent">
+                      {getExamTypeLabel(task.examType || 'standard_lgs')}
+                    </span>
+                  </>
+                ) : (
+                  detailSubj &&
+                  DetailSubjIcon && (
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border"
+                      style={{
+                        backgroundColor: detailSubj.bg,
+                        color: detailSubj.text,
+                        borderColor: detailSubj.border,
+                      }}
+                    >
+                      <DetailSubjIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{task.subject}</span>
+                    </span>
+                  )
                 )}
                 {task.sourceTestId && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
@@ -1108,37 +1447,153 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleTask(task.id);
-                  if (task.sourceTestId && !task.completed) {
+              {detailIsMockExam && task.completed && task.linkedExamId && onOpenMockExams ? (
+                <button
+                  type="button"
+                  onClick={() => {
                     onClose();
-                  }
-                }}
-                disabled={Boolean(task.sourceTestId && task.completed && !isCoach)}
-                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
-                  task.completed
-                    ? 'bg-canvas border-subtle text-secondary hover:bg-surface-hover'
-                    : 'bg-accent text-accent-fg border-accent hover:bg-accent-hover'
-                }`}
-              >
-                {task.completed ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--success)' }} />
-                    <span>Tamamlandı</span>
-                  </>
-                ) : (
-                  <>
-                    <Circle className="w-4 h-4" />
-                    <span>{task.sourceTestId ? 'Çözüldü İşaretle' : 'Tamamla'}</span>
-                  </>
-                )}
-              </button>
+                    onOpenMockExams(task.linkedExamId);
+                  }}
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-accent hover:bg-accent-hover text-accent-fg inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span>Analizde Gör</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleTask(task.id);
+                    if ((task.sourceTestId || detailIsMockExam) && !task.completed) {
+                      onClose();
+                    }
+                  }}
+                  disabled={Boolean(task.sourceTestId && task.completed && !isCoach)}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
+                    task.completed
+                      ? 'bg-canvas border-subtle text-secondary hover:bg-surface-hover'
+                      : 'bg-accent text-accent-fg border-accent hover:bg-accent-hover'
+                  }`}
+                >
+                  {task.completed ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--success)' }} />
+                      <span>Tamamlandı</span>
+                    </>
+                  ) : (
+                    <>
+                      <Circle className="w-4 h-4" />
+                      <span>
+                        {task.sourceTestId
+                          ? 'Çözüldü İşaretle'
+                          : detailIsMockExam
+                            ? 'Sonuç Gir'
+                            : 'Tamamla'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
-            {/* Linked Question Bank Details OR Editable Free Task Fields */}
-            {task.sourceTestId ? (
+            {/* Linked Question Bank Details OR Mock Exam Details OR Editable Free Task Fields */}
+            {detailIsMockExam ? (
+              <div className="space-y-3">
+                {task.completed && detailLinkedMockSummary && (
+                  <div
+                    className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                    style={{
+                      backgroundColor: 'var(--success-soft)',
+                      borderColor: 'var(--success)',
+                    }}
+                  >
+                    <div className="font-semibold" style={{ color: 'var(--success)' }}>
+                      Tamamlandı · {formatTRNumber(detailLinkedMockSummary.totalNet, 2)} Net
+                      {detailLinkedMockSummary.successPct !== null
+                        ? ` (%${formatTRNumber(detailLinkedMockSummary.successPct, 1)})`
+                        : ''}
+                    </div>
+                    <div className="font-mono tabular-nums text-secondary">
+                      {detailLinkedMockSummary.totalCorrect}D / {detailLinkedMockSummary.totalWrong}Y /{' '}
+                      {detailLinkedMockSummary.totalBlank}B
+                      {detailLinkedMockSummary.durationMinutes !== null
+                        ? ` · ${detailLinkedMockSummary.durationMinutes} dk`
+                        : ''}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-secondary mb-1">
+                    Deneme Adı / Kaynak
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs sm:text-sm font-medium text-secondary mb-1">
+                      Deneme Türü
+                    </label>
+                    <select
+                      value={mockExamType}
+                      onChange={(e) => setMockExamType(e.target.value as MockExamType)}
+                      className="w-full min-h-[42px] px-2.5 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-primary"
+                    >
+                      <option value="standard_lgs">Standart LGS</option>
+                      <option value="branch_custom">AGİS / Özel</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs sm:text-sm font-medium text-secondary mb-1">
+                      Soru Sayısı
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={targetQuestions}
+                      onChange={(e) =>
+                        setTargetQuestions(Math.max(0, Number(e.target.value) || 0))
+                      }
+                      className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs sm:text-sm font-medium text-secondary mb-1">
+                      Tahmini Süre (dk)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={estimatedMinutes}
+                      onChange={(e) =>
+                        setEstimatedMinutes(Math.max(0, Number(e.target.value) || 0))
+                      }
+                      className="w-full min-h-[42px] px-2.5 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-secondary mb-1">
+                    Kısa Not
+                  </label>
+                  <input
+                    type="text"
+                    value={mockExamNote}
+                    onChange={(e) => setMockExamNote(e.target.value)}
+                    placeholder="Örn: Sözel sonrası 10 dk mola"
+                    className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                  />
+                </div>
+              </div>
+            ) : task.sourceTestId ? (
               <div className="p-3.5 rounded-xl bg-canvas border border-subtle space-y-2.5">
                 <div className="text-base font-bold text-primary leading-snug break-words">
                   {task.title}
@@ -1326,7 +1781,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                                 </button>
                               );
                             })}
-                            {!task.sourceTestId && (
+                            {!task.sourceTestId && !detailIsMockExam && (
                               <button
                                 type="button"
                                 disabled={task.day === 'pool'}
@@ -1395,9 +1850,13 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                 confirmDelete ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-medium max-w-xs" style={{ color: 'var(--warning)' }}>
-                      {task.completed
-                        ? 'Tamamlanan görev plandan çıkarılır; soru bankası kaynağı ve geçmiş kayıtlar korunur.'
-                        : 'Plandan çıkarılsın mı? (Soru bankası kaynağı korunur)'}
+                      {detailIsMockExam
+                        ? task.completed || task.linkedExamId
+                          ? "Planlı deneme plandan çıkarılır; Deneme & Analiz'deki gerçek sınav kaydı ve istatistikleri ASLA silinmez."
+                          : 'Bu planlı deneme görevi plandan çıkarılsın mı?'
+                        : task.completed
+                          ? 'Tamamlanan görev plandan çıkarılır; soru bankası kaynağı ve geçmiş kayıtlar korunur.'
+                          : 'Plandan çıkarılsın mı? (Soru bankası kaynağı korunur)'}
                     </span>
                     <button
                       type="button"

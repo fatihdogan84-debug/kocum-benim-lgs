@@ -1,16 +1,22 @@
 import React, { useEffect } from 'react';
 import {
+  BarChart3,
   BookMarked,
   CalendarDays,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Lock,
   Play,
   Target,
   X,
 } from 'lucide-react';
-import { Subject } from '../types';
-import { formatTRNumber, formatTurkishDate } from '../utils/calculations';
+import { MockExamType, PlannerTaskKind, Subject } from '../types';
+import {
+  formatTRNumber,
+  formatTurkishDate,
+  getExamTypeLabel,
+} from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import { QuestionBankTestMeta } from '../services/questionBankSync';
 
@@ -18,6 +24,10 @@ export interface StudentTaskDetailTarget {
   taskId?: string;
   title: string;
   subject: Subject;
+  taskKind?: PlannerTaskKind;
+  examType?: MockExamType;
+  linkedExamId?: string;
+  assignedDateISO?: string;
   completed: boolean;
   sourceTestId?: string;
   questionCount?: number;
@@ -34,6 +44,10 @@ export interface StudentTaskDetailTarget {
   completedWrong?: number;
   completedBlank?: number;
   completedAt?: string;
+  linkedMockNet?: number;
+  linkedMockSuccessPct?: number | null;
+  linkedMockDurationMinutes?: number | null;
+  linkedMockTotalQuestions?: number;
 }
 
 interface StudentTaskDetailModalProps {
@@ -42,6 +56,8 @@ interface StudentTaskDetailModalProps {
   onClose: () => void;
   onStartTaskWithTimer: (target: StudentTaskDetailTarget) => void;
   onManualCompleteTask?: (target: StudentTaskDetailTarget) => void;
+  onOpenMockExamEntry?: (target: StudentTaskDetailTarget) => void;
+  onViewMockExamAnalysis?: (examId?: string) => void;
 }
 
 export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
@@ -50,6 +66,8 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
   onClose,
   onStartTaskWithTimer,
   onManualCompleteTask,
+  onOpenMockExamEntry,
+  onViewMockExamAnalysis,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -61,6 +79,10 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen || !target) return null;
+
+  const isMockExam = target.taskKind === 'mock_exam';
+  const resolvedExamType: MockExamType = target.examType || 'standard_lgs';
+  const examTypeLabel = getExamTypeLabel(resolvedExamType);
 
   const subj = getSubjectIdentity(target.subject);
   const SubjIcon = subj.icon;
@@ -79,12 +101,23 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
         : 0
   );
   const scoreDenom = Math.max(
-    target.questionCount || 0,
+    target.linkedMockTotalQuestions || target.questionCount || 0,
     savedCorrect + savedWrong + savedBlank
   );
-  const savedNet = Math.round((savedCorrect - savedWrong / 3) * 100) / 100;
+  const savedNet =
+    typeof target.linkedMockNet === 'number'
+      ? target.linkedMockNet
+      : Math.round((savedCorrect - savedWrong / 3) * 100) / 100;
   const savedAccuracyPct =
-    hasScore && scoreDenom > 0 ? Math.round((savedCorrect / scoreDenom) * 100) : null;
+    typeof target.linkedMockSuccessPct === 'number'
+      ? target.linkedMockSuccessPct
+      : hasScore && scoreDenom > 0
+        ? Math.round((savedCorrect / scoreDenom) * 100)
+        : null;
+  const savedDuration =
+    typeof target.linkedMockDurationMinutes === 'number' && target.linkedMockDurationMinutes > 0
+      ? target.linkedMockDurationMinutes
+      : target.completedDurationMinutes;
 
   const fullSourceLine = [target.bookName, target.unitName, target.testName]
     .filter(Boolean)
@@ -94,7 +127,7 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Görev Detayı"
+      aria-label={isMockExam ? 'Deneme Sınavı Detayı' : 'Görev Detayı'}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -104,21 +137,57 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
         {/* Header */}
         <div
           className="px-4 sm:px-5 py-4 border-b border-subtle flex items-start justify-between gap-3"
-          style={{ borderTopWidth: '4px', borderTopColor: subj.accent }}
+          style={{
+            borderTopWidth: '4px',
+            borderTopColor: isMockExam ? 'var(--info)' : subj.accent,
+          }}
         >
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border"
-                style={{
-                  backgroundColor: subj.bg,
-                  color: subj.text,
-                  borderColor: subj.border,
-                }}
-              >
-                <SubjIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>{target.subject}</span>
-              </span>
+              {isMockExam ? (
+                <>
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border"
+                    style={{
+                      backgroundColor: 'var(--info-soft)',
+                      color: 'var(--info)',
+                      borderColor: 'var(--info)',
+                    }}
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Deneme Sınavı</span>
+                  </span>
+                  <span
+                    className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold"
+                    style={
+                      resolvedExamType === 'standard_lgs'
+                        ? {
+                            backgroundColor: 'var(--accent-soft)',
+                            color: 'var(--accent-text)',
+                          }
+                        : {
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            color: 'var(--text-primary)',
+                          }
+                    }
+                  >
+                    {examTypeLabel}
+                  </span>
+                </>
+              ) : (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border"
+                  style={{
+                    backgroundColor: subj.bg,
+                    color: subj.text,
+                    borderColor: subj.border,
+                  }}
+                >
+                  <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{target.subject}</span>
+                </span>
+              )}
+
               {target.sourceTestId && (
                 <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
                   <BookMarked className="w-3.5 h-3.5 shrink-0" />
@@ -168,7 +237,7 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
         {/* Body */}
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           {/* Full Question Bank Source */}
-          {fullSourceLine && (
+          {fullSourceLine && !isMockExam && (
             <div className="p-3 rounded-xl bg-canvas border border-subtle space-y-0.5">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Kaynak Kitap / Ünite / Test
@@ -197,10 +266,10 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
               <div className="p-3 rounded-xl bg-canvas border border-subtle">
                 <div className="text-[11px] text-muted flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-accent shrink-0" />
-                  <span>Tahmini Süre</span>
+                  <span>{isMockExam ? 'Sınav Süresi' : 'Tahmini Süre'}</span>
                 </div>
                 <div className="mt-1 text-base font-bold font-mono tabular-nums text-primary">
-                  ~{target.estimatedMinutes} dk
+                  {isMockExam ? `${target.estimatedMinutes} dk` : `~${target.estimatedMinutes} dk`}
                 </div>
               </div>
             ) : null}
@@ -209,7 +278,7 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
               <div className="p-3 rounded-xl bg-canvas border border-subtle col-span-2 sm:col-span-1">
                 <div className="text-[11px] text-muted flex items-center gap-1">
                   <CalendarDays className="w-3.5 h-3.5 text-accent shrink-0" />
-                  <span>Atanan Gün</span>
+                  <span>{isMockExam ? 'Planlanan Tarih' : 'Atanan Gün'}</span>
                 </div>
                 <div className="mt-1 text-sm font-bold text-primary truncate">
                   {target.assignedDayLabel}
@@ -222,7 +291,7 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
           {target.note && target.note.trim() && (
             <div className="p-3 rounded-xl bg-canvas border border-subtle space-y-1">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                Not / Açıklama
+                {isMockExam ? 'Veli / Koç Notu' : 'Not / Açıklama'}
               </div>
               <p className="text-sm text-secondary leading-relaxed break-words">
                 {target.note.trim()}
@@ -246,7 +315,7 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
                     style={{ color: 'var(--success)' }}
                   >
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Kayıtlı Çözüm Özeti</span>
+                    <span>{isMockExam ? 'Kayıtlı Deneme Özeti' : 'Kayıtlı Çözüm Özeti'}</span>
                   </div>
                   {target.completedAt && (
                     <span className="text-xs font-mono tabular-nums text-secondary">
@@ -259,9 +328,7 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
                   <div className="p-2.5 rounded-lg bg-surface border border-subtle">
                     <div className="text-xs font-sans text-muted">Süre</div>
                     <div className="text-sm font-bold text-primary mt-0.5">
-                      {target.completedDurationMinutes && target.completedDurationMinutes > 0
-                        ? `${target.completedDurationMinutes} dk`
-                        : '—'}
+                      {savedDuration && savedDuration > 0 ? `${savedDuration} dk` : '—'}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-surface border border-subtle">
@@ -275,25 +342,74 @@ export const StudentTaskDetailModal: React.FC<StudentTaskDetailModalProps> = ({
                   <div className="p-2.5 rounded-lg bg-surface border border-subtle">
                     <div className="text-xs font-sans text-muted">Net</div>
                     <div className="text-sm font-bold text-accent mt-0.5">
-                      {hasScore ? formatTRNumber(savedNet, 2) : '—'}
+                      {hasScore || typeof target.linkedMockNet === 'number'
+                        ? formatTRNumber(savedNet, 2)
+                        : '—'}
                     </div>
                   </div>
                   <div className="p-2.5 rounded-lg bg-surface border border-subtle">
-                    <div className="text-xs font-sans text-muted">Doğruluk</div>
+                    <div className="text-xs font-sans text-muted">
+                      {isMockExam ? 'Başarı' : 'Doğruluk'}
+                    </div>
                     <div className="text-sm font-bold text-primary mt-0.5">
-                      {savedAccuracyPct !== null ? `%${savedAccuracyPct}` : '—'}
+                      {savedAccuracyPct !== null
+                        ? `%${formatTRNumber(savedAccuracyPct, isMockExam ? 1 : 0)}`
+                        : '—'}
                     </div>
                   </div>
                 </div>
               </div>
 
+              {isMockExam && onViewMockExamAnalysis && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onViewMockExamAnalysis(target.linkedExamId);
+                  }}
+                  className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm sm:text-base font-bold transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span>Analizde Gör</span>
+                </button>
+              )}
+
               <div className="p-3 rounded-xl bg-canvas border border-subtle flex items-start gap-2 text-xs text-muted">
                 <Lock className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  Bu görev tamamlandı ve sonuçları kaydedildi. Düzenleme veya sıfırlama
-                  gerekiyorsa Ebeveyn / Koç modunu kullanabilirsin.
+                  {isMockExam
+                    ? 'Bu deneme tamamlandı ve Deneme & Analiz kaydına işlendi. Plan değişikliği gerekiyorsa Ebeveyn / Koç modunu kullanabilirsin.'
+                    : 'Bu görev tamamlandı ve sonuçları kaydedildi. Düzenleme veya sıfırlama gerekiyorsa Ebeveyn / Koç modunu kullanabilirsin.'}
                 </span>
               </div>
+            </div>
+          ) : isMockExam ? (
+            <div className="pt-1 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onStartTaskWithTimer(target);
+                }}
+                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-base font-bold shadow-sm transition-colors inline-flex items-center justify-center gap-2"
+              >
+                <Play className="w-5 h-5 fill-current shrink-0" />
+                <span>Sınavı Başlat</span>
+              </button>
+
+              {onOpenMockExamEntry && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenMockExamEntry(target);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-subtle bg-canvas text-sm font-semibold text-secondary hover:text-primary hover:bg-surface-hover transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <ClipboardCheck className="w-4 h-4 shrink-0" />
+                  <span>Sonucu Doğrudan Gir</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="pt-1 space-y-2.5">

@@ -21,6 +21,8 @@ import {
   getActiveSeasonInfo,
   getCurrentWeekDays,
   getExamPrepProgress,
+  getExamType,
+  getExamTypeLabel,
   getMonthDateRange,
   getTodayISO,
   isPaceEligibleStudyLog,
@@ -410,8 +412,9 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                   : ''
               }`
             : 'Süre girilmedi';
+        const examTypeLabel = getExamTypeLabel(getExamType(row.exam));
         lines.push(
-          `- ${row.exam.name} (${formatTurkishDate(row.exam.date)}): ${formatTRNumber(
+          `- ${row.exam.name} [${examTypeLabel}] (${formatTurkishDate(row.exam.date)}): ${formatTRNumber(
             row.summary.totalNet,
             2
           )} / ${row.summary.totalQuestions} soru${pctStr}${deltaStr} · ${paceStr}`
@@ -1140,13 +1143,34 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {summary.mockRows.map(({ exam, summary: mSum, deltaNet }) => (
+                  {summary.mockRows.map(({ exam, summary: mSum, deltaNet }) => {
+                    const resolvedType = getExamType(exam);
+                    const isStd = resolvedType === 'standard_lgs';
+                    return (
                     <div
                       key={exam.id}
                       className="py-2.5 flex items-center justify-between gap-3 text-sm"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-primary truncate">{exam.name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-primary truncate">{exam.name}</span>
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0"
+                            style={
+                              isStd
+                                ? {
+                                    backgroundColor: 'var(--accent-soft)',
+                                    color: 'var(--accent-text)',
+                                  }
+                                : {
+                                    backgroundColor: 'var(--info-soft)',
+                                    color: 'var(--info)',
+                                  }
+                            }
+                          >
+                            {getExamTypeLabel(resolvedType)}
+                          </span>
+                        </div>
                         <div className="text-xs text-muted font-mono tabular-nums">
                           {formatTurkishDate(exam.date)} · {mSum.totalCorrect}D/{mSum.totalWrong}Y/
                           {mSum.totalBlank}B ({mSum.totalQuestions} soru) ·{' '}
@@ -1182,7 +1206,8 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

@@ -9,6 +9,7 @@ import {
   MockExam,
   MockExamType,
   PlannerTask,
+  PlannerTaskKind,
   QuestionBankBook,
   QuestionBankTest,
   Season,
@@ -690,6 +691,37 @@ export function getExamType(exam: MockExam): MockExamType {
   return 'branch_custom';
 }
 
+/**
+ * User-facing Turkish label for MockExamType (internal enum remains 'branch_custom' for backward compatibility).
+ */
+export function getExamTypeLabel(examType?: MockExamType): string {
+  return examType === 'branch_custom' ? 'AGİS / Özel' : 'Standart LGS';
+}
+
+/**
+ * Backward-compatible task kind resolver for PlannerTask:
+ * - Uses explicit `task.taskKind` if set.
+ * - Legacy tasks with `sourceTestId` default to 'question_bank', otherwise 'standard'.
+ */
+export function getPlannerTaskKind(
+  task: Pick<PlannerTask, 'taskKind' | 'sourceTestId'>
+): PlannerTaskKind {
+  if (
+    task.taskKind === 'mock_exam' ||
+    task.taskKind === 'question_bank' ||
+    task.taskKind === 'standard'
+  ) {
+    return task.taskKind;
+  }
+  return task.sourceTestId ? 'question_bank' : 'standard';
+}
+
+export function isMockExamTask(
+  task: Pick<PlannerTask, 'taskKind' | 'sourceTestId'>
+): boolean {
+  return getPlannerTaskKind(task) === 'mock_exam';
+}
+
 export function calculateMockSummary(exam: MockExam) {
   const applyPenalty = exam.applyThreeWrongPenalty ?? true;
   let totalCorrect = 0;
@@ -1235,10 +1267,12 @@ export function buildAnonymizedCoachContext(data: AppData) {
     .map((m) => {
       const summary = calculateMockSummary(m);
       const applyPenalty = m.applyThreeWrongPenalty ?? true;
+      const resolvedType = getExamType(m);
       return {
         name: m.name,
         date: m.date,
-        examType: getExamType(m),
+        examType: resolvedType,
+        examTypeLabel: getExamTypeLabel(resolvedType),
         totalNet: summary.totalNet,
         totalQuestions: summary.totalQuestions,
         successPct: summary.successPct,

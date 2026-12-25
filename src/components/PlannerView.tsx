@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  ClipboardCheck,
   Clock,
   Coffee,
   Edit3,
@@ -28,6 +29,8 @@ import {
 import {
   AppData,
   DayOfWeekKey,
+  MockExamTaskPrefill,
+  MockExamType,
   PlannerTask,
   QuestionBankBook,
   QuestionBankProgressEntry,
@@ -35,9 +38,11 @@ import {
 } from '../types';
 import {
   addDaysISO,
+  calculateMockSummary,
   computeInterTaskBreakMinutes,
   DAY_SHORT_LABELS,
   DAYS_OF_WEEK,
+  formatTRNumber,
   formatTurkishMonthYear,
   formatTurkishShortDate,
   formatTurkishWeekRange,
@@ -45,11 +50,13 @@ import {
   getDayCapacityLevel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getExamTypeLabel,
   getMonthCalendarCells,
   getTodayISO,
   getWeekDaysForDate,
   getWeekStartISO,
   isDateMarkedRest,
+  isMockExamTask,
   resolvePlannerTaskDateISO,
   shiftYearMonth,
   TASK_BREAK_MINUTES,
@@ -95,7 +102,8 @@ interface PlannerViewProps {
   desktopViewPreference?: PlannerDesktopViewMode;
   onChangeDesktopViewPreference?: (mode: PlannerDesktopViewMode) => void;
   onOpenWrittenExam?: (examId: string) => void;
-  onOpenMockExams?: () => void;
+  onOpenMockExams?: (examId?: string) => void;
+  onOpenMockExamEntry?: (prefill: Omit<MockExamTaskPrefill, 'nonce'>) => void;
   onStartTaskTimer?: (ctx: TaskCompletionContext) => void;
   onCompleteTaskDirect?: (payload: TaskCompletionPayload) => void;
 }
@@ -135,6 +143,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onChangeDesktopViewPreference,
   onOpenWrittenExam,
   onOpenMockExams,
+  onOpenMockExamEntry,
   onStartTaskTimer,
   onCompleteTaskDirect,
 }) => {
@@ -218,7 +227,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [modalInitialDay, setModalInitialDay] = useState<DayOfWeekKey | 'pool'>(() =>
     getDayOfWeekKey(todayISO)
   );
-  const [modalInitialTab, setModalInitialTab] = useState<'free' | 'qb'>('free');
+  const [modalInitialTab, setModalInitialTab] = useState<'free' | 'qb' | 'mock'>('free');
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
   // Student-only Task Detail Pop-up & manual D/Y completion modal state
@@ -280,12 +289,33 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     [data.archivedBookIds]
   );
 
+  const mockExamById = useMemo(
+    () => new Map(data.mockExams.map((m) => [m.id, m])),
+    [data.mockExams]
+  );
+
+  const linkedMockExamIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const task of data.plannerTasks) {
+      if (isMockExamTask(task) && task.linkedExamId) {
+        set.add(task.linkedExamId);
+      }
+    }
+    return set;
+  }, [data.plannerTasks]);
+
   const detailTask = useMemo(
     () => (detailTaskId ? data.plannerTasks.find((t) => t.id === detailTaskId) || null : null),
     [detailTaskId, data.plannerTasks]
   );
 
   const buildStudentTaskDetailTarget = (task: PlannerTask): StudentTaskDetailTarget => {
+    const mockTask = isMockExamTask(task);
+    const linkedMock =
+      mockTask && task.linkedExamId ? mockExamById.get(task.linkedExamId) : undefined;
+    const linkedMockSummary = linkedMock ? calculateMockSummary(linkedMock) : null;
+    const resolvedDateISO = resolvePlannerTaskDateISO(task, todayISO) || undefined;
+
     const meta = task.sourceTestId ? testLookup.get(task.sourceTestId) || null : null;
     const progressEntry = task.sourceTestId
       ? data.questionBankProgress?.[task.sourceTestId]
@@ -299,12 +329,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     const assignedDayLabel =
       task.day === 'pool'
         ? 'Görev Havuzu'
-        : task.scheduledDate
-          ? `${task.day} (${formatTurkishShortDate(task.scheduledDate)})`
+        : resolvedDateISO
+          ? `${task.day} (${formatTurkishShortDate(resolvedDateISO)})`
           : task.day;
 
     const completedDurationMinutes =
       task.completedDurationMinutes ??
+      linkedMock?.durationMinutes ??
       (typeof progressEntry?.dur === 'number' && progressEntry.dur > 0
         ? Math.round(progressEntry.dur)
         : undefined) ??
@@ -312,16 +343,19 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
     const completedCorrect =
       task.completedCorrect ??
+      linkedMockSummary?.totalCorrect ??
       (typeof progressEntry?.c === 'number' ? progressEntry.c : undefined) ??
       (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.correct : undefined);
 
     const completedWrong =
       task.completedWrong ??
+      linkedMockSummary?.totalWrong ??
       (typeof progressEntry?.w === 'number' ? progressEntry.w : undefined) ??
       (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.wrong : undefined);
 
     const completedBlank =
       task.completedBlank ??
+      linkedMockSummary?.totalBlank ??
       (typeof progressEntry?.b === 'number' ? progressEntry.b : undefined) ??
       (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.blank : undefined);
 
@@ -331,7 +365,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       subject: task.subject,
       completed: task.completed,
       sourceTestId: task.sourceTestId,
-      questionCount: meta?.test.questionCount ?? task.targetQuestions,
+      taskKind: mockTask ? 'mock_exam' : task.taskKind,
+      examType: mockTask ? task.examType || 'standard_lgs' : undefined,
+      linkedExamId: mockTask ? task.linkedExamId : undefined,
+      assignedDateISO: resolvedDateISO,
+      questionCount:
+        linkedMockSummary?.totalQuestions ?? meta?.test.questionCount ?? task.targetQuestions,
       estimatedMinutes: task.estimatedMinutes,
       assignedDayLabel,
       isWrittenExamPrep: task.isWrittenExamPrep,
@@ -344,7 +383,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       completedCorrect,
       completedWrong,
       completedBlank,
-      completedAt: task.completedAt || progressEntry?.cd || matchedLog?.date,
+      completedAt: task.completedAt || linkedMock?.date || progressEntry?.cd || matchedLog?.date,
+      linkedMockNet: linkedMockSummary?.totalNet,
+      linkedMockSuccessPct: linkedMockSummary?.successPct,
+      linkedMockDurationMinutes: linkedMock?.durationMinutes,
+      linkedMockTotalQuestions: linkedMockSummary?.totalQuestions,
     };
   };
 
@@ -359,6 +402,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     data.questionBankProgress,
     data.studyLogs,
     testLookup,
+    mockExamById,
+    todayISO,
   ]);
 
   const toCompletionContext = (target: StudentTaskDetailTarget): TaskCompletionContext => ({
@@ -366,6 +411,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     taskTitle: target.title,
     subject: target.subject,
     sourceTestId: target.sourceTestId,
+    taskKind: target.taskKind,
+    examType: target.examType,
+    assignedDateISO: target.assignedDateISO,
+    note: target.note,
     questionCount: target.questionCount,
     estimatedMinutes: target.estimatedMinutes,
     assignedDay: target.assignedDayLabel,
@@ -446,7 +495,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     return map;
   }, [data, displayedWeekDays, currentWeekDateSet, testLookup, archivedSet, todayISO]);
 
-  // Written exams & Mock exams indexed by dateISO inside the VIEWED week
+  // Written exams & UNLINKED Mock exams indexed by dateISO inside the VIEWED week
+  // (Double-badge protection: mock exams already linked to a scheduled PlannerTask are NOT shown again here)
   const examsByDate = useMemo(() => {
     const map = new Map<
       string,
@@ -463,11 +513,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       if (bucket) bucket.written.push(exam);
     }
     for (const mock of data.mockExams) {
+      if (linkedMockExamIds.has(mock.id)) continue;
       const bucket = map.get(mock.date);
       if (bucket) bucket.mocks.push(mock);
     }
     return map;
-  }, [data.writtenExams, data.mockExams, displayedWeekDays]);
+  }, [data.writtenExams, data.mockExams, displayedWeekDays, linkedMockExamIds]);
 
   // Tasks grouped by VIEWED week days (using legacy-safe date resolver), pool, and other-week tasks
   const {
@@ -513,9 +564,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       }
     }
 
-    // Sort tasks inside each day: uncompleted first, then completed
+    // Sort tasks inside each day: uncompleted mock exams first, then other uncompleted, then completed
     for (const d of DAYS_OF_WEEK) {
-      byDay[d].sort((a, b) => Number(a.completed) - Number(b.completed));
+      byDay[d].sort((a, b) => {
+        const doneDiff = Number(a.completed) - Number(b.completed);
+        if (doneDiff !== 0) return doneDiff;
+        return Number(isMockExamTask(b)) - Number(isMockExamTask(a));
+      });
     }
     otherWeek.sort((a, b) => a.resolvedDateISO.localeCompare(b.resolvedDateISO));
 
@@ -529,8 +584,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       })
       .sort((a, b) => a.date.localeCompare(b.date));
 
+    // Unplanned / unlinked mock exams in the viewed week (zero double-counting with scheduled mock exam tasks)
     const mocksInWeek = data.mockExams
-      .filter((m) => m.date >= activeWeekStartISO && m.date <= activeWeekEndISO)
+      .filter(
+        (m) =>
+          m.date >= activeWeekStartISO &&
+          m.date <= activeWeekEndISO &&
+          !linkedMockExamIds.has(m.id)
+      )
       .sort((a, b) => a.date.localeCompare(b.date));
 
     return {
@@ -550,6 +611,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     activeWeekStartISO,
     activeWeekEndISO,
     todayISO,
+    linkedMockExamIds,
   ]);
 
   // Monthly calendar cells & per-date summary counts (for Aylık Takvim view)
@@ -592,6 +654,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       if (bucket) {
         bucket.totalTasks += 1;
         if (task.completed) bucket.completedTasks += 1;
+        if (isMockExamTask(task)) bucket.mockCount += 1;
       }
     }
 
@@ -601,6 +664,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     }
 
     for (const mock of data.mockExams) {
+      if (linkedMockExamIds.has(mock.id)) continue;
       const bucket = map.get(mock.date);
       if (bucket) bucket.mockCount += 1;
     }
@@ -616,11 +680,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     data.restDayExclusions,
     currentWeekDateSet,
     todayISO,
+    linkedMockExamIds,
   ]);
 
   const activeDayTasks = tasksByDay[selectedDay] || [];
 
-  const openAddModal = (day: DayOfWeekKey | 'pool', tab: 'free' | 'qb' = 'free') => {
+  const openAddModal = (day: DayOfWeekKey | 'pool', tab: 'free' | 'qb' | 'mock' = 'free') => {
     setModalMode('add');
     setModalInitialDay(day);
     setModalInitialTab(isCoach ? tab : 'free');
@@ -700,6 +765,48 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     );
   };
 
+  // Coach-only scheduling of a Mock Exam task (Standard LGS or AGİS / Özel)
+  const handleAddMockExamTask = (payload: {
+    name: string;
+    examType: MockExamType;
+    assignedDate: string;
+    targetQuestions?: number;
+    estimatedMinutes?: number;
+    note?: string;
+  }) => {
+    if (!isCoach) return;
+    const targetDayKey = getDayOfWeekKey(payload.assignedDate);
+    const newTask: PlannerTask = {
+      id: `pt-mock-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title: payload.name,
+      subject: 'Diğer',
+      day: targetDayKey,
+      scheduledDate: payload.assignedDate,
+      assignedDate: payload.assignedDate,
+      weekStart: getWeekStartISO(payload.assignedDate),
+      targetQuestions: payload.targetQuestions,
+      estimatedMinutes: payload.estimatedMinutes,
+      completed: false,
+      taskKind: 'mock_exam',
+      examType: payload.examType,
+      ...(payload.note ? { note: payload.note } : {}),
+      createdAt: todayISO,
+      createdBy: 'coach',
+    };
+
+    onUpdateData((prev) => ({
+      ...prev,
+      plannerTasks: [...prev.plannerTasks, newTask],
+    }));
+
+    jumpToDate(payload.assignedDate);
+    showNotice(
+      `"${payload.name}" (${getExamTypeLabel(payload.examType)}) ${formatTurkishShortDate(
+        payload.assignedDate
+      )} tarihine deneme sınavı olarak planlandı.`
+    );
+  };
+
   // Single-click "Bu güne taşı" inside Question Bank picker
   const handleMoveAssignedTestToDate = (
     meta: QuestionBankTestMeta,
@@ -721,6 +828,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       estimatedMinutes?: number;
       targetQuestions?: number;
       isWrittenExamPrep?: boolean;
+      examType?: MockExamType;
+      note?: string;
     }
   ) => {
     onUpdateData((prev) => ({
@@ -734,6 +843,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               typeof patch.estimatedMinutes === 'number' && patch.estimatedMinutes > 0
                 ? patch.estimatedMinutes
                 : t.estimatedMinutes,
+          };
+        }
+        if (isMockExamTask(t)) {
+          return {
+            ...t,
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+            ...(patch.examType !== undefined ? { examType: patch.examType } : {}),
+            estimatedMinutes: patch.estimatedMinutes,
+            targetQuestions: patch.targetQuestions,
+            note: patch.note,
           };
         }
         return {
@@ -778,6 +897,24 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     // Student mode: never silently mark complete without D/Y entry; open Student Task Detail Pop-up
     if (!isCoach) {
       setStudentDetailTaskId(task.id);
+      return;
+    }
+
+    // Scheduled Mock Exam task: route uncompleted to pre-filled Deneme Ekle; completed opens detail/analysis
+    if (isMockExamTask(task)) {
+      if (!task.completed && onOpenMockExamEntry) {
+        onOpenMockExamEntry({
+          taskId: task.id,
+          name: task.title,
+          date: resolvePlannerTaskDateISO(task, todayISO) || todayISO,
+          examType: task.examType || 'standard_lgs',
+          plannedQuestions: task.targetQuestions,
+          durationMinutes: task.estimatedMinutes,
+          note: task.note,
+        });
+        return;
+      }
+      openDetailModal(task);
       return;
     }
 
@@ -1234,14 +1371,29 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           )}
 
           {isCoach && (
-            <button
-              type="button"
-              onClick={() => openAddModal(selectedDay, 'qb')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
-            >
-              <BookMarked className="w-4 h-4 shrink-0" />
-              <span>Soru Bankasından Seç</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => openAddModal(selectedDay, 'qb')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg border border-accent bg-accent-soft text-accent hover:opacity-90 transition-opacity whitespace-nowrap"
+              >
+                <BookMarked className="w-4 h-4 shrink-0" />
+                <span>Soru Bankasından Seç</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openAddModal(selectedDay, 'mock')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg border transition-opacity hover:opacity-90 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--info-soft)',
+                  borderColor: 'var(--info)',
+                  color: 'var(--info)',
+                }}
+              >
+                <ClipboardCheck className="w-4 h-4 shrink-0" />
+                <span>Deneme Planla</span>
+              </button>
+            </>
           )}
 
           {onOpenPeriodSummary && (
@@ -1793,7 +1945,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 key={`me-${mock.id}`}
                                 type="button"
                                 draggable={false}
-                                onClick={() => onOpenMockExams?.()}
+                                onClick={() => onOpenMockExams?.(mock.id)}
                                 title={`Deneme Sınavı: ${mock.name}`}
                                 className="w-full text-left px-2 py-1 rounded-md border text-[11px] font-semibold flex items-center gap-1 truncate transition-opacity hover:opacity-85"
                                 style={{
@@ -1817,11 +1969,21 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             </div>
                           ) : (
                             dayTasks.map((task, taskIdx) => {
+                              const mockTask = isMockExamTask(task);
+                              const linkedMock =
+                                mockTask && task.linkedExamId
+                                  ? mockExamById.get(task.linkedExamId)
+                                  : undefined;
+                              const linkedMockSummary = linkedMock
+                                ? calculateMockSummary(linkedMock)
+                                : null;
                               const subj = getSubjectIdentity(task.subject);
                               const meta = task.sourceTestId
                                 ? testLookup.get(task.sourceTestId) || null
                                 : null;
-                              const compactTitle = buildCompactPlannerCardTitle(task, meta);
+                              const compactTitle = mockTask
+                                ? task.title
+                                : buildCompactPlannerCardTitle(task, meta);
                               const canDrag = isCoach && !task.completed;
                               const isDragging = draggingTaskId === task.id;
 
@@ -1832,7 +1994,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                     onDragStart={(e) => handleCardDragStart(e, task)}
                                     onDragEnd={handleCardDragEnd}
                                     onClick={() => openDetailModal(task)}
-                                    title={task.title}
+                                    title={
+                                      mockTask
+                                        ? `Deneme Sınavı (${getExamTypeLabel(task.examType)}): ${task.title}`
+                                        : task.title
+                                    }
                                     role="button"
                                     tabIndex={0}
                                     onKeyDown={(e) => {
@@ -1843,12 +2009,29 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                     }}
                                     className={`group rounded-lg border border-subtle bg-surface p-2 space-y-1.5 transition-all select-none cursor-pointer hover:border-strong ${
                                       isDragging ? 'opacity-40 scale-[0.98]' : ''
-                                    } ${task.completed ? 'opacity-65' : ''}`}
+                                    } ${task.completed ? 'opacity-75' : ''}`}
                                     style={{
                                       borderLeftWidth: '4px',
-                                      borderLeftColor: subj.accent,
+                                      borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
                                     }}
                                   >
+                                    {mockTask && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none max-w-full truncate"
+                                          style={{
+                                            backgroundColor: 'var(--info-soft)',
+                                            color: 'var(--info)',
+                                          }}
+                                        >
+                                          <ClipboardCheck className="w-2.5 h-2.5 shrink-0" />
+                                          <span className="truncate">
+                                            {getExamTypeLabel(task.examType)}
+                                          </span>
+                                        </span>
+                                      </div>
+                                    )}
+
                                     <div className="flex items-start gap-1 min-w-0">
                                       {canDrag && (
                                         <GripVertical
@@ -1877,27 +2060,43 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                         )}
                                         <span className="truncate">
                                           {task.completed ? (
-                                            <>
-                                              {task.completedDurationMinutes
-                                                ? `${task.completedDurationMinutes}dk`
-                                                : task.estimatedMinutes
-                                                  ? `~${task.estimatedMinutes}dk`
+                                            mockTask && linkedMockSummary ? (
+                                              <span
+                                                className="font-semibold"
+                                                style={{ color: 'var(--success)' }}
+                                              >
+                                                {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
+                                                {linkedMockSummary.successPct}
+                                              </span>
+                                            ) : (
+                                              <>
+                                                {task.completedDurationMinutes
+                                                  ? `${task.completedDurationMinutes}dk`
+                                                  : task.estimatedMinutes
+                                                    ? `~${task.estimatedMinutes}dk`
+                                                    : ''}
+                                                {typeof task.completedCorrect === 'number' ||
+                                                typeof task.completedWrong === 'number'
+                                                  ? `${task.completedDurationMinutes || task.estimatedMinutes ? ' · ' : ''}${task.completedCorrect ?? 0}D/${task.completedWrong ?? 0}Y`
                                                   : ''}
-                                              {typeof task.completedCorrect === 'number' ||
-                                              typeof task.completedWrong === 'number'
-                                                ? `${task.completedDurationMinutes || task.estimatedMinutes ? ' · ' : ''}${task.completedCorrect ?? 0}D/${task.completedWrong ?? 0}Y`
-                                                : ''}
-                                              {task.completedAt
-                                                ? ` · ${formatTurkishShortDate(task.completedAt)}`
-                                                : ''}
-                                            </>
+                                                {task.completedAt
+                                                  ? ` · ${formatTurkishShortDate(task.completedAt)}`
+                                                  : ''}
+                                              </>
+                                            )
                                           ) : (
                                             <>
                                               {task.targetQuestions ? `${task.targetQuestions}s` : ''}
                                               {task.targetQuestions && task.estimatedMinutes ? ' · ' : ''}
-                                              {task.estimatedMinutes ? `~${task.estimatedMinutes}dk` : ''}
+                                              {task.estimatedMinutes
+                                                ? mockTask
+                                                  ? `${task.estimatedMinutes}dk`
+                                                  : `~${task.estimatedMinutes}dk`
+                                                : ''}
                                               {!task.targetQuestions && !task.estimatedMinutes
-                                                ? task.subject
+                                                ? mockTask
+                                                  ? 'Deneme Sınavı'
+                                                  : task.subject
                                                 : ''}
                                             </>
                                           )}
@@ -1941,18 +2140,26 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                           aria-label={
                                             task.completed
                                               ? isCoach
-                                                ? 'Tamamlandı işaretini kaldır'
+                                                ? mockTask
+                                                  ? 'Deneme detayı'
+                                                  : 'Tamamlandı işaretini kaldır'
                                                 : 'Tamamlandı özeti'
-                                              : 'Görevi başlat veya tamamla'
+                                              : mockTask
+                                                ? 'Deneme sınavını başlat veya sonuç gir'
+                                                : 'Görevi başlat veya tamamla'
                                           }
                                           title={
                                             task.completed
                                               ? 'Tamamlandı'
                                               : !isCoach
-                                                ? 'Görevi Aç / Başlat'
-                                                : task.sourceTestId
-                                                  ? 'Çözüldü işaretle'
-                                                  : 'Tamamla'
+                                                ? mockTask
+                                                  ? 'Sınavı Aç / Başlat'
+                                                  : 'Görevi Aç / Başlat'
+                                                : mockTask
+                                                  ? 'Sonuç Gir'
+                                                  : task.sourceTestId
+                                                    ? 'Çözüldü işaretle'
+                                                    : 'Tamamla'
                                           }
                                           className="min-w-[32px] min-h-[32px] -my-1 inline-flex items-center justify-center rounded-md hover:bg-surface-hover shrink-0"
                                         >
@@ -2264,7 +2471,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         <button
                           key={`daily-me-${mock.id}`}
                           type="button"
-                          onClick={() => onOpenMockExams?.()}
+                          onClick={() => onOpenMockExams?.(mock.id)}
                           className="min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5"
                           style={{
                             backgroundColor: 'var(--info-soft)',
@@ -2309,27 +2516,53 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     </button>
                   )}
                   {isCoach && (
-                    <button
-                      type="button"
-                      onClick={() => openAddModal(selectedDay, 'qb')}
-                      className="min-h-[42px] px-4 py-2 rounded-xl border border-accent bg-accent-soft text-accent text-sm font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <BookMarked className="w-4 h-4" />
-                      <span>Soru Bankasından Seç</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openAddModal(selectedDay, 'qb')}
+                        className="min-h-[42px] px-4 py-2 rounded-xl border border-accent bg-accent-soft text-accent text-sm font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <BookMarked className="w-4 h-4" />
+                        <span>Soru Bankasından Seç</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAddModal(selectedDay, 'mock')}
+                        className="min-h-[42px] px-4 py-2 rounded-xl border text-sm font-semibold inline-flex items-center gap-1.5"
+                        style={{
+                          backgroundColor: 'var(--info-soft)',
+                          borderColor: 'var(--info)',
+                          color: 'var(--info)',
+                        }}
+                      >
+                        <ClipboardCheck className="w-4 h-4" />
+                        <span>Deneme Sınavı Planla</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
             ) : (
               <div className="space-y-2.5">
                 {activeDayTasks.map((task, taskIdx) => {
+                  const mockTask = isMockExamTask(task);
+                  const linkedMock =
+                    mockTask && task.linkedExamId
+                      ? mockExamById.get(task.linkedExamId)
+                      : undefined;
+                  const linkedMockSummary = linkedMock
+                    ? calculateMockSummary(linkedMock)
+                    : null;
                   const subj = getSubjectIdentity(task.subject);
                   const SubjIcon = subj.icon;
                   return (
                     <React.Fragment key={task.id}>
                       <div
                         className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                        style={{
+                          borderLeftWidth: '4px',
+                          borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
+                        }}
                       >
                         <div className="flex items-start gap-3 flex-1 min-w-0">
                           <button
@@ -2360,17 +2593,38 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               {task.title}
                             </div>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted mt-1">
-                              <span
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
-                                style={{
-                                  backgroundColor: subj.bg,
-                                  color: subj.text,
-                                  borderColor: subj.border,
-                                }}
-                              >
-                                <SubjIcon className="w-3 h-3 shrink-0" />
-                                <span>{task.subject}</span>
-                              </span>
+                              {mockTask ? (
+                                <>
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                                    style={{
+                                      backgroundColor: 'var(--info-soft)',
+                                      color: 'var(--info)',
+                                      borderColor: 'var(--info)',
+                                    }}
+                                  >
+                                    <ClipboardCheck className="w-3 h-3 shrink-0" />
+                                    <span>Deneme Sınavı</span>
+                                  </span>
+                                  <span
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold text-xs border border-subtle bg-surface text-secondary"
+                                  >
+                                    {getExamTypeLabel(task.examType)}
+                                  </span>
+                                </>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                                  style={{
+                                    backgroundColor: subj.bg,
+                                    color: subj.text,
+                                    borderColor: subj.border,
+                                  }}
+                                >
+                                  <SubjIcon className="w-3 h-3 shrink-0" />
+                                  <span>{task.subject}</span>
+                                </span>
+                              )}
                               {task.sourceTestId && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
                                   <BookMarked className="w-3 h-3 shrink-0" />
@@ -2382,19 +2636,19 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                   )}
                                 </span>
                               )}
-                              {task.estimatedMinutes && (
-                                <>
-                                  <span>·</span>
-                                  <span className="font-mono tabular-nums">
-                                    {task.estimatedMinutes} dk
-                                  </span>
-                                </>
-                              )}
                               {task.targetQuestions && (
                                 <>
                                   <span>·</span>
                                   <span className="font-mono tabular-nums">
                                     {task.targetQuestions} soru
+                                  </span>
+                                </>
+                              )}
+                              {task.estimatedMinutes && (
+                                <>
+                                  <span>·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {task.estimatedMinutes} dk
                                   </span>
                                 </>
                               )}
@@ -2417,23 +2671,35 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                     color: 'var(--success)',
                                   }}
                                 >
-                                  <span>
-                                    Tamamlandı
-                                    {task.completedAt
-                                      ? `: ${formatTurkishShortDate(task.completedAt)}`
-                                      : ''}
-                                  </span>
-                                  {task.completedDurationMinutes
-                                    ? ` · ${task.completedDurationMinutes} dk`
-                                    : ''}
-                                  {(typeof task.completedCorrect === 'number' ||
-                                    typeof task.completedWrong === 'number') &&
-                                    ` · ${task.completedCorrect ?? 0}D/${task.completedWrong ?? 0}Y${
-                                      typeof task.completedBlank === 'number' &&
-                                      task.completedBlank > 0
-                                        ? `/${task.completedBlank}B`
-                                        : ''
-                                    }`}
+                                  {mockTask && linkedMockSummary ? (
+                                    <span>
+                                      Tamamlandı · {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
+                                      {linkedMockSummary.successPct}
+                                      {linkedMock?.durationMinutes
+                                        ? ` · ${linkedMock.durationMinutes} dk`
+                                        : ''}
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <span>
+                                        Tamamlandı
+                                        {task.completedAt
+                                          ? `: ${formatTurkishShortDate(task.completedAt)}`
+                                          : ''}
+                                      </span>
+                                      {task.completedDurationMinutes
+                                        ? ` · ${task.completedDurationMinutes} dk`
+                                        : ''}
+                                      {(typeof task.completedCorrect === 'number' ||
+                                        typeof task.completedWrong === 'number') &&
+                                        ` · ${task.completedCorrect ?? 0}D/${task.completedWrong ?? 0}Y${
+                                          typeof task.completedBlank === 'number' &&
+                                          task.completedBlank > 0
+                                            ? `/${task.completedBlank}B`
+                                            : ''
+                                        }`}
+                                    </>
+                                  )}
                                 </span>
                               ) : (
                                 (displayedWeekDays.find((d) => d.dayKey === selectedDay)?.dateISO ||
@@ -2450,10 +2716,31 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 )
                               )}
                             </div>
+                            {mockTask && task.note?.trim() && (
+                              <p className="text-xs text-secondary mt-1.5 line-clamp-2 break-words">
+                                Not: {task.note}
+                              </p>
+                            )}
                           </button>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                          {mockTask && task.completed && task.linkedExamId && onOpenMockExams && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenMockExams(task.linkedExamId)}
+                              className="min-h-[40px] px-2.5 py-1.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap hover:opacity-90"
+                              style={{
+                                backgroundColor: 'var(--info-soft)',
+                                borderColor: 'var(--info)',
+                                color: 'var(--info)',
+                              }}
+                            >
+                              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                              <span>Analizde Gör</span>
+                            </button>
+                          )}
+
                           {isCoach && task.sourceTestId && !task.completed && (
                             <button
                               type="button"
@@ -2479,7 +2766,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 ? 'Taşı / Düzenle'
                                 : task.completed
                                   ? 'Özet'
-                                  : 'Başlat / Detay'}
+                                  : mockTask
+                                    ? 'Sınavı Aç'
+                                    : 'Başlat / Detay'}
                             </span>
                           </button>
 
@@ -2718,7 +3007,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 <button
                   key={mock.id}
                   type="button"
-                  onClick={() => onOpenMockExams?.()}
+                  onClick={() => onOpenMockExams?.(mock.id)}
                   className="text-left px-3.5 py-2.5 rounded-xl border border-subtle bg-canvas hover:bg-surface-hover flex items-start justify-between gap-3 transition-colors"
                   style={{ borderLeftWidth: '4px', borderLeftColor: 'var(--info)' }}
                 >
@@ -2838,7 +3127,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       </section>
 
-      {/* Two-Tab Add Task Modal & Task Detail / Edit / Move Modal */}
+      {/* Three-Tab Add Task Modal & Task Detail / Edit / Move Modal */}
       <PlannerTaskModal
         isOpen={modalOpen}
         mode={modalMode}
@@ -2855,6 +3144,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onClose={() => setModalOpen(false)}
         onAddFreeTask={handleAddFreeTask}
         onAddQuestionBankTests={handleAddQuestionBankTests}
+        onAddMockExamTask={handleAddMockExamTask}
         onMoveAssignedTestToDate={handleMoveAssignedTestToDate}
         onUpdateTask={handleUpdateTaskDetails}
         onToggleTask={handleToggleTask}
@@ -2862,6 +3152,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onMoveTaskToDate={handleMoveTaskToDate}
         onSmartReschedule={handleSmartRescheduleTask}
         onDeleteTask={handleDeleteTask}
+        onOpenMockExams={(examId) => {
+          setModalOpen(false);
+          onOpenMockExams?.(examId);
+        }}
       />
 
       {/* Solve Modal triggered when Coach marks a Question Bank linked task solved */}
@@ -2877,7 +3171,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onConfirm={handleConfirmLinkedSolve}
       />
 
-      {/* Student Task Detail Pop-up (Görevi Başlat -> Focus Timer, or Manual D/Y completion) */}
+      {/* Student Task Detail Pop-up (Görevi Başlat / Sınavı Başlat -> Focus Timer, or Direct Result Entry) */}
       <StudentTaskDetailModal
         isOpen={Boolean(studentDetailTarget)}
         target={studentDetailTarget}
@@ -2889,6 +3183,22 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onManualCompleteTask={(target) => {
           setStudentDetailTaskId(null);
           setManualCompleteContext(toCompletionContext(target));
+        }}
+        onOpenMockExamEntry={(target) => {
+          setStudentDetailTaskId(null);
+          onOpenMockExamEntry?.({
+            taskId: target.taskId,
+            name: target.title,
+            date: target.assignedDateISO || todayISO,
+            examType: target.examType || 'standard_lgs',
+            plannedQuestions: target.questionCount,
+            durationMinutes: target.estimatedMinutes,
+            note: target.note,
+          });
+        }}
+        onViewMockExamAnalysis={(examId) => {
+          setStudentDetailTaskId(null);
+          onOpenMockExams?.(examId);
         }}
       />
 
@@ -2948,11 +3258,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               </div>
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-primary">
-                  Tamamlanan görevi plandan çıkar?
+                  {isMockExamTask(pendingCompletedRemoveTask)
+                    ? 'Tamamlanan deneme görevini plandan çıkar?'
+                    : 'Tamamlanan görevi plandan çıkar?'}
                 </h3>
                 <p className="text-sm text-secondary mt-1.5 leading-relaxed">
-                  Bu görev tamamlandı görünüyor. Plandan çıkarsanız bile soru bankası kaynağı ve
-                  geçmiş çözüm/çalışma kayıtları korunur.
+                  {isMockExamTask(pendingCompletedRemoveTask)
+                    ? 'Bu planlı deneme görevi haftalık plandan çıkarılır; Deneme & Analiz modülündeki gerçek sınav kaydı, netleri ve istatistikleri ASLA silinmez.'
+                    : 'Bu görev tamamlandı görünüyor. Plandan çıkarsanız bile soru bankası kaynağı ve geçmiş çözüm/çalışma kayıtları korunur.'}
                 </p>
               </div>
             </div>

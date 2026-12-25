@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  ClipboardCheck,
   Clock,
   Coffee,
   Compass,
@@ -38,6 +39,7 @@ import {
   CoachObservation,
   DailyFocusItem,
   DayOfWeekKey,
+  MockExamTaskPrefill,
   MotivationQuote,
   NavTab,
   PlannerTask,
@@ -47,6 +49,7 @@ import {
 import {
   addDaysISO,
   advanceWrongReviewRecord,
+  calculateMockSummary,
   calculateWeeklyStreak,
   daysBetweenISO,
   formatTRNumber,
@@ -57,9 +60,12 @@ import {
   getDayLoadSummary,
   getDayOfWeekKey,
   getExamPrepProgress,
+  getExamTypeLabel,
   getSubjectTargetPace,
   getTodayISO,
+  isMockExamTask,
   isPaceEligibleStudyLog,
+  resolvePlannerTaskDateISO,
   toggleRestDayInAppData,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -99,6 +105,8 @@ interface DashboardViewProps {
   isCloudMode?: boolean;
   onOpenAssignedQuestionBanks?: () => void;
   onOpenWrittenExam?: (examId: string) => void;
+  onOpenMockExams?: (examId?: string) => void;
+  onOpenMockExamEntry?: (prefill: Omit<MockExamTaskPrefill, 'nonce'>) => void;
   onOpenReadingArchive?: () => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
   personalization?: PersonalizationPrefs;
@@ -130,6 +138,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isCloudMode = false,
   onOpenAssignedQuestionBanks,
   onOpenWrittenExam,
+  onOpenMockExams,
+  onOpenMockExamEntry,
   onOpenReadingArchive,
   onCelebrate,
   personalization,
@@ -180,6 +190,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const archivedSet = useMemo(
     () => new Set(data.archivedBookIds || []),
     [data.archivedBookIds]
+  );
+  const mockExamById = useMemo(
+    () => new Map(data.mockExams.map((m) => [m.id, m])),
+    [data.mockExams]
   );
 
   const todayLoad = useMemo(
@@ -525,17 +539,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  // Student "Bugün" daily items (deduplicating QB tasks already rendered as rich test cards)
+  // Student "Bugün" daily items (deduplicating QB tasks already rendered as rich test cards,
+  // and surfacing today's scheduled Mock Exam tasks first)
   const todayPlanSummary = useMemo(() => {
     const assignedTestIds = new Set(todayAssignedQb.assignedItems.map((i) => i.testId));
-    const todayTasks = data.plannerTasks.filter((task) => {
-      const isToday = task.scheduledDate
-        ? task.scheduledDate === todayISO
-        : task.day === todayDayKey;
-      if (!isToday) return false;
+    const filteredTodayTasks = data.plannerTasks.filter((task) => {
+      if (task.day === 'pool') return false;
+      const resolvedISO = resolvePlannerTaskDateISO(task, todayISO);
+      if (resolvedISO !== todayISO) return false;
       if (task.sourceTestId && assignedTestIds.has(task.sourceTestId)) return false;
       return true;
     });
+
+    const todayMockTasks = filteredTodayTasks
+      .filter((t) => isMockExamTask(t))
+      .sort((a, b) => Number(a.completed) - Number(b.completed));
+    const todayRegularTasks = filteredTodayTasks
+      .filter((t) => !isMockExamTask(t))
+      .sort((a, b) => Number(a.completed) - Number(b.completed));
+    const todayTasks = [...todayMockTasks, ...todayRegularTasks];
+
     const pendingTasks = todayTasks.filter((t) => !t.completed);
     const completedTasks = todayTasks.filter((t) => t.completed);
 
@@ -559,6 +582,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return {
       todayTasks,
+      todayMockTasks,
+      todayRegularTasks,
       pendingTasks,
       completedTasks,
       remainingCount,
@@ -574,7 +599,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     data.readingLogs,
     data.settings.weeklyGoals.readingPages,
     todayAssignedQb.assignedItems,
-    todayDayKey,
     todayISO,
   ]);
 
@@ -593,6 +617,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       questionCount: item.meta.test.questionCount,
       estimatedMinutes: linkedTask?.estimatedMinutes || item.estimatedMinutes,
       assignedDayLabel: `Bugün (${formatTurkishShortDate(todayISO)})`,
+      assignedDateISO: todayISO,
       bookName: item.meta.book.name,
       unitName: item.meta.unitName,
       testName: item.meta.test.name,
@@ -601,6 +626,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const openStudentPlannerTaskDetail = (task: PlannerTask) => {
+    const mockTask = isMockExamTask(task);
+    const linkedMock =
+      mockTask && task.linkedExamId ? mockExamById.get(task.linkedExamId) : undefined;
+    const linkedMockSummary = linkedMock ? calculateMockSummary(linkedMock) : null;
+    const resolvedDateISO = resolvePlannerTaskDateISO(task, todayISO) || todayISO;
+
     const meta = task.sourceTestId ? testLookup.get(task.sourceTestId) || null : null;
     const progressEntry = task.sourceTestId
       ? data.questionBankProgress?.[task.sourceTestId]
@@ -617,7 +648,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       subject: task.subject,
       completed: task.completed,
       sourceTestId: task.sourceTestId,
-      questionCount: meta?.test.questionCount ?? task.targetQuestions,
+      taskKind: mockTask ? 'mock_exam' : task.taskKind,
+      examType: mockTask ? task.examType || 'standard_lgs' : undefined,
+      linkedExamId: mockTask ? task.linkedExamId : undefined,
+      assignedDateISO: resolvedDateISO,
+      questionCount:
+        linkedMockSummary?.totalQuestions ?? meta?.test.questionCount ?? task.targetQuestions,
       estimatedMinutes: task.estimatedMinutes,
       assignedDayLabel: `Bugün (${formatTurkishShortDate(todayISO)})`,
       isWrittenExamPrep: task.isWrittenExamPrep,
@@ -628,23 +664,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       testMeta: meta,
       completedDurationMinutes:
         task.completedDurationMinutes ??
+        linkedMock?.durationMinutes ??
         (typeof progressEntry?.dur === 'number' && progressEntry.dur > 0
           ? Math.round(progressEntry.dur)
           : undefined) ??
         (matchedLog && matchedLog.durationMinutes > 0 ? matchedLog.durationMinutes : undefined),
       completedCorrect:
         task.completedCorrect ??
+        linkedMockSummary?.totalCorrect ??
         (typeof progressEntry?.c === 'number' ? progressEntry.c : undefined) ??
         (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.correct : undefined),
       completedWrong:
         task.completedWrong ??
+        linkedMockSummary?.totalWrong ??
         (typeof progressEntry?.w === 'number' ? progressEntry.w : undefined) ??
         (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.wrong : undefined),
       completedBlank:
         task.completedBlank ??
+        linkedMockSummary?.totalBlank ??
         (typeof progressEntry?.b === 'number' ? progressEntry.b : undefined) ??
         (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.blank : undefined),
-      completedAt: task.completedAt || progressEntry?.cd || matchedLog?.date,
+      completedAt: task.completedAt || linkedMock?.date || progressEntry?.cd || matchedLog?.date,
+      linkedMockNet: linkedMockSummary?.totalNet,
+      linkedMockSuccessPct: linkedMockSummary?.successPct,
+      linkedMockDurationMinutes: linkedMock?.durationMinutes,
+      linkedMockTotalQuestions: linkedMockSummary?.totalQuestions,
     });
   };
 
@@ -653,6 +697,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     taskTitle: target.title,
     subject: target.subject,
     sourceTestId: target.sourceTestId,
+    taskKind: target.taskKind,
+    examType: target.examType,
+    assignedDateISO: target.assignedDateISO,
+    note: target.note,
     questionCount: target.questionCount,
     estimatedMinutes: target.estimatedMinutes,
     assignedDay: target.assignedDayLabel,
@@ -1152,6 +1200,121 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Today's Scheduled Mock Exam Tasks (Always Surfaced First) */}
+                {todayPlanSummary.todayMockTasks.map((task) => {
+                  const linkedMock = task.linkedExamId
+                    ? mockExamById.get(task.linkedExamId)
+                    : undefined;
+                  const linkedMockSummary = linkedMock
+                    ? calculateMockSummary(linkedMock)
+                    : null;
+                  return (
+                    <div
+                      key={`today-mock-${task.id}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openStudentPlannerTaskDetail(task)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openStudentPlannerTaskDetail(task);
+                        }
+                      }}
+                      className={`rounded-xl border bg-canvas p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer hover:border-strong ${
+                        task.completed ? 'opacity-80 border-subtle' : 'border-subtle'
+                      }`}
+                      style={{
+                        borderLeftWidth: '4px',
+                        borderLeftColor: 'var(--info)',
+                      }}
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                              style={{
+                                backgroundColor: 'var(--info-soft)',
+                                color: 'var(--info)',
+                                borderColor: 'var(--info)',
+                              }}
+                            >
+                              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Deneme Sınavı</span>
+                            </span>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border border-subtle bg-surface text-secondary">
+                              {getExamTypeLabel(task.examType)}
+                            </span>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
+                            {task.targetQuestions ? <span>{task.targetQuestions} soru</span> : null}
+                            {task.targetQuestions && task.estimatedMinutes ? <span>·</span> : null}
+                            {task.estimatedMinutes ? (
+                              <>
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>{task.estimatedMinutes} dk</span>
+                              </>
+                            ) : null}
+                          </span>
+                        </div>
+
+                        <div
+                          className={`text-base font-bold leading-snug break-words ${
+                            task.completed ? 'line-through text-muted' : 'text-primary'
+                          }`}
+                        >
+                          {task.title}
+                        </div>
+
+                        {task.completed && linkedMockSummary ? (
+                          <div
+                            className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums font-semibold"
+                            style={{
+                              backgroundColor: 'var(--success-soft)',
+                              color: 'var(--success)',
+                            }}
+                          >
+                            <span>Tamamlandı</span>
+                            <span>·</span>
+                            <span>{formatTRNumber(linkedMockSummary.totalNet, 2)} Net</span>
+                            <span>·</span>
+                            <span>%{linkedMockSummary.successPct}</span>
+                          </div>
+                        ) : task.note?.trim() ? (
+                          <p className="text-xs text-secondary line-clamp-2 break-words">
+                            Not: {task.note}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openStudentPlannerTaskDetail(task);
+                        }}
+                        className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
+                          task.completed
+                            ? 'border-subtle bg-surface text-secondary hover:bg-surface-hover'
+                            : 'bg-accent hover:bg-accent-hover text-accent-fg border-accent'
+                        }`}
+                      >
+                        {task.completed ? (
+                          <>
+                            <BarChart3 className="w-4 h-4 shrink-0" />
+                            <span>Tamamlandı · Analizde Gör</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4 shrink-0" />
+                            <span>Sınavı Başlat</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+
                 {/* Assigned Question Bank tests for today */}
                 {todayAssignedQb.assignedItems.map((item) => {
                   const { testId, meta, estimatedMinutes } = item;
@@ -1213,8 +1376,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   );
                 })}
 
-                {/* Today's Planner tasks */}
-                {todayPlanSummary.todayTasks.map((task) => {
+                {/* Today's Regular Planner tasks */}
+                {todayPlanSummary.todayRegularTasks.map((task) => {
                   const subj = getSubjectIdentity(task.subject);
                   const SubjIcon = subj.icon;
                   return (
@@ -2367,7 +2530,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onConfirm={handleConfirmDashboardSolve}
       />
 
-      {/* Shared Student Task Detail Pop-up (Görevi Başlat -> Focus Timer, or Manual D/Y completion) */}
+      {/* Shared Student Task Detail Pop-up (Görevi Başlat / Sınavı Başlat -> Focus Timer, or Direct Result Entry) */}
       <StudentTaskDetailModal
         isOpen={Boolean(studentDetailTarget)}
         target={studentDetailTarget}
@@ -2379,6 +2542,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onManualCompleteTask={(target) => {
           setStudentDetailTarget(null);
           setManualCompleteContext(toCompletionContext(target));
+        }}
+        onOpenMockExamEntry={(target) => {
+          setStudentDetailTarget(null);
+          onOpenMockExamEntry?.({
+            taskId: target.taskId,
+            name: target.title,
+            date: target.assignedDateISO || todayISO,
+            examType: target.examType || 'standard_lgs',
+            plannedQuestions: target.questionCount,
+            durationMinutes: target.estimatedMinutes,
+            note: target.note,
+          });
+        }}
+        onViewMockExamAnalysis={(examId) => {
+          setStudentDetailTarget(null);
+          onOpenMockExams?.(examId);
         }}
       />
 

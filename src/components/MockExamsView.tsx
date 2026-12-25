@@ -32,6 +32,7 @@ import {
   MockBranch,
   MockBranchResult,
   MockExam,
+  MockExamTaskPrefill,
   MockExamType,
   MockQuickErrorTag,
   Subject,
@@ -45,11 +46,13 @@ import {
   formatTurkishDate,
   formatTurkishShortDate,
   getExamType,
+  getExamTypeLabel,
   getMockBranchQuestionCount,
   getMockExamDurationMinutes,
   getStudyLogLessons,
   getSubjectTargetPace,
   getTodayISO,
+  isMockExamTask,
   isPaceEligibleStudyLog,
   isStandardLgsBranchDistribution,
   MOCK_BRANCHES,
@@ -70,6 +73,11 @@ import {
 interface MockExamsViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
+  prefillRequest?: MockExamTaskPrefill | null;
+  onClearPrefill?: () => void;
+  focusExamId?: string | null;
+  focusExamNonce?: number;
+  onCelebrate?: (message: string, subtitle?: string) => void;
 }
 
 type ChartExamTypeFilter = 'standard_lgs' | 'branch_custom' | 'all';
@@ -118,12 +126,23 @@ function parseNonNegativeInt(raw: string): number {
   return Math.round(parsed);
 }
 
-export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData }) => {
+export const MockExamsView: React.FC<MockExamsViewProps> = ({
+  data,
+  onUpdateData,
+  prefillRequest,
+  onClearPrefill,
+  focusExamId,
+  focusExamNonce,
+  onCelebrate,
+}) => {
   const isCoach = data.role === 'coach';
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingMockId, setEditingMockId] = useState<string | null>(null);
+  const [linkedPlannerTaskId, setLinkedPlannerTaskId] = useState<string | null>(null);
+  const [linkedPlannedQuestionsHint, setLinkedPlannedQuestionsHint] = useState<number | null>(null);
+  const [highlightedExamId, setHighlightedExamId] = useState<string | null>(null);
 
-  // Smart initial default for chart type & metric: Standart LGS -> Net, unless only Branş/Özel exist
+  // Smart initial default for chart type & metric: Standart LGS -> Net, unless only AGİS/Özel exist
   const hasOnlyCustomInitially =
     data.mockExams.length > 0 &&
     data.mockExams.every((e) => getExamType(e) === 'branch_custom');
@@ -168,6 +187,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
 
   const resetForm = () => {
     setEditingMockId(null);
+    setLinkedPlannerTaskId(null);
+    setLinkedPlannedQuestionsHint(null);
     setExamType('standard_lgs');
     setAutoReclassifiedNotice(false);
     setName('');
@@ -186,6 +207,88 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
     setSelectedQuickBranch('');
     setNotes('');
   };
+
+  // Pre-fill Add Form when launched from a scheduled Planner mock_exam task (timer or direct entry)
+  useEffect(() => {
+    if (!prefillRequest) return;
+    setEditingMockId(null);
+    setLinkedPlannerTaskId(prefillRequest.taskId || null);
+    setLinkedPlannedQuestionsHint(
+      prefillRequest.plannedQuestions && prefillRequest.plannedQuestions > 0
+        ? prefillRequest.plannedQuestions
+        : null
+    );
+    setExamType(prefillRequest.examType);
+    setAutoReclassifiedNotice(false);
+    setName(prefillRequest.name);
+    setDate(prefillRequest.date || getTodayISO());
+    setApplyThreeWrongPenalty(true);
+    setAutoComputeBlank(true);
+    setErrorCauseCounts({});
+    setQuickErrorTags([]);
+    setSelectedQuickBranch('');
+    setNotes(prefillRequest.note || '');
+    setShowSessionDurations(false);
+    setShowBranchDurations(false);
+
+    if (prefillRequest.examType === 'standard_lgs') {
+      setBranches(createStandardLgsBranchRows());
+      setCustomTotalQuestionsDraft('');
+      setDurationDraft(
+        prefillRequest.durationMinutes && prefillRequest.durationMinutes > 0
+          ? String(prefillRequest.durationMinutes)
+          : String(STANDARD_LGS_TOTAL_MINUTES)
+      );
+      setVerbalDurationDraft(String(STANDARD_LGS_VERBAL_MINUTES));
+      setNumericalDurationDraft(String(STANDARD_LGS_NUMERICAL_MINUTES));
+    } else {
+      setBranches(
+        MOCK_BRANCHES.map((branch) => ({
+          branch,
+          questionCount: 0,
+          correct: 0,
+          wrong: 0,
+          blank: 0,
+          durationMinutes: undefined,
+        }))
+      );
+      setCustomTotalQuestionsDraft(
+        prefillRequest.plannedQuestions && prefillRequest.plannedQuestions > 0
+          ? String(prefillRequest.plannedQuestions)
+          : ''
+      );
+      setDurationDraft(
+        prefillRequest.durationMinutes && prefillRequest.durationMinutes > 0
+          ? String(prefillRequest.durationMinutes)
+          : ''
+      );
+      setVerbalDurationDraft('');
+      setNumericalDurationDraft('');
+    }
+
+    setShowAddForm(true);
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, [prefillRequest]);
+
+  // Focus & gently highlight a specific saved exam when navigated from "Analizde Gör"
+  useEffect(() => {
+    if (!focusExamId || !focusExamNonce) return;
+    setHistoryExamTypeFilter('all');
+    setHighlightedExamId(focusExamId);
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-mock-exam-id="${focusExamId}"]`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+    const clearTimer = window.setTimeout(() => {
+      setHighlightedExamId((curr) => (curr === focusExamId ? null : curr));
+    }, 3800);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusExamId, focusExamNonce]);
 
   const applyStandardLgsPreset = () => {
     setExamType('standard_lgs');
@@ -577,7 +680,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       chartExamType === 'standard_lgs'
         ? 'Standart LGS'
         : chartExamType === 'branch_custom'
-          ? 'Branş / Özel'
+          ? 'AGİS / Özel'
           : 'Tüm Denemeler';
     const scopeLabel =
       selectedChartBranch === 'ALL'
@@ -900,30 +1003,80 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
       applyThreeWrongPenalty,
     };
 
+    const savedSummary = calculateMockSummary(payload);
+    const completedTaskId = !editingMockId ? linkedPlannerTaskId : null;
+    const todayISO = getTodayISO();
+
     if (editingMockId) {
       onUpdateData((prev) => ({
         ...prev,
         mockExams: prev.mockExams.map((m) => (m.id === editingMockId ? payload : m)),
       }));
     } else {
+      // Single atomic _rev + runTransaction update: save MockExam and (if linked) complete PlannerTask
       onUpdateData((prev) => ({
         ...prev,
         mockExams: [...prev.mockExams, payload],
+        ...(completedTaskId
+          ? {
+              plannerTasks: prev.plannerTasks.map((t) =>
+                t.id === completedTaskId
+                  ? {
+                      ...t,
+                      completed: true,
+                      linkedExamId: payload.id,
+                      completedAt: todayISO,
+                      completedDurationMinutes: resolvedDur ?? t.completedDurationMinutes,
+                      completedCorrect: savedSummary.totalCorrect,
+                      completedWrong: savedSummary.totalWrong,
+                      completedBlank: savedSummary.totalBlank,
+                    }
+                  : t
+              ),
+            }
+          : {}),
       }));
+
+      if (completedTaskId) {
+        const pctPart =
+          savedSummary.successPct !== null
+            ? ` · %${formatTRNumber(savedSummary.successPct, 1)}`
+            : '';
+        onCelebrate?.(
+          'Deneme tamamlandı ve kaydedildi!',
+          `${payload.name} · ${formatTRNumber(savedSummary.totalNet, 2)} Net${pctPart}`
+        );
+      }
     }
 
     resetForm();
+    onClearPrefill?.();
     setShowAddForm(false);
   };
 
   const handleDeleteMock = (id: string) => {
     if (!isCoach) return;
+    const hadLinkedTask = data.plannerTasks.some(
+      (t) => isMockExamTask(t) && t.linkedExamId === id
+    );
     onUpdateData((prev) => ({
       ...prev,
       mockExams: prev.mockExams.filter((m) => m.id !== id),
+      plannerTasks: prev.plannerTasks.map((t) =>
+        isMockExamTask(t) && t.linkedExamId === id
+          ? { ...t, linkedExamId: undefined }
+          : t
+      ),
     }));
+    if (hadLinkedTask) {
+      setWrongNotice(
+        'Deneme kaydı silindi ve haftalık plandaki görev bağlantısı temizlendi.'
+      );
+      window.setTimeout(() => setWrongNotice(null), 4200);
+    }
     if (editingMockId === id) {
       resetForm();
+      onClearPrefill?.();
       setShowAddForm(false);
     }
   };
@@ -989,12 +1142,17 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
         >
           <div className="flex items-center justify-between gap-3">
             <div className="text-lg font-bold text-primary">
-              {editingMockId ? 'Deneme Sınavını Düzenle' : 'Yeni Deneme Sınavı Kaydı'}
+              {editingMockId
+                ? 'Deneme Sınavını Düzenle'
+                : linkedPlannerTaskId
+                  ? 'Planlı Deneme Sonucu Girişi'
+                  : 'Yeni Deneme Sınavı Kaydı'}
             </div>
             <button
               type="button"
               onClick={() => {
                 resetForm();
+                onClearPrefill?.();
                 setShowAddForm(false);
               }}
               aria-label="Formu kapat"
@@ -1004,13 +1162,37 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             </button>
           </div>
 
+          {linkedPlannerTaskId && !editingMockId && (
+            <div
+              className="px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2"
+              style={{
+                backgroundColor: 'var(--info-soft)',
+                borderColor: 'var(--info)',
+                color: 'var(--info)',
+              }}
+            >
+              <Info className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <strong>Planlı deneme görevi bağlı:</strong> Ders bazlı D/Y/B sonuçlarını girip
+                kaydettiğinde haftalık plandaki deneme görevi otomatik tamamlandı olarak işaretlenir.
+                Kaydetmeden çıkarsan görev tamamlanmamış kalır.
+                {examType === 'branch_custom' && linkedPlannedQuestionsHint && (
+                  <span className="block mt-1 opacity-90">
+                    Planlanan hedef: {linkedPlannedQuestionsHint} soru — sınavdaki derslerin soru
+                    sayılarını aşağıdan girebilirsin.
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Quick Preset Bar */}
           <div className="p-3.5 rounded-xl bg-canvas border border-subtle space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <div className="text-xs font-semibold text-secondary">Deneme Şablonu ve Türü</div>
                 <p className="text-xs text-muted">
-                  Standart 90 soruluk LGS veya değişken sorulu Branş / Özel deneme seçin.
+                  Standart 90 soruluk LGS veya değişken sorulu AGİS / Özel deneme seçin.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1034,7 +1216,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       : 'bg-surface border-subtle text-secondary hover:text-primary'
                   }`}
                 >
-                  Branş / Özel
+                  AGİS / Özel
                 </button>
                 {examType === 'branch_custom' && (
                   <button
@@ -1056,7 +1238,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 }}
               >
                 <Info className="w-3.5 h-3.5 shrink-0" />
-                <span>Soru dağılımı değiştiği için Branş / Özel olarak sınıflandırıldı</span>
+                <span>Soru dağılımı değiştiği için AGİS / Özel olarak sınıflandırıldı</span>
               </div>
             )}
           </div>
@@ -1072,7 +1254,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Örn: 7. Sınıf Ocak Genel Deneme #3 veya Fen Branş Denemesi"
+                placeholder="Örn: Özdebir 2 veya AGİS 4"
                 className="w-full min-h-[42px] px-3.5 py-2 text-base rounded-lg border border-subtle bg-canvas text-primary"
               />
             </div>
@@ -1644,6 +1826,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               type="button"
               onClick={() => {
                 resetForm();
+                onClearPrefill?.();
                 setShowAddForm(false);
               }}
               className="px-4 py-2 min-h-[44px] text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
@@ -1789,7 +1972,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                   Deneme Net Gelişimi
                 </h2>
                 <p className="text-xs sm:text-sm text-muted mt-0.5">
-                  Standart LGS ve Branş / Özel denemeleri ayrı ölçeklerde izleyin
+                  Standart LGS ve AGİS / Özel denemeleri ayrı ölçeklerde izleyin
                 </p>
               </div>
               {chartSummaryStats.avgMetricValue !== null && (
@@ -1820,7 +2003,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                     },
                     {
                       id: 'branch_custom' as const,
-                      label: 'Branş / Özel',
+                      label: 'AGİS / Özel',
                       count: branchCustomMocks.length,
                     },
                     {
@@ -1962,13 +2145,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         chartExamType === 'standard_lgs'
                           ? 'Standart LGS'
                           : chartExamType === 'branch_custom'
-                            ? 'Branş / Özel'
+                            ? 'AGİS / Özel'
                             : 'Tüm Denemeler'
                       } görünümünde ${selectedChartBranch} dersi içeren deneme kaydı bulunmuyor.`
                     : chartExamType === 'standard_lgs'
                       ? 'Henüz Standart LGS deneme kaydı bulunmuyor.'
                       : chartExamType === 'branch_custom'
-                        ? 'Henüz Branş / Özel deneme kaydı bulunmuyor.'
+                        ? 'Henüz AGİS / Özel deneme kaydı bulunmuyor.'
                         : 'Gösterilecek deneme kaydı bulunmuyor.'}
               </p>
               {sortedMocks.length > 0 && (
@@ -1988,7 +2171,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                       onClick={() => handleSelectChartExamType('branch_custom')}
                       className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-subtle bg-surface text-primary hover:bg-surface-hover transition-colors"
                     >
-                      Branş / Özel Denemelerine Geç ({branchCustomMocks.length})
+                      AGİS / Özel Denemelerine Geç ({branchCustomMocks.length})
                     </button>
                   )}
                   {chartExamType === 'branch_custom' && standardLgsMocks.length > 0 && (
@@ -2069,7 +2252,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                                       }
                                 }
                               >
-                                {isStd ? 'Standart LGS' : 'Branş / Özel'}
+                                {getExamTypeLabel(pt.examType)}
                               </span>
                             </div>
                             <div className="text-muted font-mono">{pt.dateFormatted}</div>
@@ -2499,7 +2682,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                 },
                 {
                   id: 'branch_custom' as const,
-                  label: 'Branş / Özel',
+                  label: 'AGİS / Özel',
                   count: branchCustomMocks.length,
                 },
               ] as const
@@ -2553,7 +2736,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
             <p className="text-sm sm:text-base text-muted">
               {historyExamTypeFilter === 'standard_lgs'
                 ? 'Henüz Standart LGS deneme kaydı bulunmuyor.'
-                : 'Henüz Branş / Özel deneme kaydı bulunmuyor.'}
+                : 'Henüz AGİS / Özel deneme kaydı bulunmuyor.'}
             </p>
             <button
               type="button"
@@ -2569,12 +2752,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
               const summary = calculateMockSummary(exam);
               const resolvedType = getExamType(exam);
               const isStandard = resolvedType === 'standard_lgs';
+              const isHighlighted = highlightedExamId === exam.id;
               const visibleBranches = exam.branches.filter(
                 (b) => getMockBranchQuestionCount(b) > 0 || b.correct + b.wrong + b.blank > 0
               );
 
               return (
-                <div key={exam.id} className="py-4 space-y-3">
+                <div
+                  key={exam.id}
+                  data-mock-exam-id={exam.id}
+                  className={`py-4 space-y-3 transition-colors ${
+                    isHighlighted
+                      ? 'px-3 -mx-3 rounded-xl bg-accent-soft/30 ring-1 ring-accent'
+                      : ''
+                  }`}
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -2595,7 +2787,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({ data, onUpdateData
                         >
                           {isStandard
                             ? `Standart LGS · ${summary.totalQuestions}`
-                            : `Branş / Özel · ${summary.totalQuestions} soru`}
+                            : `AGİS / Özel · ${summary.totalQuestions} soru`}
                         </span>
                         {!summary.applyThreeWrongPenalty && (
                           <span

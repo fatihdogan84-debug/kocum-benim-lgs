@@ -35,7 +35,14 @@ import {
   loadRememberDevicePref,
   saveRememberDevicePref,
 } from './firebase';
-import { AppData, NavTab, StudyType, Subject, UserRole } from './types';
+import {
+  AppData,
+  MockExamTaskPrefill,
+  NavTab,
+  StudyType,
+  Subject,
+  UserRole,
+} from './types';
 import {
   applyLocalMutationMeta,
   cloudStorageService,
@@ -120,6 +127,9 @@ export default function App() {
   const [readingArchiveNonce, setReadingArchiveNonce] = useState(0);
   const [focusWrittenExamId, setFocusWrittenExamId] = useState<string | null>(null);
   const [focusWrittenExamNonce, setFocusWrittenExamNonce] = useState(0);
+  const [mockExamPrefill, setMockExamPrefill] = useState<MockExamTaskPrefill | null>(null);
+  const [focusMockExamId, setFocusMockExamId] = useState<string | null>(null);
+  const [focusMockExamNonce, setFocusMockExamNonce] = useState(0);
   const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
   const [rememberDevice, setRememberDevice] = useState<boolean>(() =>
     loadRememberDevicePref()
@@ -278,6 +288,44 @@ export default function App() {
       ? `${payload.durationMinutes} dk çalışma kaydedildi`
       : `${payload.durationMinutes} dk · ${payload.correct ?? 0}D / ${payload.wrong ?? 0}Y kaydedildi`;
     handleCelebrate('Görev tamamlandı!', subtitle);
+  };
+
+  const handleOpenMockExams = (examId?: string) => {
+    if (examId) {
+      setFocusMockExamId(examId);
+      setFocusMockExamNonce((n) => n + 1);
+    }
+    setActiveTab('mock-exams');
+  };
+
+  const handleOpenMockExamEntry = (prefill: Omit<MockExamTaskPrefill, 'nonce'>) => {
+    setMockExamPrefill({
+      ...prefill,
+      nonce: Date.now(),
+    });
+    setActiveTab('mock-exams');
+  };
+
+  const handleFinishMockExamTaskFromTimer = (
+    ctx: TaskCompletionContext,
+    elapsedMinutes: number
+  ) => {
+    setFocusTimer((prev) => ({
+      ...prev,
+      seconds: 0,
+      running: false,
+      viewMode: 'closed',
+      taskContext: null,
+    }));
+    handleOpenMockExamEntry({
+      taskId: ctx.taskId,
+      name: ctx.taskTitle,
+      date: ctx.assignedDateISO || getTodayISO(),
+      examType: ctx.examType || 'standard_lgs',
+      plannedQuestions: ctx.questionCount,
+      durationMinutes: Math.max(1, Math.round(elapsedMinutes)),
+      note: ctx.note,
+    });
   };
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
@@ -1137,6 +1185,8 @@ export default function App() {
                 setFocusWrittenExamNonce((n) => n + 1);
                 setActiveTab('written-exams');
               }}
+              onOpenMockExams={handleOpenMockExams}
+              onOpenMockExamEntry={handleOpenMockExamEntry}
               onOpenReadingArchive={() => {
                 setReadingArchiveNonce((n) => n + 1);
                 setActiveTab('study-log');
@@ -1180,7 +1230,8 @@ export default function App() {
                 setFocusWrittenExamNonce((n) => n + 1);
                 setActiveTab('written-exams');
               }}
-              onOpenMockExams={() => setActiveTab('mock-exams')}
+              onOpenMockExams={handleOpenMockExams}
+              onOpenMockExamEntry={handleOpenMockExamEntry}
               onStartTaskTimer={handleStartTaskTimer}
               onCompleteTaskDirect={handleCompleteTaskFromTimer}
             />
@@ -1204,7 +1255,15 @@ export default function App() {
             />
           )}
           {activeTab === 'mock-exams' && (
-            <MockExamsView data={effectiveData} onUpdateData={handleUpdateData} />
+            <MockExamsView
+              data={effectiveData}
+              onUpdateData={handleUpdateData}
+              prefillRequest={mockExamPrefill}
+              onClearPrefill={() => setMockExamPrefill(null)}
+              focusExamId={focusMockExamId}
+              focusExamNonce={focusMockExamNonce}
+              onCelebrate={handleCelebrate}
+            />
           )}
           {activeTab === 'arsenal' && (
             <ArsenalView
@@ -1306,6 +1365,7 @@ export default function App() {
         onDiscardAndClose={handleDiscardFocusTimer}
         onSaveAndFinish={handleFinishFocusTimer}
         onCompleteTaskWithResult={handleCompleteTaskFromTimer}
+        onFinishMockExamTask={handleFinishMockExamTaskFromTimer}
       />
 
       {/* Lightweight CSS/SVG Micro Celebration Overlay */}

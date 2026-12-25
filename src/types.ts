@@ -122,11 +122,26 @@ export interface CompletedBook {
   updatedAt?: string;
 }
 
+export type PlannerTaskKind = 'standard' | 'question_bank' | 'mock_exam';
+
+export interface MockExamTaskPrefill {
+  nonce: number;
+  taskId?: string;
+  name: string;
+  date: string; // YYYY-MM-DD
+  examType: MockExamType;
+  plannedQuestions?: number;
+  durationMinutes?: number;
+  note?: string;
+}
+
 export interface PlannerTask {
   id: string;
   title: string;
   subject: Subject;
   day: DayOfWeekKey | 'pool';
+  taskKind?: PlannerTaskKind; // Optional kind: 'standard' | 'question_bank' | 'mock_exam' (legacy fallback: sourceTestId ? 'question_bank' : 'standard')
+  examType?: MockExamType; // Optional mock exam type when taskKind === 'mock_exam' ('standard_lgs' | 'branch_custom')
   estimatedMinutes?: number;
   targetQuestions?: number;
   completed: boolean;

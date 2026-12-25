@@ -7,7 +7,7 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { Subject } from '../types';
+import { MockExamType, PlannerTaskKind, Subject } from '../types';
 import { formatTRNumber } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import { QuestionBankTestMeta } from '../services/questionBankSync';
@@ -16,6 +16,10 @@ export interface TaskCompletionContext {
   taskId?: string;
   taskTitle: string;
   subject: Subject;
+  taskKind?: PlannerTaskKind;
+  examType?: MockExamType;
+  assignedDateISO?: string;
+  note?: string;
   sourceTestId?: string;
   questionCount?: number;
   estimatedMinutes?: number;

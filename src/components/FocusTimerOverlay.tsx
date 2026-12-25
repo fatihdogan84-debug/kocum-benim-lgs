@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookMarked,
   Check,
+  ClipboardCheck,
   LogOut,
   Maximize2,
   Minimize2,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { StudyType, Subject } from '../types';
+import { getExamTypeLabel } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import {
   TaskCompletionContext,
@@ -51,6 +53,7 @@ interface FocusTimerOverlayProps {
   onDiscardAndClose: () => void;
   onSaveAndFinish: (minutes: number) => void;
   onCompleteTaskWithResult?: (payload: TaskCompletionPayload) => void;
+  onFinishMockExamTask?: (context: TaskCompletionContext, elapsedMinutes: number) => void;
 }
 
 const SAFE_EXIT_THRESHOLD_SECONDS = 10;
@@ -66,6 +69,7 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   onDiscardAndClose,
   onSaveAndFinish,
   onCompleteTaskWithResult,
+  onFinishMockExamTask,
 }) => {
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
   const [shortTimerPrompt, setShortTimerPrompt] = useState(false);
@@ -73,6 +77,7 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   const wasRunningBeforePromptRef = useRef(false);
 
   const hasTaskContext = Boolean(timer.taskContext);
+  const isMockExamTaskContext = timer.taskContext?.taskKind === 'mock_exam';
 
   // Clear local dialogs whenever the overlay fully closes
   useEffect(() => {
@@ -143,6 +148,15 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   };
 
   const handleSaveAndFinishDirect = () => {
+    if (isMockExamTaskContext && timer.taskContext && onFinishMockExamTask) {
+      // Mock exam task: DO NOT open single D/Y modal; open pre-filled Deneme Ekle form
+      const mins = Math.max(1, Math.round(timer.seconds / 60));
+      setExitPromptOpen(false);
+      setShortTimerPrompt(false);
+      setCompletionModalOpen(false);
+      onFinishMockExamTask(timer.taskContext, mins);
+      return;
+    }
     if (hasTaskContext) {
       // Task context active: Pause and open mandatory D/Y Task Completion Modal
       handleOpenTaskCompletionForm();
@@ -168,6 +182,14 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   };
 
   const handleSaveAndFinishFromExitPrompt = () => {
+    if (isMockExamTaskContext && timer.taskContext && onFinishMockExamTask) {
+      const mins = Math.max(1, Math.round(timer.seconds / 60));
+      setExitPromptOpen(false);
+      setShortTimerPrompt(false);
+      setCompletionModalOpen(false);
+      onFinishMockExamTask(timer.taskContext, mins);
+      return;
+    }
     if (hasTaskContext) {
       handleOpenTaskCompletionForm();
       return;
@@ -391,17 +413,36 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
         {/* Study / Active Task Context Header */}
         <div className="text-center space-y-2 max-w-2xl">
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold border"
-              style={{
-                backgroundColor: subjIdentity.bg,
-                color: subjIdentity.text,
-                borderColor: subjIdentity.border,
-              }}
-            >
-              <SubjIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>{timer.subject}</span>
-            </span>
+            {isMockExamTaskContext ? (
+              <>
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold border"
+                  style={{
+                    backgroundColor: 'var(--info-soft)',
+                    color: 'var(--info)',
+                    borderColor: 'var(--info)',
+                  }}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Deneme Sınavı</span>
+                </span>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold bg-accent-soft text-accent border border-accent/25">
+                  {getExamTypeLabel(timer.taskContext?.examType || 'standard_lgs')}
+                </span>
+              </>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold border"
+                style={{
+                  backgroundColor: subjIdentity.bg,
+                  color: subjIdentity.text,
+                  borderColor: subjIdentity.border,
+                }}
+              >
+                <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>{timer.subject}</span>
+              </span>
+            )}
 
             {timer.taskContext?.sourceTestId && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
@@ -414,15 +455,17 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
               <span className="px-2.5 py-1 rounded-lg text-xs sm:text-sm font-mono font-bold bg-surface border border-subtle text-primary">
                 {timer.taskContext.questionCount} soru
               </span>
-            ) : (
+            ) : !isMockExamTaskContext ? (
               <span className="text-xs sm:text-sm font-medium text-muted">
                 Odak Süresi · {timer.studyType}
               </span>
-            )}
+            ) : null}
 
             {timer.taskContext?.estimatedMinutes && timer.taskContext.estimatedMinutes > 0 && (
               <span className="text-xs font-mono text-muted">
-                Hedef ~{timer.taskContext.estimatedMinutes} dk
+                {isMockExamTaskContext
+                  ? `Süre ${timer.taskContext.estimatedMinutes} dk`
+                  : `Hedef ~${timer.taskContext.estimatedMinutes} dk`}
               </span>
             )}
           </div>

@@ -4,12 +4,14 @@ import {
   Archive,
   ArchiveRestore,
   ArrowRight,
+  ArrowUp,
   BookMarked,
   CalendarCheck2,
   CalendarDays,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Coffee,
@@ -67,12 +69,14 @@ import {
   formatMinutesReadable,
   formatTRNumber,
   formatTurkishShortDate,
+  formatTurkishWeekRange,
   getCurrentWeekDays,
   getDailyTargetMinutes,
   getDayLoadSummary,
   getDayOfWeekKey,
   getEffectiveCapacityThresholds,
   getTodayISO,
+  getWeekDaysForDate,
   SUBJECTS,
 } from '../utils/calculations';
 import { buildBookTimeMetricsMap } from '../services/questionBankAnalytics';
@@ -144,9 +148,11 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
 
   // Target Day Picker state (Coach Normal Mode)
   const [dayRangeMode, setDayRangeMode] = useState<DayStripRangeMode>('rolling7');
+  const [dayStripWeekOffset, setDayStripWeekOffset] = useState<number>(0);
   const [selectedTargetDate, setSelectedTargetDate] = useState<string>(todayISO);
   const [restAssignToast, setRestAssignToast] = useState<string | null>(null);
   const restToastTimerRef = useRef<number | null>(null);
+  const dayPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Solve modal state
   const [solveTarget, setSolveTarget] = useState<{
@@ -160,6 +166,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [lessonFilter, setLessonFilter] = useState<Subject | 'ALL'>('ALL');
   const [gradeFilter, setGradeFilter] = useState<7 | 8 | 'ALL'>('ALL');
+  const [bookFilter, setBookFilter] = useState<string>('ALL');
+  const [unitFilter, setUnitFilter] = useState<string>('ALL');
   const [levelFilter, setLevelFilter] = useState<QuestionBankLevel | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<QuestionBankTestStatus | 'ALL'>('ALL');
   const [showArchived, setShowArchived] = useState(false);
@@ -168,6 +176,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   const activeAdvancedFilterCount =
     (lessonFilter !== 'ALL' ? 1 : 0) +
     (gradeFilter !== 'ALL' ? 1 : 0) +
+    (bookFilter !== 'ALL' ? 1 : 0) +
+    (unitFilter !== 'ALL' ? 1 : 0) +
     (levelFilter !== 'ALL' ? 1 : 0) +
     (statusFilter !== 'ALL' ? 1 : 0) +
     (showArchived ? 1 : 0);
@@ -427,6 +437,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   );
 
   const dayStripCards = useMemo(() => {
+    const shiftedAnchorISO = addDaysISO(todayISO, dayStripWeekOffset * 7);
     const rawDays: Array<{
       dateISO: string;
       dayKey: DayOfWeekKey;
@@ -434,9 +445,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       isToday: boolean;
     }> =
       dayRangeMode === 'currentWeek'
-        ? currentWeekDays
+        ? getWeekDaysForDate(shiftedAnchorISO, todayISO)
         : Array.from({ length: 7 }, (_, idx) => {
-            const dateISO = addDaysISO(todayISO, idx);
+            const dateISO = addDaysISO(shiftedAnchorISO, idx);
             const dayKey = getDayOfWeekKey(dateISO);
             return {
               dateISO,
@@ -475,7 +486,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     });
   }, [
     dayRangeMode,
-    currentWeekDays,
+    dayStripWeekOffset,
     currentWeekDateSet,
     todayISO,
     data,
@@ -483,11 +494,21 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     archivedSet,
   ]);
 
-  // Keep selectedTargetDate valid inside current strip if user toggles strip mode
+  const dayStripRangeLabel = useMemo(() => {
+    if (dayStripCards.length === 0) return '';
+    return formatTurkishWeekRange(
+      dayStripCards[0].dateISO,
+      dayStripCards[dayStripCards.length - 1].dateISO
+    );
+  }, [dayStripCards]);
+
+  // Keep selectedTargetDate valid inside current strip if user navigates weeks or toggles strip mode
   useEffect(() => {
     if (!dayStripCards.some((c) => c.dateISO === selectedTargetDate)) {
       const todayInStrip = dayStripCards.find((c) => c.isToday);
-      setSelectedTargetDate(todayInStrip ? todayInStrip.dateISO : dayStripCards[0]?.dateISO || todayISO);
+      setSelectedTargetDate(
+        todayInStrip ? todayInStrip.dateISO : dayStripCards[0]?.dateISO || todayISO
+      );
     }
   }, [dayStripCards, selectedTargetDate, todayISO]);
 
@@ -813,6 +834,49 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     });
   }, [activeNonArchivedBooks, progressMap, todayISO]);
 
+  // Cascading Book & Unit options based on current parent filters
+  const availableBooksForFilter = useMemo(() => {
+    return books
+      .filter((book) => {
+        const isArchived = archivedSet.has(book.id);
+        if (isArchived && !showArchived) return false;
+        if (lessonFilter !== 'ALL' && book.lesson !== lessonFilter) return false;
+        if (gradeFilter !== 'ALL' && book.grade !== gradeFilter) return false;
+        if (levelFilter !== 'ALL' && book.level !== levelFilter) return false;
+        return true;
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }));
+  }, [books, archivedSet, showArchived, lessonFilter, gradeFilter, levelFilter]);
+
+  useEffect(() => {
+    if (
+      bookFilter !== 'ALL' &&
+      !availableBooksForFilter.some((b) => b.id === bookFilter)
+    ) {
+      setBookFilter('ALL');
+    }
+  }, [bookFilter, availableBooksForFilter]);
+
+  const availableUnits = useMemo(() => {
+    const unitSet = new Set<string>();
+    for (const book of availableBooksForFilter) {
+      if (bookFilter !== 'ALL' && book.id !== bookFilter) continue;
+      for (const unit of book.units) {
+        const trimmed = unit.name.trim();
+        if (trimmed) unitSet.add(trimmed);
+      }
+    }
+    return Array.from(unitSet).sort((a, b) =>
+      a.localeCompare(b, 'tr', { numeric: true })
+    );
+  }, [availableBooksForFilter, bookFilter]);
+
+  useEffect(() => {
+    if (unitFilter !== 'ALL' && !availableUnits.includes(unitFilter)) {
+      setUnitFilter('ALL');
+    }
+  }, [unitFilter, availableUnits]);
+
   // Filtered Book -> Unit -> Test tree
   const filteredBooks = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
@@ -825,6 +889,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
         if (lessonFilter !== 'ALL' && book.lesson !== lessonFilter) return false;
         if (gradeFilter !== 'ALL' && book.grade !== gradeFilter) return false;
         if (levelFilter !== 'ALL' && book.level !== levelFilter) return false;
+        if (bookFilter !== 'ALL' && book.id !== bookFilter) return false;
         return true;
       })
       .map((book) => {
@@ -835,6 +900,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
           book.id.toLocaleLowerCase('tr-TR').includes(q);
 
         const filteredUnits = book.units
+          .filter((unit) => unitFilter === 'ALL' || unit.name.trim() === unitFilter)
           .map((unit) => {
             const unitMatchesSearch =
               bookMatchesSearch || unit.name.toLocaleLowerCase('tr-TR').includes(q);
@@ -877,6 +943,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     lessonFilter,
     gradeFilter,
     levelFilter,
+    bookFilter,
+    unitFilter,
     statusFilter,
     onlyUnsolved,
     searchQuery,
@@ -884,6 +952,30 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     isCoach,
     quickSetupMode,
   ]);
+
+  // Auto-expand matching books & units when a specific Unit/Topic or Book is selected
+  useEffect(() => {
+    if (unitFilter === 'ALL' && bookFilter === 'ALL') return;
+    if (filteredBooks.length === 0) return;
+    setExpandedBooks((prev) => {
+      const next = { ...prev };
+      for (const item of filteredBooks) {
+        next[item.book.id] = true;
+      }
+      return next;
+    });
+    if (unitFilter !== 'ALL') {
+      setExpandedUnits((prev) => {
+        const next = { ...prev };
+        for (const item of filteredBooks) {
+          for (const u of item.filteredUnits) {
+            next[`${item.book.id}::${u.unit.name}`] = true;
+          }
+        }
+        return next;
+      });
+    }
+  }, [unitFilter, bookFilter, filteredBooks]);
 
   const toggleBookExpand = (bookId: string) => {
     setExpandedBooks((prev) => ({ ...prev, [bookId]: !prev[bookId] }));
@@ -952,6 +1044,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     }
 
     if (status === 'assigned') {
+      const assignedLabel = entry?.at
+        ? `${formatTurkishShortDate(entry.at)} ${DAY_SHORT_LABELS[getDayOfWeekKey(entry.at)]}`
+        : '';
       return (
         <span
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border whitespace-nowrap"
@@ -960,11 +1055,10 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             color: 'var(--info)',
             borderColor: 'var(--info)',
           }}
+          title={assignedLabel ? `${assignedLabel} gününe atanmış` : 'Atandı'}
         >
           <CalendarCheck2 className="w-3 h-3 shrink-0" />
-          <span>
-            Atandı{entry?.at ? ` · ${formatTurkishShortDate(entry.at)}` : ''}
-          </span>
+          <span>Atandı{assignedLabel ? ` · ${assignedLabel}` : ''}</span>
         </span>
       );
     }
@@ -1055,6 +1149,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 setSearchQuery('');
                 setLessonFilter('ALL');
                 setGradeFilter('ALL');
+                setBookFilter('ALL');
+                setUnitFilter('ALL');
                 setLevelFilter('ALL');
                 setStatusFilter('ALL');
                 setOnlyUnsolved(false);
@@ -1075,11 +1171,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
           const SubjIcon = badge.icon;
           const expanded = Boolean(expandedBooks[book.id]);
 
-          // Book-level total & completed stats (always across all tests in book)
+          // When a specific Unit/Topic filter is active, show stats scoped to the matched unit(s)
+          const statsUnits =
+            unitFilter !== 'ALL' ? filteredUnits.map((fu) => fu.unit) : book.units;
           let bookTotalTests = 0;
           let bookCompletedTests = 0;
           let bookRemainingQuestions = 0;
-          for (const u of book.units) {
+          for (const u of statsUnits) {
             for (const t of u.tests) {
               bookTotalTests++;
               const st = getTestStatus(t.id);
@@ -1149,6 +1247,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                       </h3>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-secondary font-mono tabular-nums">
                         <span>
+                          {unitFilter !== 'ALL' ? 'Ünite: ' : ''}
                           {bookCompletedTests}/{bookTotalTests} test · Kalan{' '}
                           <strong className="text-primary">{bookRemainingQuestions}</strong> soru
                         </span>
@@ -1516,6 +1615,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => handleToggleSingleAssign(test)}
+                                        title={
+                                          status === 'assigned' && entry?.at && !isAssignedToSelected
+                                            ? `${formatTurkishShortDate(entry.at)} ${DAY_SHORT_LABELS[getDayOfWeekKey(entry.at)]} gününe atanmış — seçili güne (${formatTurkishShortDate(selectedTargetDate)}) taşı`
+                                            : isAssignedToSelected
+                                              ? 'Atamayı kaldır'
+                                              : `${formatTurkishShortDate(selectedTargetDate)} gününe ata`
+                                        }
                                         className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                           isAssignedToSelected
                                             ? 'bg-accent text-[var(--accent-fg)] border-accent'
@@ -1943,46 +2049,90 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             </div>
           )}
 
-          {/* COACH NORMAL MODE: Sticky Top Hedef Gün Seçici & Yoğunluk Çubuğu */}
+          {/* COACH NORMAL MODE: Hedef Gün Seçici & Yoğunluk Çubuğu (normal flow on mobile/tablet, compact sticky on lg+) */}
           {isCoach && !quickSetupMode && (
-            <div className="sticky top-[62px] z-10 rounded-2xl bg-surface/95 backdrop-blur border border-subtle shadow-sm p-3.5 sm:p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+            <div
+              id="qb-target-day-picker"
+              ref={dayPickerRef}
+              className="relative lg:sticky lg:top-[68px] lg:z-10 scroll-mt-20 rounded-2xl bg-surface/95 backdrop-blur border border-subtle shadow-sm p-3 sm:p-3.5 space-y-2.5"
+            >
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <CalendarDays className="w-4 h-4 text-accent shrink-0" />
                   <span className="text-sm font-semibold text-primary truncate">
                     Hedef Gün Seçici &amp; Günlük Yoğunluk
                   </span>
                   {selectedDayCard && (
-                    <span className="hidden md:inline text-xs text-muted font-mono">
+                    <span className="hidden xl:inline text-xs text-muted font-mono tabular-nums">
                       Seçili: {selectedDayCard.dayKey} ({formatTurkishShortDate(selectedDayCard.dateISO)})
                       {' · '}Hedef ~{dailyTargetMinutes} dk/gün
                     </span>
                   )}
                 </div>
 
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => setDayRangeMode('rolling7')}
-                    className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                      dayRangeMode === 'rolling7'
-                        ? 'bg-surface text-primary shadow-xs'
-                        : 'text-secondary hover:text-primary'
-                    }`}
-                  >
-                    Bugün + 6 Gün
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDayRangeMode('currentWeek')}
-                    className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                      dayRangeMode === 'currentWeek'
-                        ? 'bg-surface text-primary shadow-xs'
-                        : 'text-secondary hover:text-primary'
-                    }`}
-                  >
-                    Bu Hafta (Pzt–Paz)
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Multi-week Navigation Controls */}
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-surface-muted border border-subtle">
+                    <button
+                      type="button"
+                      onClick={() => setDayStripWeekOffset((v) => v - 1)}
+                      aria-label="Önceki hafta"
+                      title="Önceki hafta"
+                      className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-surface transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="px-2 text-xs font-mono tabular-nums font-semibold text-primary whitespace-nowrap">
+                      {dayStripRangeLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDayStripWeekOffset((v) => v + 1)}
+                      aria-label="Sonraki hafta"
+                      title="Sonraki hafta"
+                      className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-surface transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    {dayStripWeekOffset !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDayStripWeekOffset(0);
+                          setSelectedTargetDate(todayISO);
+                        }}
+                        className="min-h-[34px] px-2 rounded-md text-xs font-semibold bg-accent-soft text-accent hover:opacity-90 whitespace-nowrap"
+                      >
+                        Bu Hafta
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Range Mode Toggle */}
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle">
+                    <button
+                      type="button"
+                      onClick={() => setDayRangeMode('rolling7')}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                        dayRangeMode === 'rolling7'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      Bugün + 6 Gün
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDayRangeMode('currentWeek')}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                        dayRangeMode === 'currentWeek'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      Hafta (Pzt–Paz)
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -2003,7 +2153,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                       key={card.dateISO}
                       type="button"
                       onClick={() => setSelectedTargetDate(card.dateISO)}
-                      className={`min-h-[84px] rounded-xl border p-2.5 text-left transition-all flex flex-col justify-between gap-1 ${renderCapacityStyles(
+                      className={`min-h-[76px] rounded-xl border p-2 text-left transition-all flex flex-col justify-between gap-1 ${renderCapacityStyles(
                         card.capacityLevel,
                         card.isRest,
                         selected
@@ -2321,6 +2471,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                       onClick={() => {
                         setLessonFilter('ALL');
                         setGradeFilter('ALL');
+                        setBookFilter('ALL');
+                        setUnitFilter('ALL');
                         setLevelFilter('ALL');
                         setStatusFilter('ALL');
                         setShowArchived(false);
@@ -2330,26 +2482,29 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                       Sıfırla
                     </button>
                   )}
+
+                  {/* Mobile/Tablet inline jump shortcut to Hedef Gün Seçici (never floating over cards) */}
+                  {isCoach && !quickSetupMode && selectedDayCard && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        dayPickerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                      }
+                      className="lg:hidden min-h-[38px] px-2.5 py-1 rounded-xl border border-accent/35 bg-accent-soft text-accent text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Gün Seç: {selectedDayCard.shortLabel}{' '}
+                        {formatTurkishShortDate(selectedDayCard.dateISO)}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Collapsible Advanced Filters Drawer */}
                 {filtersOpen && (
                   <div className="pt-2.5 border-t border-subtle space-y-2.5">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <select
-                        aria-label="Ders filtresi"
-                        value={lessonFilter}
-                        onChange={(e) => setLessonFilter(e.target.value as Subject | 'ALL')}
-                        className="min-h-[42px] px-3 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
-                      >
-                        <option value="ALL">Ders: Tümü</option>
-                        {SUBJECTS.map((subj) => (
-                          <option key={subj} value={subj}>
-                            {subj}
-                          </option>
-                        ))}
-                      </select>
-
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       <select
                         aria-label="Sınıf filtresi"
                         value={gradeFilter}
@@ -2365,6 +2520,52 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                         <option value="ALL">Sınıf: Tümü</option>
                         <option value="7">7. Sınıf</option>
                         <option value="8">8. Sınıf</option>
+                      </select>
+
+                      <select
+                        aria-label="Ders filtresi"
+                        value={lessonFilter}
+                        onChange={(e) => setLessonFilter(e.target.value as Subject | 'ALL')}
+                        className="min-h-[42px] px-3 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+                      >
+                        <option value="ALL">Ders: Tümü</option>
+                        {SUBJECTS.map((subj) => (
+                          <option key={subj} value={subj}>
+                            {subj}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        aria-label="Kitap filtresi"
+                        value={bookFilter}
+                        onChange={(e) => setBookFilter(e.target.value)}
+                        className="min-h-[42px] px-3 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+                      >
+                        <option value="ALL">
+                          Kitap: Tümü ({availableBooksForFilter.length})
+                        </option>
+                        {availableBooksForFilter.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        aria-label="Ünite / Konu filtresi"
+                        value={unitFilter}
+                        onChange={(e) => setUnitFilter(e.target.value)}
+                        className="min-h-[42px] px-3 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+                      >
+                        <option value="ALL">
+                          Tüm Üniteler / Konular ({availableUnits.length})
+                        </option>
+                        {availableUnits.map((unitName) => (
+                          <option key={unitName} value={unitName}>
+                            {unitName}
+                          </option>
+                        ))}
                       </select>
 
                       <select

@@ -5,11 +5,15 @@ import {
   BarChart3,
   BookMarked,
   BookOpenCheck,
+  Calendar,
   CalendarDays,
   CalendarPlus,
   CalendarRange,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Circle,
+  Clock,
   Coffee,
   Edit3,
   GripVertical,
@@ -18,6 +22,7 @@ import {
   List,
   Plus,
   RotateCcw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -31,13 +36,22 @@ import {
 import {
   addDaysISO,
   computeInterTaskBreakMinutes,
+  DAY_SHORT_LABELS,
   DAYS_OF_WEEK,
+  formatTurkishMonthYear,
   formatTurkishShortDate,
+  formatTurkishWeekRange,
   getCurrentWeekDays,
   getDayCapacityLevel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  getMonthCalendarCells,
   getTodayISO,
+  getWeekDaysForDate,
+  getWeekStartISO,
+  isDateMarkedRest,
+  resolvePlannerTaskDateISO,
+  shiftYearMonth,
   TASK_BREAK_MINUTES,
   toggleRestDayInAppData,
 } from '../utils/calculations';
@@ -109,6 +123,8 @@ function getCapacityBarColor(level: 'rahat' | 'dengeli' | 'yogun'): string {
   return 'var(--warning)';
 }
 
+type PlannerViewMode = PlannerDesktopViewMode | 'month';
+
 export const PlannerView: React.FC<PlannerViewProps> = ({
   data,
   onUpdateData,
@@ -124,23 +140,51 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
+  const currentWeekStartISO = useMemo(() => getWeekStartISO(todayISO), [todayISO]);
   const currentWeekDays = useMemo(() => getCurrentWeekDays(todayISO), [todayISO]);
   const currentWeekDateSet = useMemo(
     () => new Set(currentWeekDays.map((d) => d.dateISO)),
     [currentWeekDays]
   );
 
+  // Active viewed week (Monday YYYY-MM-DD) & active month (YYYY-MM)
+  const [activeWeekStartISO, setActiveWeekStartISO] = useState<string>(
+    () => getWeekStartISO(todayISO)
+  );
+  const [activeMonthYM, setActiveMonthYM] = useState<string>(() => todayISO.slice(0, 7));
+
+  const displayedWeekDays = useMemo(
+    () => getWeekDaysForDate(activeWeekStartISO, todayISO),
+    [activeWeekStartISO, todayISO]
+  );
+  const displayedWeekDateSet = useMemo(
+    () => new Set(displayedWeekDays.map((d) => d.dateISO)),
+    [displayedWeekDays]
+  );
+  const activeWeekEndISO = displayedWeekDays[6].dateISO;
+  const activeWeekRangeLabel = useMemo(
+    () => formatTurkishWeekRange(activeWeekStartISO, activeWeekEndISO),
+    [activeWeekStartISO, activeWeekEndISO]
+  );
+  const isCurrentWeek = activeWeekStartISO === currentWeekStartISO;
+  const isPastWeek = activeWeekEndISO < todayISO;
+  const isFutureWeek = activeWeekStartISO > todayISO;
+  // Student can browse past/future weeks read-only; Coach can add/edit/move in any week
+  const canAddInActiveWeek = isCoach || isCurrentWeek;
+
   // View mode: desktop >= 1024px defaults to saved desktopViewPreference ('board'), < 1024px defaults to 'daily'
-  const [viewMode, setViewMode] = useState<PlannerDesktopViewMode>(() => {
+  const [viewMode, setViewMode] = useState<PlannerViewMode>(() => {
     if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
       return desktopViewPreference;
     }
     return 'daily';
   });
 
-  const handleChangeViewMode = (next: PlannerDesktopViewMode) => {
+  const handleChangeViewMode = (next: PlannerViewMode) => {
     setViewMode(next);
-    if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+    if (next === 'month') {
+      setActiveMonthYM(activeWeekStartISO.slice(0, 7));
+    } else if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
       onChangeDesktopViewPreference?.(next);
     }
   };
@@ -148,6 +192,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [selectedDay, setSelectedDay] = useState<DayOfWeekKey>(() =>
     getDayOfWeekKey(todayISO)
   );
+
+  const jumpToDate = (dateISO: string, options?: { openWeekView?: boolean }) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) return;
+    setActiveWeekStartISO(getWeekStartISO(dateISO));
+    setSelectedDay(getDayOfWeekKey(dateISO));
+    setActiveMonthYM(dateISO.slice(0, 7));
+    if (options?.openWeekView) {
+      const targetMode: PlannerDesktopViewMode =
+        typeof window !== 'undefined' && window.innerWidth >= 1024 ? 'board' : 'daily';
+      handleChangeViewMode(targetMode);
+    }
+  };
   const [plannerNotice, setPlannerNotice] = useState<string | null>(null);
   const [moveUndo, setMoveUndo] = useState<MoveUndoRecord | null>(null);
   const [removeUndo, setRemoveUndo] = useState<RemoveUndoRecord | null>(null);
@@ -373,13 +429,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     return { totalMinutes, totalQuestions, totalPages, bySubject };
   }, [data.studyLogs, data.readingLogs, todayISO]);
 
-  // Unified daily load summaries for all 7 days of current week (shared single-source math)
+  // Unified daily load summaries for all 7 days of the VIEWED week (shared single-source math)
   const weekLoadByDay = useMemo(() => {
     const map: Record<DayOfWeekKey, ReturnType<typeof getDayLoadSummary>> = {} as Record<
       DayOfWeekKey,
       ReturnType<typeof getDayLoadSummary>
     >;
-    for (const wd of currentWeekDays) {
+    for (const wd of displayedWeekDays) {
       map[wd.dayKey] = getDayLoadSummary(data, wd.dateISO, {
         currentWeekDateSet,
         testLookup,
@@ -388,9 +444,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       });
     }
     return map;
-  }, [data, currentWeekDays, currentWeekDateSet, testLookup, archivedSet, todayISO]);
+  }, [data, displayedWeekDays, currentWeekDateSet, testLookup, archivedSet, todayISO]);
 
-  // Written exams & Mock exams indexed by dateISO inside the current week
+  // Written exams & Mock exams indexed by dateISO inside the VIEWED week
   const examsByDate = useMemo(() => {
     const map = new Map<
       string,
@@ -399,7 +455,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         mocks: typeof data.mockExams;
       }
     >();
-    for (const wd of currentWeekDays) {
+    for (const wd of displayedWeekDays) {
       map.set(wd.dateISO, { written: [], mocks: [] });
     }
     for (const exam of data.writtenExams) {
@@ -411,10 +467,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       if (bucket) bucket.mocks.push(mock);
     }
     return map;
-  }, [data.writtenExams, data.mockExams, currentWeekDays]);
+  }, [data.writtenExams, data.mockExams, displayedWeekDays]);
 
-  // Tasks grouped by current week days, pool, and future-week scheduled tasks
-  const { tasksByDay, poolTasks, otherWeekTasks } = useMemo(() => {
+  // Tasks grouped by VIEWED week days (using legacy-safe date resolver), pool, and other-week tasks
+  const {
+    tasksByDay,
+    poolTasks,
+    otherWeekTasks,
+    displayedWeekTotalCount,
+    displayedWeekCompletedCount,
+    unplannedStudyLogs,
+    weekMockExams,
+  } = useMemo(() => {
     const byDay: Record<DayOfWeekKey, PlannerTask[]> = {
       Pazartesi: [],
       Salı: [],
@@ -425,19 +489,27 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       Pazar: [],
     };
     const pool: PlannerTask[] = [];
-    const otherWeek: PlannerTask[] = [];
+    const otherWeek: Array<{ task: PlannerTask; resolvedDateISO: string }> = [];
+    const linkedTaskIdsInWeek = new Set<string>();
+    const linkedTestIdsInWeek = new Set<string>();
+    let weekTotal = 0;
+    let weekDone = 0;
 
     for (const task of data.plannerTasks) {
       if (task.day === 'pool') {
         pool.push(task);
         continue;
       }
-      if (task.scheduledDate && !currentWeekDateSet.has(task.scheduledDate)) {
-        otherWeek.push(task);
-        continue;
-      }
-      if (byDay[task.day]) {
-        byDay[task.day].push(task);
+      const resolvedISO = resolvePlannerTaskDateISO(task, todayISO);
+      if (resolvedISO && displayedWeekDateSet.has(resolvedISO)) {
+        const dk = getDayOfWeekKey(resolvedISO);
+        byDay[dk].push(task);
+        weekTotal++;
+        if (task.completed) weekDone++;
+        linkedTaskIdsInWeek.add(task.id);
+        if (task.sourceTestId) linkedTestIdsInWeek.add(task.sourceTestId);
+      } else if (resolvedISO) {
+        otherWeek.push({ task, resolvedDateISO: resolvedISO });
       }
     }
 
@@ -445,13 +517,108 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     for (const d of DAYS_OF_WEEK) {
       byDay[d].sort((a, b) => Number(a.completed) - Number(b.completed));
     }
-    otherWeek.sort((a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || ''));
+    otherWeek.sort((a, b) => a.resolvedDateISO.localeCompare(b.resolvedDateISO));
 
-    return { tasksByDay: byDay, poolTasks: pool, otherWeekTasks: otherWeek };
-  }, [data.plannerTasks, currentWeekDateSet]);
+    // Unplanned / extra study logs recorded in the viewed week (zero double-counting with planned tasks)
+    const extraLogs = data.studyLogs
+      .filter((log) => {
+        if (log.date < activeWeekStartISO || log.date > activeWeekEndISO) return false;
+        if (log.sourceTaskId && linkedTaskIdsInWeek.has(log.sourceTaskId)) return false;
+        if (log.sourceTestId && linkedTestIdsInWeek.has(log.sourceTestId)) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const mocksInWeek = data.mockExams
+      .filter((m) => m.date >= activeWeekStartISO && m.date <= activeWeekEndISO)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    return {
+      tasksByDay: byDay,
+      poolTasks: pool,
+      otherWeekTasks: otherWeek,
+      displayedWeekTotalCount: weekTotal,
+      displayedWeekCompletedCount: weekDone,
+      unplannedStudyLogs: extraLogs,
+      weekMockExams: mocksInWeek,
+    };
+  }, [
+    data.plannerTasks,
+    data.studyLogs,
+    data.mockExams,
+    displayedWeekDateSet,
+    activeWeekStartISO,
+    activeWeekEndISO,
+    todayISO,
+  ]);
+
+  // Monthly calendar cells & per-date summary counts (for Aylık Takvim view)
+  const monthCells = useMemo(
+    () => getMonthCalendarCells(activeMonthYM, todayISO),
+    [activeMonthYM, todayISO]
+  );
+
+  const monthStatsByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        totalTasks: number;
+        completedTasks: number;
+        writtenCount: number;
+        mockCount: number;
+        isRest: boolean;
+      }
+    >();
+    if (monthCells.length === 0) return map;
+
+    const minISO = monthCells[0].dateISO;
+    const maxISO = monthCells[monthCells.length - 1].dateISO;
+
+    for (const cell of monthCells) {
+      map.set(cell.dateISO, {
+        totalTasks: 0,
+        completedTasks: 0,
+        writtenCount: 0,
+        mockCount: 0,
+        isRest: isDateMarkedRest(data, cell.dateISO, cell.dayKey, currentWeekDateSet),
+      });
+    }
+
+    for (const task of data.plannerTasks) {
+      if (task.day === 'pool') continue;
+      const iso = resolvePlannerTaskDateISO(task, todayISO);
+      if (!iso || iso < minISO || iso > maxISO) continue;
+      const bucket = map.get(iso);
+      if (bucket) {
+        bucket.totalTasks += 1;
+        if (task.completed) bucket.completedTasks += 1;
+      }
+    }
+
+    for (const exam of data.writtenExams) {
+      const bucket = map.get(exam.date);
+      if (bucket) bucket.writtenCount += 1;
+    }
+
+    for (const mock of data.mockExams) {
+      const bucket = map.get(mock.date);
+      if (bucket) bucket.mockCount += 1;
+    }
+
+    return map;
+  }, [
+    monthCells,
+    data.plannerTasks,
+    data.writtenExams,
+    data.mockExams,
+    data.restDays,
+    data.weeklyRestDayKeys,
+    data.restDayExclusions,
+    currentWeekDateSet,
+    todayISO,
+  ]);
 
   const activeDayTasks = tasksByDay[selectedDay] || [];
-  const completedCount = data.plannerTasks.filter((t) => t.completed).length;
 
   const openAddModal = (day: DayOfWeekKey | 'pool', tab: 'free' | 'qb' = 'free') => {
     setModalMode('add');
@@ -481,18 +648,26 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   }) => {
     const matchedWeekDay =
       payload.day !== 'pool'
-        ? currentWeekDays.find((d) => d.dayKey === payload.day)
+        ? displayedWeekDays.find((d) => d.dayKey === payload.day)
         : undefined;
+    const targetDateISO = matchedWeekDay?.dateISO;
     const newTask: PlannerTask = {
       id: `pt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       title: payload.title,
       subject: payload.subject,
       day: payload.day,
-      ...(matchedWeekDay ? { scheduledDate: matchedWeekDay.dateISO } : {}),
+      ...(targetDateISO
+        ? {
+            scheduledDate: targetDateISO,
+            assignedDate: targetDateISO,
+            weekStart: getWeekStartISO(targetDateISO),
+          }
+        : {}),
       estimatedMinutes: payload.estimatedMinutes,
       targetQuestions: payload.targetQuestions,
       completed: false,
       isWrittenExamPrep: payload.isWrittenExamPrep,
+      createdAt: todayISO,
       createdBy: data.role,
     };
 
@@ -630,15 +805,32 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     }
 
     const willComplete = !task.completed;
+    const resolvedDate = resolvePlannerTaskDateISO(task, todayISO);
     onUpdateData((prev) => ({
       ...prev,
       plannerTasks: prev.plannerTasks.map((t) =>
-        t.id === id ? { ...t, completed: !t.completed } : t
+        t.id === id
+          ? {
+              ...t,
+              ...(resolvedDate
+                ? {
+                    scheduledDate: t.scheduledDate || resolvedDate,
+                    assignedDate: t.assignedDate || resolvedDate,
+                    weekStart: t.weekStart || getWeekStartISO(resolvedDate),
+                  }
+                : {}),
+              completed: !t.completed,
+              completedAt: !t.completed ? todayISO : undefined,
+            }
+          : t
       ),
     }));
     if (willComplete) {
       const sameDayRemaining = data.plannerTasks.filter(
-        (t) => t.day === task.day && t.id !== task.id && !t.completed
+        (t) =>
+          t.id !== task.id &&
+          !t.completed &&
+          resolvePlannerTaskDateISO(t, todayISO) === resolvedDate
       ).length;
       if (sameDayRemaining === 0 && task.day !== 'pool') {
         onCelebrate?.(`${task.day} gününün tüm görevleri tamamlandı!`, 'Müthiş bir istikrar!');
@@ -682,23 +874,24 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     }
 
     const matchedTarget =
-      nextDay !== 'pool' ? currentWeekDays.find((w) => w.dayKey === nextDay) : undefined;
+      nextDay !== 'pool' ? displayedWeekDays.find((w) => w.dayKey === nextDay) : undefined;
     const targetISO =
       nextDay === 'pool'
         ? undefined
         : options?.explicitDateISO || (matchedTarget ? matchedTarget.dateISO : todayISO);
+    const resolvedCurrentISO = resolvePlannerTaskDateISO(currentTask, todayISO);
 
-    // No-op guard: same day & same scheduledDate -> zero unnecessary writes
+    // No-op guard: same day & same exact date -> zero unnecessary writes
     if (
       currentTask.day === nextDay &&
-      (nextDay === 'pool' || !currentTask.scheduledDate || currentTask.scheduledDate === targetISO)
+      (nextDay === 'pool' || (resolvedCurrentISO && resolvedCurrentISO === targetISO))
     ) {
       return;
     }
 
     const fromDay = currentTask.day;
     const fromScheduledDate =
-      currentTask.scheduledDate ||
+      resolvedCurrentISO ||
       (currentTask.sourceTestId
         ? data.questionBankProgress?.[currentTask.sourceTestId]?.at
         : undefined);
@@ -719,7 +912,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       const projectedMinutes = Math.round(projectedStudy + projectedBreak);
       const projectedCap = getDayCapacityLevel(projectedMinutes, data.settings);
       if (destLoad.isRest) {
-        moveWarning = `${nextDay} Mola (Hafif Gün) olarak işaretli.`;
+        moveWarning = `${nextDay} (${formatTurkishShortDate(targetISO)}) Mola (Hafif Gün) olarak işaretli.`;
       } else if (projectedCap.level === 'yogun') {
         moveWarning = `${nextDay} günlük kapasite yoğun (~${projectedMinutes} dk / ${destLoad.dailyTargetMinutes} dk).`;
       }
@@ -747,6 +940,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 ...t,
                 day: nextDay,
                 scheduledDate: targetISO,
+                assignedDate: targetISO,
+                weekStart: targetISO ? getWeekStartISO(targetISO) : undefined,
               }
             : t
         ),
@@ -754,8 +949,18 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     });
 
     if (!options?.skipUndoToast) {
-      const fromLabel = fromDay === 'pool' ? 'Havuz' : fromDay;
-      const toLabel = nextDay === 'pool' ? 'Havuz' : nextDay;
+      const fromLabel =
+        fromDay === 'pool'
+          ? 'Havuz'
+          : fromScheduledDate
+            ? `${DAY_SHORT_LABELS[fromDay]} ${formatTurkishShortDate(fromScheduledDate)}`
+            : fromDay;
+      const toLabel =
+        nextDay === 'pool'
+          ? 'Havuz'
+          : targetISO
+            ? `${DAY_SHORT_LABELS[nextDay]} ${formatTurkishShortDate(targetISO)}`
+            : nextDay;
       showMoveUndoToast({
         taskId: id,
         sourceTestId: currentTask.sourceTestId,
@@ -766,6 +971,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         warning: moveWarning,
       });
     }
+  };
+
+  const handleMoveTaskToDate = (taskId: string, targetDateISO: string) => {
+    if (!isCoach || !/^\d{4}-\d{2}-\d{2}$/.test(targetDateISO)) return;
+    handleMoveTaskDay(taskId, getDayOfWeekKey(targetDateISO), {
+      explicitDateISO: targetDateISO,
+    });
   };
 
   const handleUndoLastMove = () => {
@@ -779,7 +991,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
     const fallbackISO =
       undo.fromDay !== 'pool'
-        ? currentWeekDays.find((d) => d.dayKey === undo.fromDay)?.dateISO || todayISO
+        ? displayedWeekDays.find((d) => d.dayKey === undo.fromDay)?.dateISO || todayISO
         : undefined;
     const restoreISO = undo.fromScheduledDate || fallbackISO;
 
@@ -804,6 +1016,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 ...t,
                 day: undo.fromDay,
                 scheduledDate: undo.fromDay === 'pool' ? undefined : restoreISO,
+                assignedDate: undo.fromDay === 'pool' ? undefined : restoreISO,
+                weekStart:
+                  undo.fromDay === 'pool' || !restoreISO
+                    ? undefined
+                    : getWeekStartISO(restoreISO),
               }
             : t
         ),
@@ -899,9 +1116,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   };
 
   const handleToggleRestDay = (day: DayOfWeekKey) => {
-    const matched = currentWeekDays.find((w) => w.dayKey === day);
+    const matched = displayedWeekDays.find((w) => w.dayKey === day);
     const dateISO = matched ? matched.dateISO : todayISO;
-    onUpdateData((prev) => toggleRestDayInAppData(prev, dateISO, day));
+    onUpdateData((prev) => toggleRestDayInAppData(prev, dateISO, day, todayISO));
   };
 
   // HTML5 Drag & Drop handlers (strictly Coach-only & uncompleted-only)
@@ -958,11 +1175,11 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* View Mode Switcher: Hafta Panosu (7 Gün) | Günlük Detay */}
+          {/* 3-Option View Mode Switcher: Hafta Panosu (7 Gün) | Günlük Detay | Aylık Takvim */}
           <div
             role="group"
             aria-label="Haftalık plan görünümü"
-            className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-subtle"
+            className="inline-flex flex-wrap items-center p-1 rounded-xl bg-surface-muted border border-subtle"
           >
             <button
               type="button"
@@ -990,16 +1207,31 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <List className="w-4 h-4 shrink-0" />
               <span>Günlük Detay</span>
             </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'month'}
+              onClick={() => handleChangeViewMode('month')}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                viewMode === 'month'
+                  ? 'bg-surface text-primary shadow-xs'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span>Aylık Takvim</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => openAddModal(selectedDay, 'free')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Görev Ekle</span>
-          </button>
+          {canAddInActiveWeek && (
+            <button
+              type="button"
+              onClick={() => openAddModal(selectedDay, 'free')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Görev Ekle</span>
+            </button>
+          )}
 
           {isCoach && (
             <button
@@ -1024,6 +1256,88 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Multi-Week Navigation Bar (Board & Daily views) */}
+      {viewMode !== 'month' && (
+        <div className="bg-surface border border-subtle rounded-xl px-3.5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-surface-muted border border-subtle">
+              <button
+                type="button"
+                onClick={() => setActiveWeekStartISO((w) => addDaysISO(w, -7))}
+                className="min-h-[38px] px-2.5 py-1 rounded-md text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <ChevronLeft className="w-4 h-4 shrink-0" />
+                <span>Önceki Hafta</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveWeekStartISO(currentWeekStartISO);
+                  setSelectedDay(getDayOfWeekKey(todayISO));
+                  setActiveMonthYM(todayISO.slice(0, 7));
+                }}
+                disabled={isCurrentWeek}
+                className={`min-h-[38px] px-3 py-1 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  isCurrentWeek
+                    ? 'bg-accent text-accent-fg cursor-default'
+                    : 'text-accent hover:bg-surface'
+                }`}
+              >
+                Bu Hafta
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveWeekStartISO((w) => addDaysISO(w, 7))}
+                className="min-h-[38px] px-2.5 py-1 rounded-md text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <span>Sonraki Hafta</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm sm:text-base font-bold font-mono tabular-nums text-primary">
+                {activeWeekRangeLabel}
+              </span>
+              {isPastWeek && (
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-surface-muted text-secondary border border-subtle whitespace-nowrap">
+                  Geçmiş Hafta
+                </span>
+              )}
+              {isFutureWeek && (
+                <span
+                  className="px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--info-soft)',
+                    color: 'var(--info)',
+                  }}
+                >
+                  Gelecek Hafta
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-xs font-medium text-muted whitespace-nowrap">
+              Tarihe Git:
+            </label>
+            <input
+              type="date"
+              aria-label="Haftalık planda tarihe git"
+              value={
+                displayedWeekDays.find((d) => d.dayKey === selectedDay)?.dateISO ||
+                activeWeekStartISO
+              }
+              onChange={(e) => {
+                if (e.target.value) jumpToDate(e.target.value);
+              }}
+              className="min-h-[38px] px-2.5 py-1 text-xs sm:text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Remove Undo Toast (5.5s, Coach-only atomic undo) */}
       {removeUndo && (
@@ -1130,6 +1444,172 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         </div>
       )}
 
+      {/* VIEW 0: MONTHLY CALENDAR OVERVIEW (Aylık Takvim) */}
+      {viewMode === 'month' && (
+        <section className="bg-surface border border-subtle rounded-xl p-4 sm:p-5 space-y-4 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Calendar className="w-5 h-5 text-accent shrink-0" />
+              <h2 className="text-lg sm:text-xl font-bold text-primary capitalize">
+                {formatTurkishMonthYear(activeMonthYM)}
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-surface-muted border border-subtle">
+                <button
+                  type="button"
+                  onClick={() => setActiveMonthYM((ym) => shiftYearMonth(ym, -1))}
+                  className="min-h-[38px] px-2.5 py-1 rounded-md text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                  <span>Önceki Ay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMonthYM(todayISO.slice(0, 7))}
+                  disabled={activeMonthYM === todayISO.slice(0, 7)}
+                  className={`min-h-[38px] px-3 py-1 rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap ${
+                    activeMonthYM === todayISO.slice(0, 7)
+                      ? 'bg-accent text-accent-fg cursor-default'
+                      : 'text-accent hover:bg-surface'
+                  }`}
+                >
+                  Bu Ay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMonthYM((ym) => shiftYearMonth(ym, 1))}
+                  className="min-h-[38px] px-2.5 py-1 rounded-md text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <span>Sonraki Ay</span>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-accent/80 inline-block" />
+              Görev (Tamamlanan/Toplam)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2.5 h-2.5 rounded-sm inline-block"
+                style={{ backgroundColor: 'var(--warning)' }}
+              />
+              Okul Yazılısı
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="w-2.5 h-2.5 rounded-sm inline-block"
+                style={{ backgroundColor: 'var(--info)' }}
+              />
+              Deneme
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Coffee className="w-3.5 h-3.5 text-accent" />
+              Mola / Hafif Gün
+            </span>
+          </div>
+
+          {/* Mon–Sun 7-Column Month Grid */}
+          <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+            {DAYS_OF_WEEK.map((dk) => (
+              <div
+                key={dk}
+                className="text-center text-[11px] sm:text-xs font-bold text-muted py-1"
+              >
+                {DAY_SHORT_LABELS[dk]}
+              </div>
+            ))}
+
+            {monthCells.map((cell) => {
+              const st = monthStatsByDate.get(cell.dateISO);
+              const allDone =
+                st && st.totalTasks > 0 && st.completedTasks === st.totalTasks;
+              return (
+                <button
+                  key={cell.dateISO}
+                  type="button"
+                  onClick={() => jumpToDate(cell.dateISO, { openWeekView: true })}
+                  title={`${cell.dayKey}, ${formatTurkishShortDate(cell.dateISO)} — haftasını aç`}
+                  className={`min-h-[72px] sm:min-h-[92px] rounded-xl border p-1.5 sm:p-2 text-left flex flex-col justify-between gap-1 transition-all hover:border-accent ${
+                    cell.isToday
+                      ? 'border-accent ring-1 ring-accent bg-accent-soft/25'
+                      : cell.inCurrentMonth
+                        ? 'border-subtle bg-canvas'
+                        : 'border-subtle/50 bg-surface-muted/35 opacity-55'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`text-xs sm:text-sm font-mono tabular-nums font-bold ${
+                        cell.isToday ? 'text-accent' : 'text-primary'
+                      }`}
+                    >
+                      {cell.dayOfMonth}
+                    </span>
+                    {st?.isRest && (
+                      <Coffee
+                        className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-accent shrink-0"
+                        aria-label="Mola günü"
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {st && st.totalTasks > 0 && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-semibold leading-none"
+                        style={
+                          allDone
+                            ? {
+                                backgroundColor: 'var(--success-soft)',
+                                color: 'var(--success)',
+                              }
+                            : {
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent)',
+                              }
+                        }
+                      >
+                        {st.completedTasks}/{st.totalTasks}
+                      </span>
+                    )}
+                    {st && st.writtenCount > 0 && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none truncate max-w-full"
+                        style={{
+                          backgroundColor: 'var(--warning-soft)',
+                          color: 'var(--warning)',
+                        }}
+                      >
+                        <span className="hidden sm:inline">Yazılı</span>
+                        <span className="sm:hidden">Y{st.writtenCount}</span>
+                      </span>
+                    )}
+                    {st && st.mockCount > 0 && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none truncate max-w-full"
+                        style={{
+                          backgroundColor: 'var(--info-soft)',
+                          color: 'var(--info)',
+                        }}
+                      >
+                        <span className="hidden sm:inline">Deneme</span>
+                        <span className="sm:hidden">D{st.mockCount}</span>
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* VIEW 1: 7-COLUMN WEEK BOARD */}
       {viewMode === 'board' && (
         <div className="space-y-4 min-w-0">
@@ -1138,15 +1618,14 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <CalendarDays className="w-4 h-4 text-accent shrink-0" />
                 <h2 className="text-base font-bold text-primary">
-                  Hafta Panosu ({formatTurkishShortDate(currentWeekDays[0].dateISO)} –{' '}
-                  {formatTurkishShortDate(currentWeekDays[6].dateISO)})
+                  Hafta Panosu ({activeWeekRangeLabel})
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs text-muted font-mono tabular-nums">
                 <span>
-                  Tamamlanan:{' '}
+                  Bu hafta tamamlanan:{' '}
                   <strong className="text-primary">
-                    {completedCount}/{data.plannerTasks.length}
+                    {displayedWeekCompletedCount}/{displayedWeekTotalCount}
                   </strong>
                 </span>
                 {isCoach && (
@@ -1160,9 +1639,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             {/* Horizontal scroll container on 1024-1279px; fits cleanly without scroll on >= 1280px */}
             <div className="overflow-x-auto pb-2 -mx-1 px-1">
               <div className="grid grid-cols-7 gap-2 min-w-[1028px] xl:min-w-0 items-stretch">
-                {currentWeekDays.map((wd) => {
+                {displayedWeekDays.map((wd) => {
                   const dayKey = wd.dayKey;
                   const isToday = wd.dateISO === todayISO;
+                  const isPastDate = wd.dateISO < todayISO;
                   const load = weekLoadByDay[dayKey];
                   const dayTasks = tasksByDay[dayKey] || [];
                   const dayExams = examsByDate.get(wd.dateISO);
@@ -1175,7 +1655,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
                   return (
                     <div
-                      key={dayKey}
+                      key={wd.dateISO}
                       onDragOver={(e) => handleDayDragOver(e, dayKey)}
                       onDragLeave={() => {
                         if (dragOverDay === dayKey) setDragOverDay(null);
@@ -1200,7 +1680,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 setSelectedDay(dayKey);
                                 handleChangeViewMode('daily');
                               }}
-                              title={`${dayKey} günlük detay görünümünü aç`}
+                              title={`${dayKey} (${formatTurkishShortDate(wd.dateISO)}) günlük detay görünümünü aç`}
                               className="text-left min-w-0 group"
                             >
                               <div className="flex items-center gap-1 flex-wrap">
@@ -1209,7 +1689,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                     isToday ? 'text-accent' : 'text-primary'
                                   }`}
                                 >
-                                  {dayKey}
+                                  {DAY_SHORT_LABELS[dayKey]} {formatTurkishShortDate(wd.dateISO)}
                                 </span>
                                 {isToday && (
                                   <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-accent text-accent-fg leading-4">
@@ -1217,28 +1697,30 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
-                                {formatTurkishShortDate(wd.dateISO)}
+                              <div className="text-[11px] text-muted mt-0.5">
+                                {dayKey}
                               </div>
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => handleToggleRestDay(dayKey)}
-                              title={
-                                load?.isRest
-                                  ? 'Mola (Hafif Gün) işaretini kaldır'
-                                  : 'Mola (Hafif Gün) olarak işaretle'
-                              }
-                              aria-label={`${dayKey} mola günü değiştir`}
-                              className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors ${
-                                load?.isRest
-                                  ? 'bg-accent-soft text-accent'
-                                  : 'text-muted hover:text-primary hover:bg-surface-hover'
-                              }`}
-                            >
-                              <Coffee className="w-3.5 h-3.5" />
-                            </button>
+                            {canAddInActiveWeek && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleRestDay(dayKey)}
+                                title={
+                                  load?.isRest
+                                    ? 'Mola (Hafif Gün) işaretini kaldır'
+                                    : 'Mola (Hafif Gün) olarak işaretle'
+                                }
+                                aria-label={`${dayKey} mola günü değiştir`}
+                                className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 transition-colors ${
+                                  load?.isRest
+                                    ? 'bg-accent-soft text-accent'
+                                    : 'text-muted hover:text-primary hover:bg-surface-hover'
+                                }`}
+                              >
+                                <Coffee className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
 
                           {load?.isRest && (
@@ -1394,13 +1876,43 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                           />
                                         )}
                                         <span className="truncate">
-                                          {task.targetQuestions ? `${task.targetQuestions}s` : ''}
-                                          {task.targetQuestions && task.estimatedMinutes ? ' · ' : ''}
-                                          {task.estimatedMinutes ? `~${task.estimatedMinutes}dk` : ''}
-                                          {!task.targetQuestions && !task.estimatedMinutes
-                                            ? task.subject
-                                            : ''}
+                                          {task.completed ? (
+                                            <>
+                                              {task.completedDurationMinutes
+                                                ? `${task.completedDurationMinutes}dk`
+                                                : task.estimatedMinutes
+                                                  ? `~${task.estimatedMinutes}dk`
+                                                  : ''}
+                                              {typeof task.completedCorrect === 'number' ||
+                                              typeof task.completedWrong === 'number'
+                                                ? `${task.completedDurationMinutes || task.estimatedMinutes ? ' · ' : ''}${task.completedCorrect ?? 0}D/${task.completedWrong ?? 0}Y`
+                                                : ''}
+                                              {task.completedAt
+                                                ? ` · ${formatTurkishShortDate(task.completedAt)}`
+                                                : ''}
+                                            </>
+                                          ) : (
+                                            <>
+                                              {task.targetQuestions ? `${task.targetQuestions}s` : ''}
+                                              {task.targetQuestions && task.estimatedMinutes ? ' · ' : ''}
+                                              {task.estimatedMinutes ? `~${task.estimatedMinutes}dk` : ''}
+                                              {!task.targetQuestions && !task.estimatedMinutes
+                                                ? task.subject
+                                                : ''}
+                                            </>
+                                          )}
                                         </span>
+                                        {!task.completed && isPastDate && (
+                                          <span
+                                            className="px-1 py-0.2 rounded text-[9px] font-sans font-semibold shrink-0"
+                                            style={{
+                                              backgroundColor: 'var(--warning-soft)',
+                                              color: 'var(--warning)',
+                                            }}
+                                          >
+                                            Eksik
+                                          </span>
+                                        )}
                                       </div>
 
                                       <div className="flex items-center gap-0.5 shrink-0">
@@ -1596,16 +2108,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   </h3>
                 </div>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                  {otherWeekTasks.map((task) => (
+                  {otherWeekTasks.map(({ task, resolvedDateISO }) => (
                     <button
                       key={task.id}
                       type="button"
-                      onClick={() => openDetailModal(task)}
+                      onClick={() => jumpToDate(resolvedDateISO)}
+                      title={`${formatTurkishShortDate(resolvedDateISO)} haftasına git`}
                       className="w-full text-left px-3 py-1.5 rounded-lg border border-subtle bg-canvas hover:bg-surface-hover flex items-center justify-between gap-2 text-xs"
                     >
                       <span className="font-medium text-primary truncate">{task.title}</span>
-                      <span className="font-mono text-muted shrink-0">
-                        {task.scheduledDate ? formatTurkishShortDate(task.scheduledDate) : task.day}
+                      <span className="font-mono text-accent shrink-0">
+                        {formatTurkishShortDate(resolvedDateISO)} →
                       </span>
                     </button>
                   ))}
@@ -1623,33 +2136,36 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           <section className="lg:col-span-8 bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-primary">Günlük Program Detayı</h2>
-              <span className="text-xs sm:text-sm font-medium text-muted">
-                {formatTurkishShortDate(currentWeekDays[0].dateISO)} –{' '}
-                {formatTurkishShortDate(currentWeekDays[6].dateISO)}
+              <span className="text-xs sm:text-sm font-medium text-muted font-mono tabular-nums">
+                {activeWeekRangeLabel}
               </span>
             </div>
 
-            {/* Interactive Day Tabs */}
+            {/* Interactive Day Tabs with Short Dates */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {currentWeekDays.map((wd) => {
+              {displayedWeekDays.map((wd) => {
                 const day = wd.dayKey;
                 const count = (tasksByDay[day] || []).length;
                 const load = weekLoadByDay[day];
                 const isSelected = selectedDay === day;
                 return (
                   <button
-                    key={day}
+                    key={wd.dateISO}
                     type="button"
                     onClick={() => setSelectedDay(day)}
-                    className={`min-h-[42px] px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    className={`min-h-[42px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                       isSelected
                         ? 'bg-accent text-accent-fg border-accent'
-                        : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                        : wd.isToday
+                          ? 'bg-canvas text-accent border-accent/60 hover:bg-surface-hover'
+                          : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
                     }`}
                   >
-                    <span>{day}</span>
+                    <span className="font-semibold">
+                      {DAY_SHORT_LABELS[day]} {formatTurkishShortDate(wd.dateISO)}
+                    </span>
                     {load?.isRest ? (
-                      <Coffee className="w-4 h-4" />
+                      <Coffee className="w-3.5 h-3.5" />
                     ) : (
                       <span className="font-mono tabular-nums opacity-80">{count}</span>
                     )}
@@ -1660,7 +2176,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
             {/* Selected Day Header + Capacity Info + Mola Toggle */}
             {(() => {
-              const wd = currentWeekDays.find((d) => d.dayKey === selectedDay);
+              const wd = displayedWeekDays.find((d) => d.dayKey === selectedDay);
               const load = weekLoadByDay[selectedDay];
               const dayExams = wd ? examsByDate.get(wd.dateISO) : undefined;
               return (
@@ -1696,26 +2212,30 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleRestDay(selectedDay)}
-                        className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                          load?.isRest
-                            ? 'bg-accent-soft text-accent border-accent'
-                            : 'border-subtle text-secondary hover:bg-surface-hover'
-                        }`}
-                      >
-                        <Coffee className="w-4 h-4" />
-                        {load?.isRest ? 'Mola Kaldır' : 'Mola (Hafif Gün)'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openAddModal(selectedDay, 'free')}
-                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Bu Güne Ekle</span>
-                      </button>
+                      {canAddInActiveWeek && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleRestDay(selectedDay)}
+                          className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                            load?.isRest
+                              ? 'bg-accent-soft text-accent border-accent'
+                              : 'border-subtle text-secondary hover:bg-surface-hover'
+                          }`}
+                        >
+                          <Coffee className="w-4 h-4" />
+                          {load?.isRest ? 'Mola Kaldır' : 'Mola (Hafif Gün)'}
+                        </button>
+                      )}
+                      {canAddInActiveWeek && (
+                        <button
+                          type="button"
+                          onClick={() => openAddModal(selectedDay, 'free')}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg whitespace-nowrap"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Bu Güne Ekle</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1778,14 +2298,16 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     : `${selectedDay} günü henüz boş. Hemen yeni bir çalışma adımı ekleyerek ritmini oluşturabilirsin.`}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openAddModal(selectedDay, 'free')}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Bu Güne Görev Ekle</span>
-                  </button>
+                  {canAddInActiveWeek && (
+                    <button
+                      type="button"
+                      onClick={() => openAddModal(selectedDay, 'free')}
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Bu Güne Görev Ekle</span>
+                    </button>
+                  )}
                   {isCoach && (
                     <button
                       type="button"
@@ -1886,6 +2408,46 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                     Yazılı Hazırlık
                                   </span>
                                 </>
+                              )}
+                              {task.completed ? (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono tabular-nums font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--success-soft)',
+                                    color: 'var(--success)',
+                                  }}
+                                >
+                                  <span>
+                                    Tamamlandı
+                                    {task.completedAt
+                                      ? `: ${formatTurkishShortDate(task.completedAt)}`
+                                      : ''}
+                                  </span>
+                                  {task.completedDurationMinutes
+                                    ? ` · ${task.completedDurationMinutes} dk`
+                                    : ''}
+                                  {(typeof task.completedCorrect === 'number' ||
+                                    typeof task.completedWrong === 'number') &&
+                                    ` · ${task.completedCorrect ?? 0}D/${task.completedWrong ?? 0}Y${
+                                      typeof task.completedBlank === 'number' &&
+                                      task.completedBlank > 0
+                                        ? `/${task.completedBlank}B`
+                                        : ''
+                                    }`}
+                                </span>
+                              ) : (
+                                (displayedWeekDays.find((d) => d.dayKey === selectedDay)?.dateISO ||
+                                  todayISO) < todayISO && (
+                                  <span
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold"
+                                    style={{
+                                      backgroundColor: 'var(--warning-soft)',
+                                      color: 'var(--warning)',
+                                    }}
+                                  >
+                                    Eksik
+                                  </span>
+                                )
                               )}
                             </div>
                           </button>
@@ -2057,19 +2619,21 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             <section className="bg-surface border border-subtle rounded-xl p-5">
               <h3 className="text-base font-bold text-primary mb-3">Haftalık Yoğunluk Özeti</h3>
               <div className="divide-y divide-[var(--border-subtle)]">
-                {currentWeekDays.map((wd) => {
+                {displayedWeekDays.map((wd) => {
                   const day = wd.dayKey;
                   const load = weekLoadByDay[day];
                   const dayCount = (tasksByDay[day] || []).length;
                   return (
                     <button
-                      key={day}
+                      key={wd.dateISO}
                       type="button"
                       onClick={() => setSelectedDay(day)}
                       className="w-full py-2.5 flex items-center justify-between gap-2 text-sm hover:text-accent transition-colors"
                     >
                       <span className="font-medium text-primary flex items-center gap-1.5">
-                        {day}
+                        <span>
+                          {DAY_SHORT_LABELS[day]} {formatTurkishShortDate(wd.dateISO)}
+                        </span>
                         {load?.isRest && <Coffee className="w-4 h-4 text-accent" />}
                       </span>
                       <span className="font-mono tabular-nums text-xs text-muted text-right">
@@ -2091,6 +2655,92 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           </aside>
         </div>
       )}
+
+      {/* Unplanned / Extra Studies & Mock Exams in the Viewed Week (Zero double-counting) */}
+      {viewMode !== 'month' &&
+        (unplannedStudyLogs.length > 0 || weekMockExams.length > 0) && (
+          <section className="bg-surface border border-subtle rounded-xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-accent shrink-0" />
+                <h2 className="text-base font-bold text-primary">
+                  Plansız / Ek Çalışmalar ({activeWeekRangeLabel})
+                </h2>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-muted">
+                {unplannedStudyLogs.length} ek çalışma
+                {weekMockExams.length > 0 ? ` · ${weekMockExams.length} deneme` : ''}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {unplannedStudyLogs.map((log) => {
+                const subj = getSubjectIdentity(log.subject);
+                return (
+                  <div
+                    key={log.id}
+                    className="px-3.5 py-2.5 rounded-xl border border-subtle bg-canvas flex items-start justify-between gap-3"
+                    style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-sm font-semibold text-primary break-words">
+                        {log.topic || log.studyType}
+                      </div>
+                      <div className="text-xs text-muted flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold" style={{ color: subj.text }}>
+                          {log.subject}
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">
+                          {formatTurkishShortDate(log.date)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-right text-xs font-mono tabular-nums text-secondary shrink-0 space-y-0.5">
+                      {log.durationMinutes > 0 && (
+                        <div className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-accent shrink-0" />
+                          <span>{log.durationMinutes} dk</span>
+                        </div>
+                      )}
+                      {log.totalQuestions > 0 && (
+                        <div className="text-[11px] text-muted">
+                          {log.correct}D/{log.wrong}Y
+                          {log.blank > 0 ? `/${log.blank}B` : ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {weekMockExams.map((mock) => (
+                <button
+                  key={mock.id}
+                  type="button"
+                  onClick={() => onOpenMockExams?.()}
+                  className="text-left px-3.5 py-2.5 rounded-xl border border-subtle bg-canvas hover:bg-surface-hover flex items-start justify-between gap-3 transition-colors"
+                  style={{ borderLeftWidth: '4px', borderLeftColor: 'var(--info)' }}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-sm font-semibold text-primary flex items-center gap-1.5">
+                      <BarChart3 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--info)' }} />
+                      <span className="truncate">{mock.name}</span>
+                    </div>
+                    <div className="text-xs text-muted font-mono tabular-nums">
+                      Deneme Sınavı · {formatTurkishShortDate(mock.date)}
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-secondary shrink-0">
+                    {mock.totalQuestions
+                      ? `${mock.totalQuestions} soru`
+                      : `${mock.branches.length} branş`}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
       {/* Weekly Target Progress Bars */}
       <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6">
@@ -2198,7 +2848,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         data={data}
         isCoach={isCoach}
         todayISO={todayISO}
-        currentWeekDays={currentWeekDays}
+        currentWeekDays={displayedWeekDays}
         catalogBooks={catalogBooks}
         testLookup={testLookup}
         archivedSet={archivedSet}
@@ -2209,6 +2859,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onUpdateTask={handleUpdateTaskDetails}
         onToggleTask={handleToggleTask}
         onMoveTask={(taskId, nextDay) => handleMoveTaskDay(taskId, nextDay)}
+        onMoveTaskToDate={handleMoveTaskToDate}
         onSmartReschedule={handleSmartRescheduleTask}
         onDeleteTask={handleDeleteTask}
       />

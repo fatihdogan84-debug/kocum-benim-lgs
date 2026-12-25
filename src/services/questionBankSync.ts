@@ -22,6 +22,8 @@ import {
   getDayOfWeekKey,
   getSubjectTargetPace,
   getTodayISO,
+  getWeekStartISO,
+  resolvePlannerTaskDateISO,
 } from '../utils/calculations';
 
 export interface QuestionBankTestMeta {
@@ -279,12 +281,15 @@ export function syncAssignTestsInAppData(
     if (matchingIndices.length > 0) {
       const firstIdx = matchingIndices[0];
       const existingTask = nextTasks[firstIdx];
+      const targetWeekStart = getWeekStartISO(targetDateISO);
       nextTasks[firstIdx] = {
         ...existingTask,
         title,
         subject: book.lesson,
         day: targetDayKey,
         scheduledDate: targetDateISO,
+        assignedDate: targetDateISO,
+        weekStart: targetWeekStart,
         estimatedMinutes:
           typeof overrideDur === 'number' && Number.isFinite(overrideDur) && overrideDur > 0
             ? Math.round(overrideDur)
@@ -302,12 +307,15 @@ export function syncAssignTestsInAppData(
         );
       }
     } else {
+      const targetWeekStart = getWeekStartISO(targetDateISO);
       const newTask: PlannerTask = {
         id: `pt-qb-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
         title,
         subject: book.lesson,
         day: targetDayKey,
         scheduledDate: targetDateISO,
+        assignedDate: targetDateISO,
+        weekStart: targetWeekStart,
         estimatedMinutes: estMin,
         targetQuestions: test.questionCount,
         completed: false,
@@ -359,9 +367,17 @@ export function syncRescheduleAssignedTestInAppData(
     },
   };
 
+  const targetWeekStart = getWeekStartISO(targetDateISO);
   const nextTasks = prev.plannerTasks.map((t) =>
     t.sourceTestId === testId
-      ? { ...t, day: targetDayKey, scheduledDate: targetDateISO, completed: false }
+      ? {
+          ...t,
+          day: targetDayKey,
+          scheduledDate: targetDateISO,
+          assignedDate: targetDateISO,
+          weekStart: targetWeekStart,
+          completed: false,
+        }
       : t
   );
 
@@ -848,23 +864,30 @@ export function syncCompleteTaskWithResultInAppData(
     : 'Test / Soru Çözümü';
 
   const nextTasks = params.taskId
-    ? prev.plannerTasks.map((t) =>
-        t.id === params.taskId
-          ? {
-              ...t,
-              completed: true,
-              completedAt: completedDate,
-              completedDurationMinutes: safeDuration,
-              ...(isNonQuestion
-                ? {}
-                : {
-                    completedCorrect: safeCorrect,
-                    completedWrong: safeWrong,
-                    completedBlank: safeBlank,
-                  }),
-            }
-          : t
-      )
+    ? prev.plannerTasks.map((t) => {
+        if (t.id !== params.taskId) return t;
+        const resolvedDate = resolvePlannerTaskDateISO(t, completedDate);
+        return {
+          ...t,
+          ...(resolvedDate
+            ? {
+                scheduledDate: t.scheduledDate || resolvedDate,
+                assignedDate: t.assignedDate || resolvedDate,
+                weekStart: t.weekStart || getWeekStartISO(resolvedDate),
+              }
+            : {}),
+          completed: true,
+          completedAt: completedDate,
+          completedDurationMinutes: safeDuration,
+          ...(isNonQuestion
+            ? {}
+            : {
+                completedCorrect: safeCorrect,
+                completedWrong: safeWrong,
+                completedBlank: safeBlank,
+              }),
+        };
+      })
     : prev.plannerTasks;
 
   // Upsert EXACTLY ONE StudyLog via sourceTaskId (zero double-counting)

@@ -8,6 +8,7 @@ import {
   MockBranchResult,
   MockExam,
   MockExamType,
+  PlannerTask,
   QuestionBankBook,
   QuestionBankTest,
   Season,
@@ -797,14 +798,38 @@ export interface CurrentWeekDayInfo {
 }
 
 /**
- * Returns the 7 days (Monday through Sunday) of the current calendar week containing todayISO.
+ * Extracts a strict YYYY-MM-DD date string from an ISO date or ISO timestamp string.
  */
-export function getCurrentWeekDays(todayISO = getTodayISO()): CurrentWeekDayInfo[] {
-  const dayKey = getDayOfWeekKey(todayISO);
+export function extractISODatePart(value?: string): string | null {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (!match) return null;
+  const dateISO = match[1];
+  const d = new Date(`${dateISO}T12:00:00+03:00`);
+  if (Number.isNaN(d.getTime())) return null;
+  return dateISO;
+}
+
+/**
+ * Returns the Monday YYYY-MM-DD (Europe/Istanbul) for the week containing `dateISO`.
+ */
+export function getWeekStartISO(dateISO: string): string {
+  const safeISO = extractISODatePart(dateISO) || getTodayISO();
+  const dayKey = getDayOfWeekKey(safeISO);
   const dayIndex = DAYS_OF_WEEK.indexOf(dayKey); // 0=Pazartesi ... 6=Pazar
   const offsetFromMonday = dayIndex >= 0 ? -dayIndex : 0;
-  const mondayISO = addDaysISO(todayISO, offsetFromMonday);
+  return addDaysISO(safeISO, offsetFromMonday);
+}
 
+/**
+ * Returns the 7 days (Monday through Sunday) for the calendar week containing `anchorDateISO`.
+ */
+export function getWeekDaysForDate(
+  anchorDateISO: string,
+  todayISO = getTodayISO()
+): CurrentWeekDayInfo[] {
+  const mondayISO = getWeekStartISO(anchorDateISO);
   return DAYS_OF_WEEK.map((key, idx) => {
     const dateISO = addDaysISO(mondayISO, idx);
     return {
@@ -817,45 +842,248 @@ export function getCurrentWeekDays(todayISO = getTodayISO()): CurrentWeekDayInfo
 }
 
 /**
- * Checks if a specific day in the current week (or any date) is marked as a Rest / Recovery Day.
+ * Returns the 7 days (Monday through Sunday) of the current calendar week containing todayISO.
+ */
+export function getCurrentWeekDays(todayISO = getTodayISO()): CurrentWeekDayInfo[] {
+  return getWeekDaysForDate(todayISO, todayISO);
+}
+
+/**
+ * Formats a Turkish week range label cleanly, e.g.:
+ * - Same month/year: "21 – 27 Ara 2026"
+ * - Different month, same year: "28 Kas – 4 Ara 2026"
+ * - Different year: "28 Ara 2026 – 3 Oca 2027"
+ */
+export function formatTurkishWeekRange(startISO: string, endISO: string): string {
+  const startDate = new Date(`${startISO}T12:00:00+03:00`);
+  const endDate = new Date(`${endISO}T12:00:00+03:00`);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+    return `${startISO} – ${endISO}`;
+  }
+  const [sy, sm, sd] = startISO.split('-').map(Number);
+  const [ey, em, ed] = endISO.split('-').map(Number);
+  const startMonth = new Intl.DateTimeFormat('tr-TR', {
+    month: 'short',
+    timeZone: ISTANBUL_TZ,
+  }).format(startDate);
+  const endMonth = new Intl.DateTimeFormat('tr-TR', {
+    month: 'short',
+    timeZone: ISTANBUL_TZ,
+  }).format(endDate);
+
+  if (sy === ey && sm === em) {
+    return `${sd} – ${ed} ${endMonth} ${ey}`;
+  }
+  if (sy === ey) {
+    return `${sd} ${startMonth} – ${ed} ${endMonth} ${ey}`;
+  }
+  return `${sd} ${startMonth} ${sy} – ${ed} ${endMonth} ${ey}`;
+}
+
+/**
+ * Formats YYYY-MM as Turkish Month + Year, e.g. "2026-12" -> "Aralık 2026".
+ */
+export function formatTurkishMonthYear(yearMonth: string): string {
+  const [yStr, mStr] = yearMonth.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return yearMonth;
+  const d = new Date(Date.UTC(y, m - 1, 15, 9, 0, 0));
+  return new Intl.DateTimeFormat('tr-TR', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: ISTANBUL_TZ,
+  }).format(d);
+}
+
+/**
+ * Shifts a YYYY-MM string by deltaMonths (e.g. -1 or +1).
+ */
+export function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
+  const [yStr, mStr] = yearMonth.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m)) {
+    return getTodayISO().slice(0, 7);
+  }
+  const d = new Date(Date.UTC(y, m - 1 + deltaMonths, 1, 12, 0, 0));
+  const ny = d.getUTCFullYear();
+  const nm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${ny}-${nm}`;
+}
+
+export interface MonthCalendarCell {
+  dateISO: string;
+  dayOfMonth: number;
+  dayKey: DayOfWeekKey;
+  inCurrentMonth: boolean;
+  isToday: boolean;
+}
+
+/**
+ * Builds a Monday–Sunday 7-column calendar grid for a given YYYY-MM month.
+ */
+export function getMonthCalendarCells(
+  yearMonth: string,
+  todayISO = getTodayISO()
+): MonthCalendarCell[] {
+  const [yStr, mStr] = yearMonth.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return [];
+
+  const firstISO = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-01`;
+  const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const lastISO = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(
+    lastDayOfMonth
+  ).padStart(2, '0')}`;
+
+  const gridStartISO = getWeekStartISO(firstISO);
+  const lastWeekStartISO = getWeekStartISO(lastISO);
+  const gridEndISO = addDaysISO(lastWeekStartISO, 6);
+
+  const cells: MonthCalendarCell[] = [];
+  let cursor = gridStartISO;
+  let guard = 0;
+  while (cursor <= gridEndISO && guard < 42) {
+    guard++;
+    const dayOfMonth = Number(cursor.slice(8, 10));
+    cells.push({
+      dateISO: cursor,
+      dayOfMonth,
+      dayKey: getDayOfWeekKey(cursor),
+      inCurrentMonth: cursor.slice(0, 7) === yearMonth,
+      isToday: cursor === todayISO,
+    });
+    cursor = addDaysISO(cursor, 1);
+  }
+  return cells;
+}
+
+/**
+ * Backward-compatible resolver for a PlannerTask's exact YYYY-MM-DD date (Europe/Istanbul).
+ * 1) Uses explicit `assignedDate` or `scheduledDate` if present.
+ * 2) Uses `weekStart` + `day` offset if `weekStart` is present.
+ * 3) For legacy tasks without date fields: derives week from `completedAt` or `createdAt` if available,
+ *    otherwise places into the active current week matching `task.day`.
+ * Returns null for `'pool'` tasks.
+ */
+export function resolvePlannerTaskDateISO(
+  task: Pick<
+    PlannerTask,
+    'day' | 'scheduledDate' | 'assignedDate' | 'weekStart' | 'completedAt' | 'createdAt'
+  >,
+  todayISO = getTodayISO()
+): string | null {
+  if (task.day === 'pool') return null;
+  const explicit = extractISODatePart(task.assignedDate) || extractISODatePart(task.scheduledDate);
+  if (explicit) return explicit;
+
+  const dayIdx = DAYS_OF_WEEK.indexOf(task.day);
+  const safeOffset = dayIdx >= 0 ? dayIdx : 0;
+
+  const explicitWeekStart = extractISODatePart(task.weekStart);
+  if (explicitWeekStart) {
+    return addDaysISO(getWeekStartISO(explicitWeekStart), safeOffset);
+  }
+
+  const refDate = extractISODatePart(task.completedAt) || extractISODatePart(task.createdAt);
+  if (refDate) {
+    return addDaysISO(getWeekStartISO(refDate), safeOffset);
+  }
+
+  return addDaysISO(getWeekStartISO(todayISO), safeOffset);
+}
+
+/**
+ * Resolves the Monday YYYY-MM-DD weekStart of a PlannerTask (null for `'pool'`).
+ */
+export function resolvePlannerTaskWeekStart(
+  task: Pick<
+    PlannerTask,
+    'day' | 'scheduledDate' | 'assignedDate' | 'weekStart' | 'completedAt' | 'createdAt'
+  >,
+  todayISO = getTodayISO()
+): string | null {
+  const dateISO = resolvePlannerTaskDateISO(task, todayISO);
+  return dateISO ? getWeekStartISO(dateISO) : null;
+}
+
+/**
+ * Checks if a specific date is marked as a Rest / Recovery Day.
+ * Priority: explicit `restDays` -> explicit `restDayExclusions` -> `weeklyRestDayKeys` template.
  */
 export function isDateMarkedRest(
-  data: Pick<AppData, 'restDays' | 'weeklyRestDayKeys'>,
+  data: Pick<AppData, 'restDays' | 'weeklyRestDayKeys' | 'restDayExclusions'>,
   dateISO: string,
   dayKey?: DayOfWeekKey,
-  currentWeekDateSet?: Set<string>
+  _currentWeekDateSet?: Set<string>
 ): boolean {
   if (data.restDays.includes(dateISO)) return true;
-  if (dayKey && currentWeekDateSet?.has(dateISO) && data.weeklyRestDayKeys.includes(dayKey)) {
+  if (data.restDayExclusions?.includes(dateISO)) return false;
+  const resolvedDayKey = dayKey || getDayOfWeekKey(dateISO);
+  if (resolvedDayKey && data.weeklyRestDayKeys.includes(resolvedDayKey)) {
     return true;
   }
   return false;
 }
 
 /**
- * Bidirectionally toggles a Rest / Recovery Day across both `restDays` (ISO date)
- * and `weeklyRestDayKeys` (day-of-week key) so Dashboard and Weekly Planner stay 100% in sync.
+ * Toggles a Rest / Recovery Day.
+ * - For dates inside the current calendar week: preserves bidirectional sync across `restDays`
+ *   and `weeklyRestDayKeys` so Dashboard and current-week Planner stay 100% aligned.
+ * - For dates in past or future weeks: toggles date-specifically via `restDays` / `restDayExclusions`
+ *   without mutating the global weekly template.
  */
 export function toggleRestDayInAppData(
   prev: AppData,
   dateISO: string,
-  dayKey: DayOfWeekKey
+  dayKey: DayOfWeekKey,
+  todayISO = getTodayISO()
 ): AppData {
-  const currentlyRest =
-    prev.restDays.includes(dateISO) || prev.weeklyRestDayKeys.includes(dayKey);
+  const currentWeekSet = new Set(getCurrentWeekDays(todayISO).map((d) => d.dateISO));
+  const currentlyRest = isDateMarkedRest(prev, dateISO, dayKey, currentWeekSet);
+  const existingExclusions = prev.restDayExclusions || [];
 
-  const nextRestDays = currentlyRest
-    ? prev.restDays.filter((d) => d !== dateISO)
-    : Array.from(new Set([...prev.restDays, dateISO]));
+  if (currentWeekSet.has(dateISO)) {
+    const nextRestDays = currentlyRest
+      ? prev.restDays.filter((d) => d !== dateISO)
+      : Array.from(new Set([...prev.restDays, dateISO]));
 
-  const nextWeeklyKeys = currentlyRest
-    ? prev.weeklyRestDayKeys.filter((k) => k !== dayKey)
-    : Array.from(new Set([...prev.weeklyRestDayKeys, dayKey]));
+    const nextWeeklyKeys = currentlyRest
+      ? prev.weeklyRestDayKeys.filter((k) => k !== dayKey)
+      : Array.from(new Set([...prev.weeklyRestDayKeys, dayKey]));
 
+    const nextExclusions = existingExclusions.filter((d) => d !== dateISO);
+
+    return {
+      ...prev,
+      restDays: nextRestDays,
+      weeklyRestDayKeys: nextWeeklyKeys,
+      ...(nextExclusions.length > 0 ? { restDayExclusions: nextExclusions } : { restDayExclusions: undefined }),
+    };
+  }
+
+  // Past or future week: date-specific override only
+  if (currentlyRest) {
+    const nextRestDays = prev.restDays.filter((d) => d !== dateISO);
+    const needsExclusion = prev.weeklyRestDayKeys.includes(dayKey);
+    const nextExclusions = needsExclusion
+      ? Array.from(new Set([...existingExclusions, dateISO]))
+      : existingExclusions.filter((d) => d !== dateISO);
+    return {
+      ...prev,
+      restDays: nextRestDays,
+      ...(nextExclusions.length > 0 ? { restDayExclusions: nextExclusions } : { restDayExclusions: undefined }),
+    };
+  }
+
+  const nextRestDays = Array.from(new Set([...prev.restDays, dateISO]));
+  const nextExclusions = existingExclusions.filter((d) => d !== dateISO);
   return {
     ...prev,
     restDays: nextRestDays,
-    weeklyRestDayKeys: nextWeeklyKeys,
+    ...(nextExclusions.length > 0 ? { restDayExclusions: nextExclusions } : { restDayExclusions: undefined }),
   };
 }
 
@@ -1559,7 +1787,6 @@ export function getDayLoadSummary(
 
   const dayKey = getDayOfWeekKey(dateISO);
   const isRest = isDateMarkedRest(data, dateISO, dayKey, currentWeekDateSet);
-  const isInCurrentWeek = currentWeekDateSet.has(dateISO);
   const progressMap = data.questionBankProgress || {};
 
   // 1) Collect assigned Question Bank tests (s === 'assigned' only)
@@ -1610,9 +1837,8 @@ export function getDayLoadSummary(
       continue; // CRITICAL: never double-count linked QB task
     }
 
-    const matchesDate = task.scheduledDate
-      ? task.scheduledDate === dateISO
-      : isInCurrentWeek && task.day === dayKey;
+    const resolvedDate = resolvePlannerTaskDateISO(task, todayISO);
+    const matchesDate = resolvedDate === dateISO;
 
     if (!matchesDate) continue;
 

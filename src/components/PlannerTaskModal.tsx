@@ -27,6 +27,7 @@ import {
   getDayCapacityLevel,
   getDayLoadSummary,
   getDayOfWeekKey,
+  resolvePlannerTaskDateISO,
   SUBJECTS,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -90,6 +91,7 @@ interface PlannerTaskModalProps {
   ) => void;
   onToggleTask: (taskId: string) => void;
   onMoveTask: (taskId: string, targetDay: DayOfWeekKey | 'pool') => void;
+  onMoveTaskToDate?: (taskId: string, targetDateISO: string) => void;
   onSmartReschedule: (task: PlannerTask) => void;
   onDeleteTask: (taskId: string) => void;
 }
@@ -124,6 +126,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   onUpdateTask,
   onToggleTask,
   onMoveTask,
+  onMoveTaskToDate,
   onSmartReschedule,
   onDeleteTask,
 }) => {
@@ -153,9 +156,10 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [customDurations, setCustomDurations] = useState<Record<string, number>>({});
 
-  // Detail mode delete confirmation & completed-move guard notice
+  // Detail mode delete confirmation, cross-week date picker & completed-move guard notice
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [moveGuardNotice, setMoveGuardNotice] = useState<string | null>(null);
+  const [detailDateInput, setDetailDateInput] = useState<string>(todayISO);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -186,6 +190,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       setEstimatedMinutes(task.estimatedMinutes || 0);
       setTargetQuestions(task.targetQuestions || 0);
       setIsWrittenPrep(Boolean(task.isWrittenExamPrep));
+      setDetailDateInput(resolvePlannerTaskDateISO(task, todayISO) || todayISO);
     }
   }, [isOpen, mode, initialDay, initialTab, task, isCoach, todayISO]);
 
@@ -288,9 +293,12 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
               assignedDayLabel = qbTargetDay;
             } else {
               status = 'assigned_elsewhere';
-              assignedDayLabel = assignedDateISO
-                ? `${assignedDayKey} (${formatTurkishShortDate(assignedDateISO)})`
-                : assignedDayKey || 'Başka gün';
+              assignedDayLabel =
+                assignedDateISO && assignedDayKey
+                  ? `${formatTurkishShortDate(assignedDateISO)} ${SHORT_DAY_LABELS[assignedDayKey]}`
+                  : assignedDateISO
+                    ? formatTurkishShortDate(assignedDateISO)
+                    : assignedDayKey || 'Başka gün';
             }
           }
 
@@ -935,7 +943,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                                       color: 'var(--info)',
                                     }}
                                   >
-                                    {row.assignedDayLabel} gününde atanmış
+                                    {row.assignedDayLabel} gününe atanmış
                                   </span>
                                 )}
                                 {row.status === 'solved' && (
@@ -1257,76 +1265,127 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
               </div>
             )}
 
-            {/* Coach-Only Move Control: Taşı -> [Pzt · Sal · Çar · Per · Cum · Cmt · Paz] */}
+            {/* Coach-Only Move Control: Quick Week Days + Any Calendar Date */}
             {isCoach && (
-              <div className="pt-3 border-t border-subtle space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs sm:text-sm font-bold text-primary">
-                    Günü Değiştir (Taşı)
-                  </span>
-                  <span className="text-xs text-muted">
-                    Mevcut: <strong className="text-secondary">{task.day === 'pool' ? 'Havuz' : task.day}</strong>
-                  </span>
-                </div>
+              <div className="pt-3 border-t border-subtle space-y-2.5">
+                {(() => {
+                  const resolvedTaskDate = resolvePlannerTaskDateISO(task, todayISO);
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs sm:text-sm font-bold text-primary">
+                          Günü / Tarihi Değiştir (Taşı)
+                        </span>
+                        <span className="text-xs text-muted font-mono tabular-nums">
+                          Mevcut:{' '}
+                          <strong className="text-secondary font-sans">
+                            {task.day === 'pool'
+                              ? 'Havuz'
+                              : resolvedTaskDate
+                                ? `${task.day} (${formatTurkishShortDate(resolvedTaskDate)})`
+                                : task.day}
+                          </strong>
+                        </span>
+                      </div>
 
-                {task.completed ? (
-                  <p className="text-xs text-muted px-3 py-2 rounded-lg bg-canvas border border-subtle">
-                    Tamamlanan görevler taşınamaz.
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {DAYS_OF_WEEK.map((d) => {
-                        const isCurrent = task.day === d;
-                        return (
-                          <button
-                            key={d}
-                            type="button"
-                            disabled={isCurrent}
-                            onClick={() => {
-                              if (task.completed) {
-                                setMoveGuardNotice('Tamamlanan görevler taşınamaz.');
-                                return;
-                              }
-                              onMoveTask(task.id, d);
-                              onClose();
-                            }}
-                            className={`min-h-[40px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                              isCurrent
-                                ? 'bg-accent text-accent-fg border-accent cursor-default'
-                                : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
-                            }`}
-                            title={`${d} gününe taşı`}
-                          >
-                            {SHORT_DAY_LABELS[d]}
-                          </button>
-                        );
-                      })}
-                      {!task.sourceTestId && (
-                        <button
-                          type="button"
-                          disabled={task.day === 'pool'}
-                          onClick={() => {
-                            onMoveTask(task.id, 'pool');
-                            onClose();
-                          }}
-                          className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                            task.day === 'pool'
-                              ? 'bg-accent text-accent-fg border-accent cursor-default'
-                              : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
-                          }`}
-                        >
-                          Havuz
-                        </button>
+                      {task.completed ? (
+                        <p className="text-xs text-muted px-3 py-2 rounded-lg bg-canvas border border-subtle">
+                          Tamamlanan görevler taşınamaz.
+                          {task.completedAt
+                            ? ` (Tamamlandı: ${formatTurkishShortDate(task.completedAt)})`
+                            : ''}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {currentWeekDays.map((wd) => {
+                              const d = wd.dayKey;
+                              const isCurrent =
+                                task.day !== 'pool' && resolvedTaskDate === wd.dateISO;
+                              return (
+                                <button
+                                  key={wd.dateISO}
+                                  type="button"
+                                  disabled={isCurrent}
+                                  onClick={() => {
+                                    if (task.completed) {
+                                      setMoveGuardNotice('Tamamlanan görevler taşınamaz.');
+                                      return;
+                                    }
+                                    onMoveTask(task.id, d);
+                                    onClose();
+                                  }}
+                                  className={`min-h-[40px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                    isCurrent
+                                      ? 'bg-accent text-accent-fg border-accent cursor-default'
+                                      : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
+                                  }`}
+                                  title={`${d} (${formatTurkishShortDate(wd.dateISO)}) gününe taşı`}
+                                >
+                                  {SHORT_DAY_LABELS[d]}
+                                </button>
+                              );
+                            })}
+                            {!task.sourceTestId && (
+                              <button
+                                type="button"
+                                disabled={task.day === 'pool'}
+                                onClick={() => {
+                                  onMoveTask(task.id, 'pool');
+                                  onClose();
+                                }}
+                                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                  task.day === 'pool'
+                                    ? 'bg-accent text-accent-fg border-accent cursor-default'
+                                    : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
+                                }`}
+                              >
+                                Havuz
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Cross-week explicit date picker */}
+                          {onMoveTaskToDate && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <label className="text-xs font-medium text-secondary whitespace-nowrap">
+                                Tarih Değiştir:
+                              </label>
+                              <input
+                                type="date"
+                                aria-label="Görevin taşınacağı tarih"
+                                value={detailDateInput}
+                                onChange={(e) => setDetailDateInput(e.target.value)}
+                                className="min-h-[40px] px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                              />
+                              <button
+                                type="button"
+                                disabled={
+                                  !detailDateInput || detailDateInput === resolvedTaskDate
+                                }
+                                onClick={() => {
+                                  if (!detailDateInput || task.completed) return;
+                                  onMoveTaskToDate(task.id, detailDateInput);
+                                  onClose();
+                                }}
+                                className="min-h-[40px] px-3 py-1.5 rounded-lg border border-accent bg-accent-soft text-accent text-xs font-semibold hover:opacity-90 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
+                              >
+                                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                                <span>Bu Tarihe Taşı</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {moveGuardNotice && (
+                            <p className="text-xs font-medium" style={{ color: 'var(--warning)' }}>
+                              {moveGuardNotice}
+                            </p>
+                          )}
+                        </>
                       )}
-                    </div>
-                    {moveGuardNotice && (
-                      <p className="text-xs font-medium" style={{ color: 'var(--warning)' }}>
-                        {moveGuardNotice}
-                      </p>
-                    )}
-                  </>
-                )}
+                    </>
+                  );
+                })()}
               </div>
             )}
 

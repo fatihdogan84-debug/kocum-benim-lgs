@@ -134,13 +134,16 @@ export interface PlannerTask {
   linkedExamId?: string;
   linkedStepId?: string;
   sourceTestId?: string;
-  scheduledDate?: string; // Optional exact YYYY-MM-DD for synced Question Bank tests
+  scheduledDate?: string; // Optional exact YYYY-MM-DD (Europe/Istanbul)
+  assignedDate?: string; // Optional explicit YYYY-MM-DD assignment date (synced with scheduledDate)
+  weekStart?: string; // Optional Monday YYYY-MM-DD of the assigned week
   note?: string;
   completedDurationMinutes?: number;
   completedCorrect?: number;
   completedWrong?: number;
   completedBlank?: number;
   completedAt?: string; // YYYY-MM-DD
+  createdAt?: string; // Optional ISO date/timestamp for legacy week fallback
   createdBy: UserRole;
   updatedAt?: string;
 }
@@ -375,7 +378,8 @@ export interface AppData {
   completedBooks?: CompletedBook[];
   plannerTasks: PlannerTask[];
   restDays: string[]; // YYYY-MM-DD dates marked as Rest / Recovery Day
-  weeklyRestDayKeys: DayOfWeekKey[]; // Selected rest day(s) in current week planner
+  weeklyRestDayKeys: DayOfWeekKey[]; // Selected rest day(s) weekly template
+  restDayExclusions?: string[]; // Optional YYYY-MM-DD explicit overrides turning off weekly template on specific dates
   writtenExams: WrittenExam[];
   mockExams: MockExam[];
   dailyCheckIns: Record<string, DailyCheckIn>;

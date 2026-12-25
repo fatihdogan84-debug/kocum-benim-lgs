@@ -321,19 +321,56 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
     });
   }, [data.arsenalCards, tableCategoryFilter, tableStatusFilter, tableSearch]);
 
-  // Status update helper
+  // Status update helper (explicitly clears study/audit timestamps when reset to 'Yeni')
   const handleUpdateCardStatus = (cardId: string, nextStatus: ArsenalCardStatus) => {
     onUpdateData((prev) => ({
       ...prev,
       arsenalCards: prev.arsenalCards.map((c) => {
         if (c.id !== cardId) return c;
+        if (nextStatus === 'Yeni') {
+          return {
+            ...c,
+            status: 'Yeni',
+            firstStudiedAt: undefined,
+            lastAuditedAt: undefined,
+          };
+        }
         return {
           ...c,
           status: nextStatus,
-          firstStudiedAt:
-            nextStatus !== 'Yeni' ? c.firstStudiedAt || todayISO : c.firstStudiedAt,
+          firstStudiedAt: c.firstStudiedAt || todayISO,
           lastAuditedAt:
             nextStatus === 'Pekiştirildi' || nextStatus === 'Tekrar Gerekli'
+              ? todayISO
+              : c.lastAuditedAt,
+        };
+      }),
+    }));
+  };
+
+  // Toggle-off helper: clicking an already-active status resets the card back to neutral 'Yeni'
+  const handleToggleCardStatus = (cardId: string, targetStatus: ArsenalCardStatus) => {
+    onUpdateData((prev) => ({
+      ...prev,
+      arsenalCards: prev.arsenalCards.map((c) => {
+        if (c.id !== cardId) return c;
+        const isSameActive =
+          c.status === targetStatus ||
+          (targetStatus === 'Öğrenildi' && c.status === 'Pekiştirildi');
+        if (isSameActive) {
+          return {
+            ...c,
+            status: 'Yeni',
+            firstStudiedAt: undefined,
+            lastAuditedAt: undefined,
+          };
+        }
+        return {
+          ...c,
+          status: targetStatus,
+          firstStudiedAt: c.firstStudiedAt || todayISO,
+          lastAuditedAt:
+            targetStatus === 'Pekiştirildi' || targetStatus === 'Tekrar Gerekli'
               ? todayISO
               : c.lastAuditedAt,
         };
@@ -986,10 +1023,16 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
+                    aria-pressed={localMark === 'known'}
+                    title={
+                      localMark === 'known'
+                        ? 'Seçimi kaldırmak için tekrar dokun'
+                        : 'Hızlı pratik: Biliyorum olarak işaretle'
+                    }
                     onClick={() => handleSetLocalPractice(card.id, 'known')}
                     className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-semibold rounded-lg border transition-colors ${
                       localMark === 'known'
-                        ? 'border-transparent'
+                        ? 'border-transparent ring-1 ring-current/25'
                         : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
                     }`}
                     style={
@@ -1003,10 +1046,16 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={localMark === 'review'}
+                    title={
+                      localMark === 'review'
+                        ? 'Seçimi kaldırmak için tekrar dokun'
+                        : 'Hızlı pratik: Tekrar Bak olarak işaretle'
+                    }
                     onClick={() => handleSetLocalPractice(card.id, 'review')}
                     className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-semibold rounded-lg border transition-colors ${
                       localMark === 'review'
-                        ? 'border-transparent'
+                        ? 'border-transparent ring-1 ring-current/25'
                         : 'border-subtle bg-canvas text-secondary hover:bg-surface-hover'
                     }`}
                     style={
@@ -1038,40 +1087,82 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
           </div>
         </div>
 
-        {/* Preserve Firestore status quick-save strip under Daily flip cards */}
-        {options?.onNextCard && (
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleUpdateCardStatus(card.id, 'Öğrenildi')}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors ${
-                  card.status === 'Öğrenildi' || card.status === 'Pekiştirildi'
-                    ? 'bg-accent text-accent-fg border-accent'
-                    : 'border-subtle bg-surface text-secondary hover:text-primary'
-                }`}
-              >
-                <Check className="w-3.5 h-3.5" />
-                Kalıcı: Öğrendim
-              </button>
-              <button
-                type="button"
-                onClick={() => handleUpdateCardStatus(card.id, 'Tekrar Gerekli')}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors ${
-                  card.status === 'Tekrar Gerekli'
-                    ? 'border-transparent'
-                    : 'border-subtle bg-surface text-secondary hover:text-primary'
-                }`}
-                style={
-                  card.status === 'Tekrar Gerekli'
-                    ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
-                    : undefined
-                }
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Tekrar Gerekli
-              </button>
-            </div>
+        {/* Toggleable Firestore status quick-save strip under flip cards (Daily & Deck) */}
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(() => {
+              const isMastered = card.status === 'Pekiştirildi';
+              const isLearnedOrMastered =
+                card.status === 'Öğrenildi' || isMastered;
+              const isNeedsReview = card.status === 'Tekrar Gerekli';
+              return (
+                <>
+                  <button
+                    type="button"
+                    aria-pressed={isLearnedOrMastered}
+                    title={
+                      isLearnedOrMastered
+                        ? 'Seçimi kaldırmak için tekrar dokun'
+                        : 'Kalıcı olarak Öğrenildi işaretle'
+                    }
+                    onClick={() =>
+                      handleToggleCardStatus(
+                        card.id,
+                        isMastered ? 'Pekiştirildi' : 'Öğrenildi'
+                      )
+                    }
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors ${
+                      isMastered
+                        ? 'border-transparent ring-1 ring-current/30'
+                        : isLearnedOrMastered
+                          ? 'bg-accent text-accent-fg border-accent'
+                          : 'border-subtle bg-surface text-secondary hover:text-primary'
+                    }`}
+                    style={
+                      isMastered
+                        ? { backgroundColor: 'var(--success-soft)', color: 'var(--success)' }
+                        : undefined
+                    }
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>
+                      {isMastered
+                        ? options?.onNextCard
+                          ? 'Kalıcı: Pekiştirildi'
+                          : 'Pekiştirildi'
+                        : options?.onNextCard
+                          ? 'Kalıcı: Öğrendim'
+                          : 'Öğrendim'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isNeedsReview}
+                    title={
+                      isNeedsReview
+                        ? 'Seçimi kaldırmak için tekrar dokun'
+                        : 'Tekrar Gerekli olarak işaretle'
+                    }
+                    onClick={() => handleToggleCardStatus(card.id, 'Tekrar Gerekli')}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-lg border transition-colors ${
+                      isNeedsReview
+                        ? 'border-transparent ring-1 ring-current/30'
+                        : 'border-subtle bg-surface text-secondary hover:text-primary'
+                    }`}
+                    style={
+                      isNeedsReview
+                        ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                        : undefined
+                    }
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Tekrar Gerekli</span>
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+          {options?.onNextCard && (
             <button
               type="button"
               onClick={() => {
@@ -1083,8 +1174,8 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
               Sıradaki Kartı Getir
               <ChevronRight className="w-4 h-4" />
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     );
   };
@@ -1159,35 +1250,68 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
 
         <div className="pt-4 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleUpdateCardStatus(card.id, 'Öğrenildi')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm font-semibold rounded-lg border transition-colors ${
-                card.status === 'Öğrenildi' || card.status === 'Pekiştirildi'
-                  ? 'bg-accent text-accent-fg border-accent'
-                  : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
-              }`}
-            >
-              <Check className="w-4 h-4" />
-              Öğrendim
-            </button>
-            <button
-              type="button"
-              onClick={() => handleUpdateCardStatus(card.id, 'Tekrar Gerekli')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm font-semibold rounded-lg border transition-colors ${
-                card.status === 'Tekrar Gerekli'
-                  ? 'border-transparent'
-                  : 'border-subtle bg-canvas text-secondary hover:bg-surface-hover'
-              }`}
-              style={
-                card.status === 'Tekrar Gerekli'
-                  ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
-                  : undefined
-              }
-            >
-              <RotateCcw className="w-4 h-4" />
-              Tekrar Gerekli
-            </button>
+            {(() => {
+              const isMastered = card.status === 'Pekiştirildi';
+              const isLearnedOrMastered = card.status === 'Öğrenildi' || isMastered;
+              const isNeedsReview = card.status === 'Tekrar Gerekli';
+              return (
+                <>
+                  <button
+                    type="button"
+                    aria-pressed={isLearnedOrMastered}
+                    title={
+                      isLearnedOrMastered
+                        ? 'Seçimi kaldırmak için tekrar dokun'
+                        : 'Öğrenildi olarak işaretle'
+                    }
+                    onClick={() =>
+                      handleToggleCardStatus(
+                        card.id,
+                        isMastered ? 'Pekiştirildi' : 'Öğrenildi'
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm font-semibold rounded-lg border transition-colors ${
+                      isMastered
+                        ? 'border-transparent ring-1 ring-current/30'
+                        : isLearnedOrMastered
+                          ? 'bg-accent text-accent-fg border-accent'
+                          : 'border-subtle bg-canvas text-primary hover:bg-surface-hover'
+                    }`}
+                    style={
+                      isMastered
+                        ? { backgroundColor: 'var(--success-soft)', color: 'var(--success)' }
+                        : undefined
+                    }
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{isMastered ? 'Pekiştirildi' : 'Öğrendim'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isNeedsReview}
+                    title={
+                      isNeedsReview
+                        ? 'Seçimi kaldırmak için tekrar dokun'
+                        : 'Tekrar Gerekli olarak işaretle'
+                    }
+                    onClick={() => handleToggleCardStatus(card.id, 'Tekrar Gerekli')}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] text-sm font-semibold rounded-lg border transition-colors ${
+                      isNeedsReview
+                        ? 'border-transparent ring-1 ring-current/30'
+                        : 'border-subtle bg-canvas text-secondary hover:bg-surface-hover'
+                    }`}
+                    style={
+                      isNeedsReview
+                        ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                        : undefined
+                    }
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Tekrar Gerekli</span>
+                  </button>
+                </>
+              );
+            })()}
           </div>
 
           <button
@@ -1791,31 +1915,81 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <select
-                          aria-label={`${card.title} durumunu değiştir`}
-                          value={card.status}
-                          onChange={(e) =>
-                            handleUpdateCardStatus(
-                              card.id,
-                              e.target.value as ArsenalCardStatus
-                            )
-                          }
-                          style={statusStyle(card.status)}
-                          className="px-2.5 py-2 min-h-[40px] rounded-lg text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
-                        >
-                          {ALL_STATUSES.map((st) => (
-                            <option
-                              key={st}
-                              value={st}
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                color: 'var(--text-primary)',
-                              }}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {card.status === 'Yeni' && (
+                            <span
+                              className="px-2 py-1 rounded-md text-xs font-semibold"
+                              style={statusStyle('Yeni')}
                             >
-                              {st}
-                            </option>
-                          ))}
-                        </select>
+                              Yeni
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            aria-pressed={
+                              card.status === 'Öğrenildi' || card.status === 'Pekiştirildi'
+                            }
+                            title={
+                              card.status === 'Öğrenildi' || card.status === 'Pekiştirildi'
+                                ? 'Seçimi kaldırmak için tekrar dokun'
+                                : 'Öğrenildi olarak işaretle'
+                            }
+                            onClick={() =>
+                              handleToggleCardStatus(
+                                card.id,
+                                card.status === 'Pekiştirildi' ? 'Pekiştirildi' : 'Öğrenildi'
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors ${
+                              card.status === 'Pekiştirildi'
+                                ? 'border-transparent ring-1 ring-current/30'
+                                : card.status === 'Öğrenildi'
+                                  ? 'bg-accent text-accent-fg border-accent'
+                                  : 'border-subtle bg-surface text-secondary hover:text-primary'
+                            }`}
+                            style={
+                              card.status === 'Pekiştirildi'
+                                ? {
+                                    backgroundColor: 'var(--success-soft)',
+                                    color: 'var(--success)',
+                                  }
+                                : undefined
+                            }
+                          >
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {card.status === 'Pekiştirildi' ? 'Pekiştirildi' : 'Öğrendim'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={card.status === 'Tekrar Gerekli'}
+                            title={
+                              card.status === 'Tekrar Gerekli'
+                                ? 'Seçimi kaldırmak için tekrar dokun'
+                                : 'Tekrar Gerekli olarak işaretle'
+                            }
+                            onClick={() =>
+                              handleToggleCardStatus(card.id, 'Tekrar Gerekli')
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors ${
+                              card.status === 'Tekrar Gerekli'
+                                ? 'border-transparent ring-1 ring-current/30'
+                                : 'border-subtle bg-surface text-secondary hover:text-primary'
+                            }`}
+                            style={
+                              card.status === 'Tekrar Gerekli'
+                                ? {
+                                    backgroundColor: 'var(--warning-soft)',
+                                    color: 'var(--warning)',
+                                  }
+                                : undefined
+                            }
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                            <span>Tekrar Gerekli</span>
+                          </button>
+                        </div>
 
                         <button
                           type="button"
@@ -1885,31 +2059,87 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
                               {ARSENAL_CATEGORY_META[card.category].shortLabel}
                             </td>
                             <td className="py-3 px-3 whitespace-nowrap">
-                              <select
-                                aria-label={`${card.title} durumunu değiştir`}
-                                value={card.status}
-                                onChange={(e) =>
-                                  handleUpdateCardStatus(
-                                    card.id,
-                                    e.target.value as ArsenalCardStatus
-                                  )
-                                }
-                                style={statusStyle(card.status)}
-                                className="px-2.5 py-1 rounded-md text-sm font-semibold border border-transparent cursor-pointer focus:outline-none focus:border-accent"
-                              >
-                                {ALL_STATUSES.map((st) => (
-                                  <option
-                                    key={st}
-                                    value={st}
-                                    style={{
-                                      backgroundColor: 'var(--bg-surface)',
-                                      color: 'var(--text-primary)',
-                                    }}
+                              <div className="inline-flex items-center gap-1.5">
+                                {card.status === 'Yeni' && (
+                                  <span
+                                    className="px-2 py-1 rounded-md text-xs font-semibold"
+                                    style={statusStyle('Yeni')}
                                   >
-                                    {st}
-                                  </option>
-                                ))}
-                              </select>
+                                    Yeni
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-pressed={
+                                    card.status === 'Öğrenildi' ||
+                                    card.status === 'Pekiştirildi'
+                                  }
+                                  title={
+                                    card.status === 'Öğrenildi' ||
+                                    card.status === 'Pekiştirildi'
+                                      ? 'Seçimi kaldırmak için tekrar dokun'
+                                      : 'Öğrenildi olarak işaretle'
+                                  }
+                                  onClick={() =>
+                                    handleToggleCardStatus(
+                                      card.id,
+                                      card.status === 'Pekiştirildi'
+                                        ? 'Pekiştirildi'
+                                        : 'Öğrenildi'
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-md text-xs font-semibold border transition-colors ${
+                                    card.status === 'Pekiştirildi'
+                                      ? 'border-transparent ring-1 ring-current/30'
+                                      : card.status === 'Öğrenildi'
+                                        ? 'bg-accent text-accent-fg border-accent'
+                                        : 'border-subtle bg-canvas text-secondary hover:text-primary'
+                                  }`}
+                                  style={
+                                    card.status === 'Pekiştirildi'
+                                      ? {
+                                          backgroundColor: 'var(--success-soft)',
+                                          color: 'var(--success)',
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {card.status === 'Pekiştirildi'
+                                      ? 'Pekiştirildi'
+                                      : 'Öğrendim'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-pressed={card.status === 'Tekrar Gerekli'}
+                                  title={
+                                    card.status === 'Tekrar Gerekli'
+                                      ? 'Seçimi kaldırmak için tekrar dokun'
+                                      : 'Tekrar Gerekli olarak işaretle'
+                                  }
+                                  onClick={() =>
+                                    handleToggleCardStatus(card.id, 'Tekrar Gerekli')
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-md text-xs font-semibold border transition-colors ${
+                                    card.status === 'Tekrar Gerekli'
+                                      ? 'border-transparent ring-1 ring-current/30'
+                                      : 'border-subtle bg-canvas text-secondary hover:text-primary'
+                                  }`}
+                                  style={
+                                    card.status === 'Tekrar Gerekli'
+                                      ? {
+                                          backgroundColor: 'var(--warning-soft)',
+                                          color: 'var(--warning)',
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Tekrar</span>
+                                </button>
+                              </div>
                             </td>
                             <td className="py-3 px-3 text-sm font-mono tabular-nums text-muted whitespace-nowrap">
                               {card.firstStudiedAt ? formatTurkishDate(card.firstStudiedAt) : '—'}

@@ -39,6 +39,7 @@ import {
   applyBookMetaOverrides,
   loadCachedCatalog,
   loadHybridCatalog,
+  QB_CATALOG_UPDATED_EVENT,
 } from '../services/questionBankService';
 import { loadLocalAiCoachState, saveLocalAiCoachState } from '../services/storageService';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -104,6 +105,18 @@ export const AiCoachView: React.FC<AiCoachViewProps> = ({
       cancelled = true;
     };
   }, [activeTab, qbCatalogLoaded, isCloudMode]);
+
+  useEffect(() => {
+    const handleCatalogUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ books?: QuestionBankBook[] }>).detail;
+      if (Array.isArray(detail?.books)) {
+        setRawQbBooks(detail.books);
+        setQbCatalogLoaded(true);
+      }
+    };
+    window.addEventListener(QB_CATALOG_UPDATED_EVENT, handleCatalogUpdate);
+    return () => window.removeEventListener(QB_CATALOG_UPDATED_EVENT, handleCatalogUpdate);
+  }, []);
 
   const qbBooks = useMemo(
     () => rawQbBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),

@@ -50,11 +50,13 @@ import {
   deleteBookFromCatalog,
   getSampleCatalogTemplateJson,
   loadHybridCatalog,
+  QB_CATALOG_UPDATED_EVENT,
   triggerJsonDownload,
 } from '../services/questionBankService';
 import {
   addWrongReviewForTestInAppData,
   buildTestLookup,
+  cleanupAppDataAfterCatalogReplace,
   computeDailyLoadForDate,
   findBestNextAvailableDate,
   QuestionBankTestMeta,
@@ -64,6 +66,7 @@ import {
   syncRescheduleAssignedTestInAppData,
   syncSolveTestInAppData,
 } from '../services/questionBankSync';
+import { storageService } from '../services/storageService';
 import {
   addDaysISO,
   DAY_SHORT_LABELS,
@@ -98,6 +101,7 @@ interface QuestionBanksViewProps {
   focusAssignedNonce?: number;
   onNavigate?: (tab: NavTab) => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
+  onExportJSON?: () => void;
 }
 
 type DayStripRangeMode = 'rolling7' | 'currentWeek';
@@ -130,6 +134,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   focusAssignedNonce = 0,
   onNavigate,
   onCelebrate,
+  onExportJSON,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -350,6 +355,30 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   useEffect(() => {
     refreshCatalog();
   }, [isCloudMode]);
+
+  useEffect(() => {
+    const handleCatalogEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ books?: QuestionBankBook[] }>).detail;
+      if (Array.isArray(detail?.books)) {
+        setRawBooks(detail.books);
+      }
+    };
+    window.addEventListener(QB_CATALOG_UPDATED_EVENT, handleCatalogEvent);
+    return () => window.removeEventListener(QB_CATALOG_UPDATED_EVENT, handleCatalogEvent);
+  }, []);
+
+  const handleExportFullBackup = () => {
+    if (onExportJSON) {
+      onExportJSON();
+      return;
+    }
+    const nowISO = new Date().toISOString();
+    const json = storageService.exportJSON({
+      ...data,
+      lastBackupAt: nowISO,
+    });
+    triggerJsonDownload(`kocum-benim-yedek-${todayISO}.json`, json);
+  };
 
   const progressMap = data.questionBankProgress || {};
   const archivedSet = useMemo(
@@ -1868,7 +1897,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 className="min-h-[42px] px-3.5 py-2 rounded-xl bg-accent text-[var(--accent-fg)] text-xs sm:text-sm font-semibold hover:opacity-95 inline-flex items-center gap-2"
               >
                 <Upload className="w-4 h-4 shrink-0" />
-                <span>Kitap JSON İçe Aktar</span>
+                <span>+ JSON Kitap Ekle / Değiştir</span>
               </button>
 
               <button
@@ -2023,7 +2052,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 className="min-h-[42px] px-4 py-2 rounded-xl bg-accent text-[var(--accent-fg)] text-sm font-semibold hover:opacity-95 inline-flex items-center gap-2"
               >
                 <Upload className="w-4 h-4 shrink-0" />
-                <span>Kitap JSON İçe Aktar</span>
+                <span>+ JSON Kitap Ekle / Değiştir</span>
               </button>
             )}
             <button
@@ -2750,19 +2779,64 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
         <QuestionBankImportModal
           isOpen={importOpen}
           existingBooks={rawBooks}
+          data={data}
           isCloudMode={isCloudMode}
           onClose={() => setImportOpen(false)}
-          onBooksSaved={(mergedBooks, count) => {
-            setRawBooks(mergedBooks);
-            if (mergedBooks.length > 0) {
-              setExpandedBooks((prev) => ({
-                ...prev,
-                [mergedBooks[mergedBooks.length - 1].id]: true,
-              }));
+          onExportFullBackup={handleExportFullBackup}
+          onCatalogImported={(result) => {
+            setRawBooks(result.nextBooks);
+            setCatalogError(null);
+
+            if (result.mode === 'replace') {
+              onUpdateData((prev) =>
+                cleanupAppDataAfterCatalogReplace(
+                  prev,
+                  result.nextBooks,
+                  result.cleanupOptions || {
+                    resetProgress: true,
+                    removeBrokenTasks: true,
+                  }
+                )
+              );
+              // Clear filters so stale book/unit selections from old catalog never hide new books
+              setLessonFilter('ALL');
+              setGradeFilter('ALL');
+              setBookFilter('ALL');
+              setUnitFilter('ALL');
+              setLevelFilter('ALL');
+              setStatusFilter('ALL');
+              setSearchQuery('');
+              setShowArchived(false);
+              setExpandedBooks(
+                result.nextBooks.length > 0 ? { [result.nextBooks[0].id]: true } : {}
+              );
+              setExpandedUnits({});
+              setCatalogNotice(
+                `Katalog sıfırlandı ve yeni setle değiştirildi: ${formatTRNumber(
+                  result.importedBookCount,
+                  0
+                )} kitap / ${formatTRNumber(result.importedTestCount, 0)} test (${formatTRNumber(
+                  result.importedQuestionCount,
+                  0
+                )} soru) yüklendi.`
+              );
+            } else {
+              if (result.nextBooks.length > 0) {
+                setExpandedBooks((prev) => ({
+                  ...prev,
+                  [result.nextBooks[result.nextBooks.length - 1].id]: true,
+                }));
+              }
+              setCatalogNotice(
+                `${formatTRNumber(result.importedBookCount, 0)} kitap (${formatTRNumber(
+                  result.importedTestCount,
+                  0
+                )} test / ${formatTRNumber(
+                  result.importedQuestionCount,
+                  0
+                )} soru) veri korumalı olarak kataloğa eklendi / güncellendi.`
+              );
             }
-            setCatalogNotice(
-              `${count} kitap başarıyla kataloğa kaydedildi.`
-            );
           }}
         />
       )}

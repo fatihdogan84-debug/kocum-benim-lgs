@@ -1244,6 +1244,7 @@ export default function App() {
               focusAssignedNonce={qbAssignedNonce}
               onNavigate={setActiveTab}
               onCelebrate={handleCelebrate}
+              onExportJSON={handleExportJSON}
             />
           )}
           {activeTab === 'written-exams' && (

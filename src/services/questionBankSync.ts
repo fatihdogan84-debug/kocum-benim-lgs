@@ -1087,3 +1087,102 @@ export function syncCompleteTaskWithResultInAppData(
   };
 }
 
+export interface CatalogReplaceCleanupOptions {
+  resetProgress: boolean;
+  removeBrokenTasks: boolean;
+}
+
+/**
+ * Applies selected cleanup options inside ONE atomic AppData update after Mode 2
+ * (Full Replace) swaps the `soruBankalari` catalog:
+ * - `resetProgress === true`: clears `questionBankProgress` completely;
+ *   `resetProgress === false`: preserves ONLY entries whose `testId` matches an ID in `newBooks`.
+ * - `removeBrokenTasks === true`: removes uncompleted `plannerTasks` referencing removed `sourceTestId`s
+ *   (and records their IDs in `_deletedIds` so Firestore conflict merge never resurrects them);
+ *   `removeBrokenTasks === false`: strips broken `sourceTestId` so the task becomes a clean free task.
+ * - Cleans stale `archivedBookIds` and `bookMetaOverrides` for removed books.
+ * - NEVER touches `mockExams`, `writtenExams`, `completedBooks`, `arsenalCards`, `studyLogs`, or `readingLogs`.
+ */
+export function cleanupAppDataAfterCatalogReplace(
+  prev: AppData,
+  newBooks: QuestionBankBook[],
+  options: CatalogReplaceCleanupOptions
+): AppData {
+  const newBookIdSet = new Set<string>();
+  const newTestIdSet = new Set<string>();
+
+  for (const book of newBooks) {
+    newBookIdSet.add(book.id);
+    for (const unit of book.units) {
+      for (const test of unit.tests) {
+        newTestIdSet.add(test.id);
+      }
+    }
+  }
+
+  // 1) Question bank progress
+  let nextProgress: Record<string, QuestionBankProgressEntry> = {};
+  if (!options.resetProgress) {
+    for (const [testId, entry] of Object.entries(prev.questionBankProgress || {})) {
+      if (newTestIdSet.has(testId)) {
+        nextProgress[testId] = entry;
+      }
+    }
+  }
+
+  // 2) Linked PlannerTasks (Plan + Pool)
+  const removedTaskIds: string[] = [];
+  const nextTasks: PlannerTask[] = [];
+
+  for (const task of prev.plannerTasks || []) {
+    if (!task.sourceTestId || newTestIdSet.has(task.sourceTestId)) {
+      nextTasks.push(task);
+      continue;
+    }
+
+    if (!task.completed) {
+      if (options.removeBrokenTasks) {
+        removedTaskIds.push(task.id);
+        continue;
+      }
+      // Detach broken sourceTestId cleanly -> standard free task with zero broken references
+      const { sourceTestId: _removedRef, ...restTask } = task;
+      nextTasks.push({
+        ...restTask,
+        ...(restTask.taskKind === 'question_bank' ? { taskKind: 'standard' as const } : {}),
+      });
+    } else {
+      // Preserve completed task history, stripping dangling sourceTestId reference
+      const { sourceTestId: _removedRef, ...restTask } = task;
+      nextTasks.push(restTask);
+    }
+  }
+
+  // 3) Prune stale book-level metadata for books removed from the catalog
+  const nextArchivedBookIds = (prev.archivedBookIds || []).filter((id) =>
+    newBookIdSet.has(id)
+  );
+  const nextBookMetaOverrides: NonNullable<AppData['bookMetaOverrides']> = {};
+  for (const [bookId, meta] of Object.entries(prev.bookMetaOverrides || {})) {
+    if (newBookIdSet.has(bookId)) {
+      nextBookMetaOverrides[bookId] = meta;
+    }
+  }
+
+  // 4) Record removed task IDs in `_deletedIds` so Firestore conflict merge won't resurrect them
+  const nextDeletedIds =
+    removedTaskIds.length > 0
+      ? Array.from(new Set([...(prev._deletedIds || []), ...removedTaskIds]))
+      : prev._deletedIds;
+
+  return {
+    ...prev,
+    questionBankProgress: nextProgress,
+    plannerTasks: nextTasks,
+    archivedBookIds: nextArchivedBookIds,
+    bookMetaOverrides: nextBookMetaOverrides,
+    ...(nextDeletedIds ? { _deletedIds: nextDeletedIds } : {}),
+  };
+}
+
+

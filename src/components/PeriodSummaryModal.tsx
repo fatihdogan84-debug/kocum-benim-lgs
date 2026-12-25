@@ -32,6 +32,7 @@ import {
   applyBookMetaOverrides,
   loadCachedCatalog,
   loadHybridCatalog,
+  QB_CATALOG_UPDATED_EVENT,
 } from '../services/questionBankService';
 import { computeQuestionBankTimeAnalysis } from '../services/questionBankAnalytics';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
@@ -89,6 +90,17 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       active = false;
     };
   }, [isOpen, isCloudMode]);
+
+  useEffect(() => {
+    const handleCatalogUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ books?: QuestionBankBook[] }>).detail;
+      if (Array.isArray(detail?.books)) {
+        setRawCatalogBooks(detail.books);
+      }
+    };
+    window.addEventListener(QB_CATALOG_UPDATED_EVENT, handleCatalogUpdate);
+    return () => window.removeEventListener(QB_CATALOG_UPDATED_EVENT, handleCatalogUpdate);
+  }, []);
 
   const effectiveCatalogBooks = useMemo(
     () => rawCatalogBooks.map((b) => applyBookMetaOverrides(b, data.bookMetaOverrides)),

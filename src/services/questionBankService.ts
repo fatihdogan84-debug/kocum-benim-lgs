@@ -1,6 +1,13 @@
-import { collection, deleteDoc, doc, getDocs, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  writeBatch,
+} from 'firebase/firestore';
 import { db } from '../firebase';
 import {
+  AppData,
   BookMetaOverride,
   QuestionBankBook,
   QuestionBankLevel,
@@ -11,8 +18,21 @@ import {
 import { sanitizeForFirestore } from './storageService';
 
 export const QB_CATALOG_CACHE_KEY = 'kocum_benim_qb_catalog_v1';
+export const QB_CATALOG_META_CACHE_KEY = 'kocum_benim_qb_catalog_meta_v1';
+export const QB_CATALOG_META_DOC_ID = '_catalogMeta';
+export const QB_CATALOG_UPDATED_EVENT = 'kocum-qb-catalog-updated';
 export const QB_FIRESTORE_COLLECTION = 'soruBankalari';
 export const STATIC_CATALOG_URL = './data/questionBanks/catalog.json';
+export const FIRESTORE_BATCH_CHUNK_SIZE = 400;
+
+export type CatalogImportMode = 'merge' | 'replace';
+
+export interface CatalogOperationProgress {
+  phase: 'deleting' | 'writing';
+  label: string;
+  done: number;
+  total: number;
+}
 
 export interface CatalogStats {
   bookCount: number;
@@ -29,13 +49,49 @@ export interface CatalogValidationResult {
   detectedFormat: 'flat' | 'hierarchical' | 'unknown';
 }
 
+export interface CatalogImportPreviewBookItem {
+  id: string;
+  name: string;
+  lesson: Subject;
+  grade: 7 | 8;
+  level: QuestionBankLevel;
+  unitCount: number;
+  testCount: number;
+  questionCount: number;
+  status: 'new' | 'update';
+  matchedExistingTestCount: number;
+}
+
+export interface CatalogImportPreview {
+  mode: CatalogImportMode;
+  existingStats: CatalogStats;
+  incomingStats: CatalogStats;
+  books: CatalogImportPreviewBookItem[];
+  newBookCount: number;
+  updatedBookCount: number;
+  matchingExistingTestCount: number;
+  preservedProgressCount: number;
+  existingProgressCount: number;
+  brokenUncompletedTasksCount: number;
+  brokenPlanTasksCount: number;
+  brokenPoolTasksCount: number;
+  totalUncompletedLinkedTasksCount: number;
+  matchedUncompletedLinkedTasksCount: number;
+}
+
 export interface HybridCatalogLoadResult {
   books: QuestionBankBook[];
   staticCount: number;
   firestoreCount: number;
   fromCache: boolean;
+  catalogManagedInFirestore: boolean;
   firestorePermissionDenied: boolean;
   firestoreError?: string;
+}
+
+interface CatalogMetaCache {
+  catalogManagedInFirestore: boolean;
+  customCatalogSyncedAt?: string;
 }
 
 const VALID_LEVELS: QuestionBankLevel[] = ['Temel', 'Orta', 'Yeni Nesil'];
@@ -665,6 +721,7 @@ export function loadCachedCatalog(): QuestionBankBook[] {
         Boolean(b) &&
         typeof b === 'object' &&
         typeof b.id === 'string' &&
+        b.id !== QB_CATALOG_META_DOC_ID &&
         typeof b.name === 'string' &&
         Array.isArray(b.units)
     );
@@ -681,9 +738,55 @@ export function saveCachedCatalog(books: QuestionBankBook[]): void {
   }
 }
 
+export function loadCatalogMetaCache(): CatalogMetaCache {
+  try {
+    const raw = window.localStorage.getItem(QB_CATALOG_META_CACHE_KEY);
+    if (!raw) return { catalogManagedInFirestore: false };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { catalogManagedInFirestore: false };
+    }
+    return {
+      catalogManagedInFirestore: Boolean(parsed.catalogManagedInFirestore),
+      ...(typeof parsed.customCatalogSyncedAt === 'string'
+        ? { customCatalogSyncedAt: parsed.customCatalogSyncedAt }
+        : {}),
+    };
+  } catch {
+    return { catalogManagedInFirestore: false };
+  }
+}
+
+export function saveCatalogMetaCache(meta: CatalogMetaCache): void {
+  try {
+    window.localStorage.setItem(QB_CATALOG_META_CACHE_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+/**
+ * Updates localStorage catalog cache and broadcasts a lightweight browser event
+ * so all open views (Soru Bankaları, Haftalık Plan, Ana Panel, Dönem Özeti, YZ Koç)
+ * reflect catalog additions/replacements instantaneously without a page reload.
+ */
+export function notifyCatalogUpdated(books: QuestionBankBook[]): void {
+  saveCachedCatalog(books);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<{ books: QuestionBankBook[] }>(QB_CATALOG_UPDATED_EVENT, {
+        detail: { books },
+      })
+    );
+  }
+}
+
 function normalizeBookDoc(raw: unknown, docId: string): QuestionBankBook | null {
   if (!raw || typeof raw !== 'object') return null;
+  if (docId === QB_CATALOG_META_DOC_ID) return null;
   const obj = raw as Record<string, unknown>;
+  if (obj.isCatalogMeta === true) return null;
+
   const name = typeof obj.name === 'string' ? obj.name.trim() : '';
   const lesson = normalizeLessonToSubject(obj.lesson);
   const grade = normalizeGrade(obj.grade);
@@ -735,11 +838,101 @@ function normalizeBookDoc(raw: unknown, docId: string): QuestionBankBook | null 
  * Loads question bank books from two sources:
  * a) Static repo catalog: ./data/questionBanks/catalog.json (never fails if 404/empty)
  * b) Separate Firestore collection `soruBankalari` (overrides static records with same bookId)
- * Caches merged catalog in localStorage for fast reloads and offline fallback.
+ *
+ * If `_catalogMeta.catalogManagedInFirestore === true` (set by Full Replace Mode 2),
+ * static seed books from `./data/questionBanks/catalog.json` are NEVER merged back in,
+ * preventing deleted default books from reappearing on page reload.
  */
 export async function loadHybridCatalog(
   isCloudMode: boolean
 ): Promise<HybridCatalogLoadResult> {
+  const localMeta = loadCatalogMetaCache();
+  const cached = loadCachedCatalog();
+
+  const firestoreBooks: QuestionBankBook[] = [];
+  let firestorePermissionDenied = false;
+  let firestoreError: string | undefined;
+  let firestoreFailed = false;
+  let firestoreCatalogManaged = false;
+  let firestoreSyncedAt: string | undefined;
+
+  if (isCloudMode) {
+    try {
+      const snap = await getDocs(collection(db, QB_FIRESTORE_COLLECTION));
+      snap.forEach((docSnap) => {
+        const rawData = docSnap.data();
+        if (docSnap.id === QB_CATALOG_META_DOC_ID || rawData?.isCatalogMeta === true) {
+          if (rawData?.catalogManagedInFirestore === true) {
+            firestoreCatalogManaged = true;
+            if (typeof rawData.customCatalogSyncedAt === 'string') {
+              firestoreSyncedAt = rawData.customCatalogSyncedAt;
+            }
+          }
+          return;
+        }
+        const normalized = normalizeBookDoc(rawData, docSnap.id);
+        if (normalized) {
+          firestoreBooks.push(normalized);
+        }
+      });
+    } catch (err) {
+      firestoreFailed = true;
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'permission-denied') {
+        firestorePermissionDenied = true;
+      } else {
+        firestoreError =
+          err instanceof Error
+            ? err.message
+            : 'Bulut soru bankası kataloğu okunamadı.';
+      }
+    }
+  }
+
+  // Case A: Cloud mode & Firestore has explicitly taken full ownership of the catalog (Mode 2 Replace)
+  if (isCloudMode && !firestoreFailed && firestoreCatalogManaged) {
+    saveCatalogMetaCache({
+      catalogManagedInFirestore: true,
+      customCatalogSyncedAt: firestoreSyncedAt || new Date().toISOString(),
+    });
+    saveCachedCatalog(firestoreBooks);
+    return {
+      books: firestoreBooks,
+      staticCount: 0,
+      firestoreCount: firestoreBooks.length,
+      fromCache: false,
+      catalogManagedInFirestore: true,
+      firestorePermissionDenied,
+      firestoreError,
+    };
+  }
+
+  // Case B: Cloud mode failed (offline/permission), but catalog was already managed cleanly -> use cache without resurrecting static seed
+  if (isCloudMode && firestoreFailed && localMeta.catalogManagedInFirestore && cached.length > 0) {
+    return {
+      books: cached,
+      staticCount: 0,
+      firestoreCount: 0,
+      fromCache: true,
+      catalogManagedInFirestore: true,
+      firestorePermissionDenied,
+      firestoreError,
+    };
+  }
+
+  // Case C: Local preview mode after Mode 2 Replace -> do NOT merge static seed books back in
+  if (!isCloudMode && localMeta.catalogManagedInFirestore) {
+    return {
+      books: cached,
+      staticCount: 0,
+      firestoreCount: 0,
+      fromCache: false,
+      catalogManagedInFirestore: true,
+      firestorePermissionDenied: false,
+    };
+  }
+
+  // Default legacy/hybrid mode: fetch static seed catalog and overlay Firestore / local imports
   const staticBooks: QuestionBankBook[] = [];
   let staticFetchAttempted = false;
 
@@ -766,37 +959,6 @@ export async function loadHybridCatalog(
     // Missing or offline static catalog is completely valid — fall back gracefully
   }
 
-  const firestoreBooks: QuestionBankBook[] = [];
-  let firestorePermissionDenied = false;
-  let firestoreError: string | undefined;
-  let firestoreFailed = false;
-
-  if (isCloudMode) {
-    try {
-      const snap = await getDocs(collection(db, QB_FIRESTORE_COLLECTION));
-      snap.forEach((docSnap) => {
-        const normalized = normalizeBookDoc(docSnap.data(), docSnap.id);
-        if (normalized) {
-          firestoreBooks.push(normalized);
-        }
-      });
-    } catch (err) {
-      firestoreFailed = true;
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'permission-denied') {
-        firestorePermissionDenied = true;
-      } else {
-        firestoreError =
-          err instanceof Error
-            ? err.message
-            : 'Bulut soru bankası kataloğu okunamadı.';
-      }
-    }
-  }
-
-  const cached = loadCachedCatalog();
-
-  // Merge: static first, then dynamic (Firestore in cloud mode, or local cached imports in local mode)
   const mergedMap = new Map<string, QuestionBankBook>();
   for (const b of staticBooks) {
     mergedMap.set(b.id, b);
@@ -808,7 +970,6 @@ export async function loadHybridCatalog(
         mergedMap.set(b.id, b);
       }
     } else if (cached.length > 0) {
-      // Offline/permission fallback: merge cached dynamic books on top of static
       for (const b of cached) {
         if (!mergedMap.has(b.id) || b.source === 'firestore') {
           mergedMap.set(b.id, b);
@@ -819,12 +980,12 @@ export async function loadHybridCatalog(
         staticCount: staticBooks.length,
         firestoreCount: 0,
         fromCache: true,
+        catalogManagedInFirestore: false,
         firestorePermissionDenied,
         firestoreError,
       };
     }
   } else {
-    // Local preview mode: keep any locally imported books stored in cache overriding static
     for (const b of cached) {
       if (b.source === 'firestore' || !mergedMap.has(b.id)) {
         mergedMap.set(b.id, b);
@@ -842,6 +1003,7 @@ export async function loadHybridCatalog(
     staticCount: staticBooks.length,
     firestoreCount: firestoreBooks.length,
     fromCache: false,
+    catalogManagedInFirestore: false,
     firestorePermissionDenied,
     firestoreError,
   };
@@ -851,54 +1013,427 @@ function stripTransientBookFields(book: QuestionBankBook): Omit<QuestionBankBook
   const { source: _ignored, ...rest } = book;
   return sanitizeForFirestore({
     ...rest,
-    updatedAt: new Date().toISOString(),
+    updatedAt: book.updatedAt || new Date().toISOString(),
   });
 }
 
 /**
- * Writes each imported book into its own document in `soruBankalari/{bookId}` (never into kocumBenim/ortakAlan).
- * In local preview mode, persists cleanly into the local catalog cache.
+ * Dry-run preview analysis for both Mode 1 (Safe Merge) and Mode 2 (Full Replace).
+ * Never writes anything; strictly calculates impact counts on books, tests,
+ * questionBankProgress, and linked uncompleted PlannerTasks.
+ */
+export function analyzeCatalogImportPreview(params: {
+  mode: CatalogImportMode;
+  incomingBooks: QuestionBankBook[];
+  existingBooks: QuestionBankBook[];
+  data: AppData;
+}): CatalogImportPreview {
+  const { mode, incomingBooks, existingBooks, data } = params;
+  const existingStats = computeCatalogStats(existingBooks);
+  const incomingStats = computeCatalogStats(incomingBooks);
+
+  const existingBookMap = new Map<string, QuestionBankBook>();
+  const existingTestIdSet = new Set<string>();
+  for (const book of existingBooks) {
+    existingBookMap.set(book.id, book);
+    for (const unit of book.units) {
+      for (const test of unit.tests) {
+        existingTestIdSet.add(test.id);
+      }
+    }
+  }
+
+  const incomingTestIdSet = new Set<string>();
+  let newBookCount = 0;
+  let updatedBookCount = 0;
+  let matchingExistingTestCount = 0;
+
+  const books: CatalogImportPreviewBookItem[] = incomingBooks.map((book) => {
+    const isUpdate = existingBookMap.has(book.id);
+    if (isUpdate) updatedBookCount += 1;
+    else newBookCount += 1;
+
+    let testCount = 0;
+    let questionCount = 0;
+    let matchedInBook = 0;
+    for (const unit of book.units) {
+      for (const test of unit.tests) {
+        testCount += 1;
+        questionCount += test.questionCount;
+        incomingTestIdSet.add(test.id);
+        if (existingTestIdSet.has(test.id)) {
+          matchedInBook += 1;
+          matchingExistingTestCount += 1;
+        }
+      }
+    }
+
+    return {
+      id: book.id,
+      name: book.name,
+      lesson: book.lesson,
+      grade: book.grade,
+      level: book.level,
+      unitCount: book.units.length,
+      testCount,
+      questionCount,
+      status: isUpdate ? 'update' : 'new',
+      matchedExistingTestCount: matchedInBook,
+    };
+  });
+
+  const progressEntries = Object.entries(data.questionBankProgress || {});
+  const existingProgressCount = progressEntries.length;
+  let preservedProgressCount = 0;
+  for (const [testId] of progressEntries) {
+    if (incomingTestIdSet.has(testId)) {
+      preservedProgressCount += 1;
+    }
+  }
+
+  let totalUncompletedLinkedTasksCount = 0;
+  let brokenUncompletedTasksCount = 0;
+  let brokenPlanTasksCount = 0;
+  let brokenPoolTasksCount = 0;
+  let matchedUncompletedLinkedTasksCount = 0;
+
+  for (const task of data.plannerTasks || []) {
+    if (!task.sourceTestId || task.completed) continue;
+    totalUncompletedLinkedTasksCount += 1;
+    if (incomingTestIdSet.has(task.sourceTestId)) {
+      matchedUncompletedLinkedTasksCount += 1;
+    } else {
+      brokenUncompletedTasksCount += 1;
+      if (task.day === 'pool') brokenPoolTasksCount += 1;
+      else brokenPlanTasksCount += 1;
+    }
+  }
+
+  return {
+    mode,
+    existingStats,
+    incomingStats,
+    books,
+    newBookCount,
+    updatedBookCount,
+    matchingExistingTestCount,
+    preservedProgressCount,
+    existingProgressCount,
+    brokenUncompletedTasksCount,
+    brokenPlanTasksCount,
+    brokenPoolTasksCount,
+    totalUncompletedLinkedTasksCount,
+    matchedUncompletedLinkedTasksCount,
+  };
+}
+
+/**
+ * Merges an incoming book definition onto an existing book WITHOUT ever deleting
+ * existing tests in that book that are absent from the partial incoming JSON.
+ * Matching test IDs update only their static catalog fields (name, questionCount, unit).
+ */
+function mergeSingleBookPreservingTests(
+  existing: QuestionBankBook,
+  incoming: QuestionBankBook,
+  nowISO: string
+): QuestionBankBook {
+  const incomingTestIds = new Set<string>();
+  const mergedUnits: QuestionBankUnit[] = incoming.units.map((u) => ({
+    name: u.name,
+    tests: u.tests.map((t) => {
+      incomingTestIds.add(t.id);
+      return { id: t.id, name: t.name, questionCount: t.questionCount };
+    }),
+  }));
+
+  const unitByName = new Map<string, QuestionBankUnit>();
+  for (const unit of mergedUnits) {
+    unitByName.set(unit.name, unit);
+  }
+
+  // Keep any existing tests that were NOT in the incoming JSON so Mode 1 never deletes tests
+  for (const existingUnit of existing.units) {
+    const preservedTests = existingUnit.tests.filter((t) => !incomingTestIds.has(t.id));
+    if (preservedTests.length === 0) continue;
+    const targetUnit = unitByName.get(existingUnit.name);
+    if (targetUnit) {
+      targetUnit.tests.push(...preservedTests);
+    } else {
+      const clonedUnit: QuestionBankUnit = {
+        name: existingUnit.name,
+        tests: [...preservedTests],
+      };
+      mergedUnits.push(clonedUnit);
+      unitByName.set(clonedUnit.name, clonedUnit);
+    }
+  }
+
+  return {
+    id: incoming.id,
+    name: incoming.name,
+    lesson: incoming.lesson,
+    grade: incoming.grade,
+    level: incoming.level,
+    units: mergedUnits,
+    updatedAt: nowISO,
+    source: 'firestore',
+  };
+}
+
+export function mergeBooksPreservingExisting(
+  existingBooks: QuestionBankBook[],
+  incomingBooks: QuestionBankBook[],
+  nowISO = new Date().toISOString()
+): { mergedAll: QuestionBankBook[]; booksToWrite: QuestionBankBook[] } {
+  const mergedMap = new Map<string, QuestionBankBook>();
+  for (const b of existingBooks) {
+    mergedMap.set(b.id, b);
+  }
+
+  const booksToWrite: QuestionBankBook[] = [];
+  for (const incoming of incomingBooks) {
+    if (incoming.id === QB_CATALOG_META_DOC_ID) continue;
+    const existing = mergedMap.get(incoming.id);
+    const resolved: QuestionBankBook = existing
+      ? mergeSingleBookPreservingTests(existing, incoming, nowISO)
+      : {
+          ...incoming,
+          updatedAt: nowISO,
+          source: 'firestore',
+        };
+    mergedMap.set(resolved.id, resolved);
+    booksToWrite.push(resolved);
+  }
+
+  return {
+    mergedAll: Array.from(mergedMap.values()),
+    booksToWrite,
+  };
+}
+
+function formatFirestoreWriteError(err: unknown, fallbackMessage: string): Error {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'permission-denied') {
+    return new Error(
+      'Firestore erişim izni yok (permission-denied): "soruBankalari" koleksiyonuna yazmak için Firebase Firestore kurallarınızda yetkili kullanıcılara izin vermeniz gerekir.'
+    );
+  }
+  return new Error(
+    err instanceof Error ? `${fallbackMessage}: ${err.message}` : fallbackMessage
+  );
+}
+
+/**
+ * MODE 1 (Kitap Ekle / Birleştir - Veri Korumalı):
+ * Safely adds new books and updates static catalog fields of matching book/test IDs
+ * without ever deleting existing books, tests, progress, or plan tasks.
+ * Uses Firestore writeBatch in chunks of <= 400 with sanitizeForFirestore.
+ */
+export async function mergeBooksIntoCatalog(
+  incomingBooks: QuestionBankBook[],
+  existingBooks: QuestionBankBook[],
+  isCloudMode: boolean,
+  onProgress?: (progress: CatalogOperationProgress) => void
+): Promise<QuestionBankBook[]> {
+  if (incomingBooks.length === 0) {
+    throw new Error('İçe aktarılacak geçerli kitap bulunamadı.');
+  }
+
+  const nowISO = new Date().toISOString();
+  const { mergedAll, booksToWrite } = mergeBooksPreservingExisting(
+    existingBooks,
+    incomingBooks,
+    nowISO
+  );
+
+  if (isCloudMode) {
+    try {
+      const total = booksToWrite.length;
+      let done = 0;
+      onProgress?.({
+        phase: 'writing',
+        label: 'Kitaplar bulut kataloğuna kaydediliyor...',
+        done: 0,
+        total,
+      });
+
+      for (let i = 0; i < booksToWrite.length; i += FIRESTORE_BATCH_CHUNK_SIZE) {
+        const chunk = booksToWrite.slice(i, i + FIRESTORE_BATCH_CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const book of chunk) {
+          const ref = doc(db, QB_FIRESTORE_COLLECTION, book.id);
+          batch.set(ref, stripTransientBookFields(book));
+        }
+        await batch.commit();
+        done += chunk.length;
+        onProgress?.({
+          phase: 'writing',
+          label: 'Kitaplar bulut kataloğuna kaydediliyor...',
+          done,
+          total,
+        });
+      }
+    } catch (err) {
+      throw formatFirestoreWriteError(err, 'Bulut kataloğuna kaydedilemedi');
+    }
+  } else {
+    onProgress?.({
+      phase: 'writing',
+      label: 'Kitaplar yerel kataloğa kaydediliyor...',
+      done: booksToWrite.length,
+      total: booksToWrite.length,
+    });
+  }
+
+  notifyCatalogUpdated(mergedAll);
+  return mergedAll;
+}
+
+/**
+ * MODE 2 (Kataloğu Sıfırla ve Yeni Setle Değiştir - Tam Değişim):
+ * 1) Validates non-empty incoming books BEFORE deleting anything.
+ * 2) Deletes all existing book documents in `soruBankalari` using Firestore writeBatch (<=400/batch).
+ * 3) Writes all new book documents + `_catalogMeta` sentinel (`catalogManagedInFirestore: true`)
+ *    in chunks of <=400 with sanitizeForFirestore so static catalog.json seed never resurrects old books.
+ */
+export async function replaceCatalogBooks(
+  incomingBooks: QuestionBankBook[],
+  isCloudMode: boolean,
+  onProgress?: (progress: CatalogOperationProgress) => void
+): Promise<QuestionBankBook[]> {
+  if (incomingBooks.length === 0) {
+    throw new Error('Yeni katalog boş olamaz. Değişim işlemi iptal edildi.');
+  }
+
+  const nowISO = new Date().toISOString();
+  const stampedIncoming: QuestionBankBook[] = incomingBooks
+    .filter((b) => b.id !== QB_CATALOG_META_DOC_ID)
+    .map((b) => ({
+      ...b,
+      updatedAt: nowISO,
+      source: 'firestore',
+    }));
+
+  if (stampedIncoming.length === 0) {
+    throw new Error('Geçerli kitap kaydı bulunamadığı için değişim işlemi iptal edildi.');
+  }
+
+  if (isCloudMode) {
+    try {
+      // Step 1: List all current documents in soruBankalari so even orphan docs are cleanly removed
+      const existingSnap = await getDocs(collection(db, QB_FIRESTORE_COLLECTION));
+      const docIdsToDelete: string[] = [];
+      existingSnap.forEach((docSnap) => {
+        if (docSnap.id !== QB_CATALOG_META_DOC_ID) {
+          docIdsToDelete.push(docSnap.id);
+        }
+      });
+
+      const deleteTotal = docIdsToDelete.length;
+      if (deleteTotal > 0) {
+        let deletedDone = 0;
+        onProgress?.({
+          phase: 'deleting',
+          label: 'Eski katalog temizleniyor...',
+          done: 0,
+          total: deleteTotal,
+        });
+
+        for (let i = 0; i < docIdsToDelete.length; i += FIRESTORE_BATCH_CHUNK_SIZE) {
+          const chunk = docIdsToDelete.slice(i, i + FIRESTORE_BATCH_CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const id of chunk) {
+            batch.delete(doc(db, QB_FIRESTORE_COLLECTION, id));
+          }
+          await batch.commit();
+          deletedDone += chunk.length;
+          onProgress?.({
+            phase: 'deleting',
+            label: 'Eski katalog temizleniyor...',
+            done: deletedDone,
+            total: deleteTotal,
+          });
+        }
+      }
+
+      // Step 2: Write all new books + `_catalogMeta` sentinel in chunks <= 400
+      const writeTotal = stampedIncoming.length;
+      let writeDone = 0;
+      onProgress?.({
+        phase: 'writing',
+        label: 'Yeni kitaplar yükleniyor...',
+        done: 0,
+        total: writeTotal,
+      });
+
+      // Reserve 1 slot in the last batch (or dedicated slot) for `_catalogMeta`
+      const maxBooksPerChunk = FIRESTORE_BATCH_CHUNK_SIZE - 1;
+      for (let i = 0; i < stampedIncoming.length; i += maxBooksPerChunk) {
+        const chunk = stampedIncoming.slice(i, i + maxBooksPerChunk);
+        const isLastChunk = i + maxBooksPerChunk >= stampedIncoming.length;
+        const batch = writeBatch(db);
+
+        for (const book of chunk) {
+          batch.set(doc(db, QB_FIRESTORE_COLLECTION, book.id), stripTransientBookFields(book));
+        }
+
+        if (isLastChunk) {
+          batch.set(
+            doc(db, QB_FIRESTORE_COLLECTION, QB_CATALOG_META_DOC_ID),
+            sanitizeForFirestore({
+              isCatalogMeta: true,
+              catalogManagedInFirestore: true,
+              customCatalogSyncedAt: nowISO,
+              bookCount: stampedIncoming.length,
+              updatedAt: nowISO,
+            })
+          );
+        }
+
+        await batch.commit();
+        writeDone += chunk.length;
+        onProgress?.({
+          phase: 'writing',
+          label: 'Yeni kitaplar yükleniyor...',
+          done: writeDone,
+          total: writeTotal,
+        });
+      }
+    } catch (err) {
+      throw formatFirestoreWriteError(err, 'Katalog tam değişimi sırasında hata oluştu');
+    }
+  } else {
+    onProgress?.({
+      phase: 'deleting',
+      label: 'Eski yerel katalog temizleniyor...',
+      done: 1,
+      total: 1,
+    });
+    onProgress?.({
+      phase: 'writing',
+      label: 'Yeni kitaplar yerel kataloğa yükleniyor...',
+      done: stampedIncoming.length,
+      total: stampedIncoming.length,
+    });
+  }
+
+  saveCatalogMetaCache({
+    catalogManagedInFirestore: true,
+    customCatalogSyncedAt: nowISO,
+  });
+  notifyCatalogUpdated(stampedIncoming);
+  return stampedIncoming;
+}
+
+/**
+ * Backward-compatible alias for Mode 1 (Safe Merge).
  */
 export async function saveBooksToCatalog(
   incomingBooks: QuestionBankBook[],
   existingBooks: QuestionBankBook[],
   isCloudMode: boolean
 ): Promise<QuestionBankBook[]> {
-  const nowISO = new Date().toISOString();
-  const stampedIncoming: QuestionBankBook[] = incomingBooks.map((b) => ({
-    ...b,
-    updatedAt: nowISO,
-    source: 'firestore',
-  }));
-
-  if (isCloudMode) {
-    try {
-      for (const book of stampedIncoming) {
-        const ref = doc(db, QB_FIRESTORE_COLLECTION, book.id);
-        await setDoc(ref, stripTransientBookFields(book));
-      }
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'permission-denied') {
-        throw new Error(
-          'Firestore erişim izni yok (permission-denied): "soruBankalari" koleksiyonuna yazmak için Firebase Firestore kurallarınızda yetkili kullanıcılara izin vermeniz gerekir. Alternatif olarak "Birleşik catalog.json İndir" ile statik kataloğa ekleyebilirsiniz.'
-        );
-      }
-      throw new Error(
-        err instanceof Error
-          ? `Bulut kataloğuna kaydedilemedi: ${err.message}`
-          : 'Bulut kataloğuna kaydedilirken beklenmeyen bir hata oluştu.'
-      );
-    }
-  }
-
-  const mergedMap = new Map<string, QuestionBankBook>();
-  for (const b of existingBooks) mergedMap.set(b.id, b);
-  for (const b of stampedIncoming) mergedMap.set(b.id, b);
-
-  const merged = Array.from(mergedMap.values());
-  saveCachedCatalog(merged);
-  return merged;
+  return mergeBooksIntoCatalog(incomingBooks, existingBooks, isCloudMode);
 }
 
 export async function deleteBookFromCatalog(
@@ -923,7 +1458,7 @@ export async function deleteBookFromCatalog(
   }
 
   const remaining = existingBooks.filter((b) => b.id !== bookId);
-  saveCachedCatalog(remaining);
+  notifyCatalogUpdated(remaining);
   return remaining;
 }
 

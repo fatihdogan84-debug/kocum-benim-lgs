@@ -75,7 +75,9 @@ import {
   findBestNextAvailableDate,
   QuestionBankTestMeta,
   syncAssignTestsInAppData,
+  syncAssignTestsToPoolInAppData,
   syncCompleteTaskWithResultInAppData,
+  syncMoveAssignedTestToPoolInAppData,
   syncRemovePlannerTaskFromPlanInAppData,
   syncRescheduleAssignedTestInAppData,
   syncRestoreRemovedPlannerTaskInAppData,
@@ -686,6 +688,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const activeDayTasks = tasksByDay[selectedDay] || [];
 
   const openAddModal = (day: DayOfWeekKey | 'pool', tab: 'free' | 'qb' | 'mock' = 'free') => {
+    if (!isCoach && day === 'pool') return;
     setModalMode('add');
     setModalInitialDay(day);
     setModalInitialTab(isCoach ? tab : 'free');
@@ -711,6 +714,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     targetQuestions?: number;
     isWrittenExamPrep: boolean;
   }) => {
+    if (!isCoach && payload.day === 'pool') return;
     const matchedWeekDay =
       payload.day !== 'pool'
         ? displayedWeekDays.find((d) => d.dayKey === payload.day)
@@ -728,8 +732,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
             weekStart: getWeekStartISO(targetDateISO),
           }
         : {}),
-      estimatedMinutes: payload.estimatedMinutes,
-      targetQuestions: payload.targetQuestions,
+      ...(typeof payload.estimatedMinutes === 'number'
+        ? { estimatedMinutes: payload.estimatedMinutes }
+        : {}),
+      ...(typeof payload.targetQuestions === 'number'
+        ? { targetQuestions: payload.targetQuestions }
+        : {}),
       completed: false,
       isWrittenExamPrep: payload.isWrittenExamPrep,
       createdAt: todayISO,
@@ -743,10 +751,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
     if (payload.day !== 'pool') {
       setSelectedDay(payload.day);
+    } else {
+      showNotice(`"${payload.title}" görev havuzuna tarihsiz eklendi.`);
     }
   };
 
-  // Single atomic _rev + runTransaction batch assignment of Question Bank tests
+  // Single atomic _rev + runTransaction batch assignment of Question Bank tests to a date
   const handleAddQuestionBankTests = (
     items: QuestionBankTestMeta[],
     targetDateISO: string,
@@ -765,27 +775,55 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     );
   };
 
-  // Coach-only scheduling of a Mock Exam task (Standard LGS or AGİS / Özel)
+  // Coach-only atomic addition of Question Bank tests to the dateless task pool
+  const handleAddQuestionBankTestsToPool = (
+    items: QuestionBankTestMeta[],
+    customDurationByTestId: Record<string, number>
+  ) => {
+    if (!isCoach || items.length === 0) return;
+    onUpdateData((prev) =>
+      syncAssignTestsToPoolInAppData(prev, items, customDurationByTestId)
+    );
+    showNotice(
+      items.length === 1
+        ? `"${items[0].test.name}" görev havuzuna tarihsiz eklendi ve Soru Bankaları ile bağlandı.`
+        : `${items.length} soru bankası testi görev havuzuna tarihsiz eklendi.`
+    );
+  };
+
+  // Coach-only scheduling of a Mock Exam task (Standard LGS or AGİS / Özel) — dated or dateless pool
   const handleAddMockExamTask = (payload: {
     name: string;
     examType: MockExamType;
-    assignedDate: string;
+    assignedDate?: string;
     targetQuestions?: number;
     estimatedMinutes?: number;
     note?: string;
   }) => {
     if (!isCoach) return;
-    const targetDayKey = getDayOfWeekKey(payload.assignedDate);
+    const trimmedDate = payload.assignedDate?.trim() || '';
+    const isPool = !trimmedDate;
+    const targetDayKey: DayOfWeekKey | 'pool' = isPool
+      ? 'pool'
+      : getDayOfWeekKey(trimmedDate);
     const newTask: PlannerTask = {
       id: `pt-mock-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       title: payload.name,
       subject: 'Diğer',
       day: targetDayKey,
-      scheduledDate: payload.assignedDate,
-      assignedDate: payload.assignedDate,
-      weekStart: getWeekStartISO(payload.assignedDate),
-      targetQuestions: payload.targetQuestions,
-      estimatedMinutes: payload.estimatedMinutes,
+      ...(!isPool
+        ? {
+            scheduledDate: trimmedDate,
+            assignedDate: trimmedDate,
+            weekStart: getWeekStartISO(trimmedDate),
+          }
+        : {}),
+      ...(typeof payload.targetQuestions === 'number'
+        ? { targetQuestions: payload.targetQuestions }
+        : {}),
+      ...(typeof payload.estimatedMinutes === 'number'
+        ? { estimatedMinutes: payload.estimatedMinutes }
+        : {}),
       completed: false,
       taskKind: 'mock_exam',
       examType: payload.examType,
@@ -799,12 +837,20 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       plannerTasks: [...prev.plannerTasks, newTask],
     }));
 
-    jumpToDate(payload.assignedDate);
-    showNotice(
-      `"${payload.name}" (${getExamTypeLabel(payload.examType)}) ${formatTurkishShortDate(
-        payload.assignedDate
-      )} tarihine deneme sınavı olarak planlandı.`
-    );
+    if (isPool) {
+      showNotice(
+        `"${payload.name}" (${getExamTypeLabel(
+          payload.examType
+        )}) görev havuzuna tarihsiz eklendi.`
+      );
+    } else {
+      jumpToDate(trimmedDate);
+      showNotice(
+        `"${payload.name}" (${getExamTypeLabel(payload.examType)}) ${formatTurkishShortDate(
+          trimmedDate
+        )} tarihine deneme sınavı olarak planlandı.`
+      );
+    }
   };
 
   // Single-click "Bu güne taşı" inside Question Bank picker
@@ -818,6 +864,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       syncRescheduleAssignedTestInAppData(prev, meta.test.id, targetDateISO, meta)
     );
     showNotice(`"${meta.test.name}" ${targetDayKey} gününe taşındı.`);
+  };
+
+  // Single-click "Havuza Al" inside Question Bank picker
+  const handleMoveAssignedTestToPool = (meta: QuestionBankTestMeta) => {
+    if (!isCoach) return;
+    onUpdateData((prev) => syncMoveAssignedTestToPoolInAppData(prev, meta.test.id));
+    showNotice(`"${meta.test.name}" görev havuzuna tarihsiz alındı.`);
   };
 
   const handleUpdateTaskDetails = (
@@ -925,6 +978,12 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         return;
       }
       if (task.completed) {
+        if (task.day === 'pool') {
+          onUpdateData((prev) =>
+            syncMoveAssignedTestToPoolInAppData(prev, task.sourceTestId!)
+          );
+          return;
+        }
         const targetISO =
           task.scheduledDate ||
           data.questionBankProgress?.[task.sourceTestId]?.at ||
@@ -1005,11 +1064,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       return;
     }
 
-    if (currentTask.sourceTestId && nextDay === 'pool') {
-      showNotice('Soru Bankasına bağlı testler havuza alınamaz; başka bir güne taşıyabilirsin.');
-      return;
-    }
-
     const matchedTarget =
       nextDay !== 'pool' ? displayedWeekDays.find((w) => w.dayKey === nextDay) : undefined;
     const targetISO =
@@ -1060,6 +1114,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       const freshTask = prev.plannerTasks.find((t) => t.id === id);
       if (!freshTask || freshTask.completed) return prev;
 
+      if (nextDay === 'pool' && freshTask.sourceTestId) {
+        return syncMoveAssignedTestToPoolInAppData(prev, freshTask.sourceTestId);
+      }
+
       if (freshTask.sourceTestId && targetISO) {
         return syncRescheduleAssignedTestInAppData(
           prev,
@@ -1071,17 +1129,28 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
       return {
         ...prev,
-        plannerTasks: prev.plannerTasks.map((t) =>
-          t.id === id
-            ? {
-                ...t,
-                day: nextDay,
-                scheduledDate: targetISO,
-                assignedDate: targetISO,
-                weekStart: targetISO ? getWeekStartISO(targetISO) : undefined,
-              }
-            : t
-        ),
+        plannerTasks: prev.plannerTasks.map((t) => {
+          if (t.id !== id) return t;
+          if (nextDay === 'pool') {
+            const {
+              scheduledDate: _sd,
+              assignedDate: _ad,
+              weekStart: _ws,
+              ...rest
+            } = t;
+            return {
+              ...rest,
+              day: 'pool',
+            };
+          }
+          return {
+            ...t,
+            day: nextDay,
+            scheduledDate: targetISO,
+            assignedDate: targetISO,
+            weekStart: targetISO ? getWeekStartISO(targetISO) : undefined,
+          };
+        }),
       };
     });
 
@@ -1136,6 +1205,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       const freshTask = prev.plannerTasks.find((t) => t.id === undo.taskId);
       if (!freshTask || freshTask.completed) return prev;
 
+      if (undo.fromDay === 'pool' && freshTask.sourceTestId) {
+        return syncMoveAssignedTestToPoolInAppData(prev, freshTask.sourceTestId);
+      }
+
       if (freshTask.sourceTestId && restoreISO) {
         return syncRescheduleAssignedTestInAppData(
           prev,
@@ -1147,20 +1220,28 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
       return {
         ...prev,
-        plannerTasks: prev.plannerTasks.map((t) =>
-          t.id === undo.taskId
-            ? {
-                ...t,
-                day: undo.fromDay,
-                scheduledDate: undo.fromDay === 'pool' ? undefined : restoreISO,
-                assignedDate: undo.fromDay === 'pool' ? undefined : restoreISO,
-                weekStart:
-                  undo.fromDay === 'pool' || !restoreISO
-                    ? undefined
-                    : getWeekStartISO(restoreISO),
-              }
-            : t
-        ),
+        plannerTasks: prev.plannerTasks.map((t) => {
+          if (t.id !== undo.taskId) return t;
+          if (undo.fromDay === 'pool') {
+            const {
+              scheduledDate: _sd,
+              assignedDate: _ad,
+              weekStart: _ws,
+              ...rest
+            } = t;
+            return {
+              ...rest,
+              day: 'pool',
+            };
+          }
+          return {
+            ...t,
+            day: undo.fromDay,
+            scheduledDate: restoreISO,
+            assignedDate: restoreISO,
+            weekStart: restoreISO ? getWeekStartISO(restoreISO) : undefined,
+          };
+        }),
       };
     });
     showNotice('Taşıma işlemi geri alındı.');
@@ -2232,29 +2313,39 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <Inbox className="w-4 h-4 text-muted shrink-0" />
-                  <h3 className="text-sm font-bold text-primary">
+                  <h3 className="text-sm font-bold text-primary truncate">
                     Haftalık Görev Havuzu ({poolTasks.length})
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openAddModal('pool', 'free')}
-                  className="min-h-[36px] px-3 py-1 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Havuza Ekle</span>
-                </button>
+                {isCoach && (
+                  <button
+                    type="button"
+                    onClick={() => openAddModal('pool', 'free')}
+                    className="min-h-[40px] px-3 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Havuza Ekle</span>
+                  </button>
+                )}
               </div>
 
               {poolTasks.length === 0 ? (
                 <p className="text-xs sm:text-sm text-muted">
-                  Henüz belirli bir güne atanmamış görev yok.
+                  Henüz belirli bir güne atanmamış tarihsiz görev yok.
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {poolTasks.map((task) => {
+                    const mockTask = isMockExamTask(task);
+                    const linkedMock =
+                      mockTask && task.linkedExamId
+                        ? mockExamById.get(task.linkedExamId)
+                        : undefined;
+                    const linkedMockSummary = linkedMock
+                      ? calculateMockSummary(linkedMock)
+                      : null;
                     const subj = getSubjectIdentity(task.subject);
                     const canDrag = isCoach && !task.completed;
                     return (
@@ -2272,19 +2363,66 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             openDetailModal(task);
                           }
                         }}
-                        className="px-3 py-2 rounded-lg border border-subtle bg-canvas hover:border-strong cursor-pointer inline-flex items-center gap-2 text-xs max-w-full"
-                        style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
-                        title={task.title}
+                        className={`px-3 py-2 rounded-lg border border-subtle bg-canvas hover:border-strong cursor-pointer inline-flex flex-wrap items-center gap-2 text-xs max-w-full min-w-0 ${
+                          task.completed ? 'opacity-75' : ''
+                        }`}
+                        style={{
+                          borderLeftWidth: '4px',
+                          borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
+                        }}
+                        title={
+                          mockTask
+                            ? `Deneme Sınavı (${getExamTypeLabel(task.examType)}): ${task.title}`
+                            : task.title
+                        }
                       >
                         {canDrag && <GripVertical className="w-3.5 h-3.5 text-muted shrink-0" />}
-                        <span className="font-semibold text-primary truncate max-w-[220px]">
-                          {task.title}
-                        </span>
-                        {task.estimatedMinutes ? (
-                          <span className="font-mono text-muted shrink-0">
-                            ~{task.estimatedMinutes}dk
+                        {mockTask ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none shrink-0"
+                            style={{
+                              backgroundColor: 'var(--info-soft)',
+                              color: 'var(--info)',
+                            }}
+                          >
+                            <ClipboardCheck className="w-3 h-3 shrink-0" />
+                            <span>Deneme · {getExamTypeLabel(task.examType)}</span>
+                          </span>
+                        ) : task.sourceTestId ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none bg-accent-soft text-accent shrink-0">
+                            <BookMarked className="w-3 h-3 shrink-0" />
+                            <span>Soru Bankası</span>
                           </span>
                         ) : null}
+                        <span
+                          className={`font-semibold truncate max-w-[220px] ${
+                            task.completed ? 'line-through text-muted' : 'text-primary'
+                          }`}
+                        >
+                          {task.title}
+                        </span>
+                        {task.completed && mockTask && linkedMockSummary ? (
+                          <span
+                            className="font-mono text-[11px] font-semibold shrink-0"
+                            style={{ color: 'var(--success)' }}
+                          >
+                            {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
+                            {linkedMockSummary.successPct}
+                          </span>
+                        ) : (
+                          <>
+                            {task.targetQuestions ? (
+                              <span className="font-mono text-muted shrink-0">
+                                {task.targetQuestions}s
+                              </span>
+                            ) : null}
+                            {task.estimatedMinutes ? (
+                              <span className="font-mono text-muted shrink-0">
+                                {mockTask ? `${task.estimatedMinutes}dk` : `~${task.estimatedMinutes}dk`}
+                              </span>
+                            ) : null}
+                          </>
+                        )}
                         {isCoach && (
                           <button
                             type="button"
@@ -2295,7 +2433,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             }}
                             title="Plandan Çıkar"
                             aria-label="Plandan Çıkar"
-                            className="min-w-[32px] min-h-[32px] -mr-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                            className="min-w-[34px] min-h-[34px] -mr-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -2812,16 +2950,28 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
           {/* Right: Weekly Task Pool + Full Week Load Overview (4 cols) */}
           <aside className="lg:col-span-4 space-y-6">
             <section className="bg-surface border border-subtle rounded-xl p-5">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-subtle">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-subtle">
+                <div className="min-w-0">
                   <h3 className="text-base font-bold text-primary">Haftalık Görev Havuzu</h3>
                   <p className="text-sm text-muted mt-0.5">
-                    Henüz belirli bir güne atanmamış görevler
+                    Henüz belirli bir güne atanmamış tarihsiz görevler
                   </p>
                 </div>
-                <span className="text-sm font-mono tabular-nums text-muted">
-                  {poolTasks.length}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-sm font-mono tabular-nums text-muted">
+                    {poolTasks.length}
+                  </span>
+                  {isCoach && poolTasks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openAddModal('pool', 'free')}
+                      className="min-h-[38px] px-2.5 py-1 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Havuza Ekle</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {poolTasks.length === 0 ? (
@@ -2830,19 +2980,31 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     <Inbox className="w-4 h-4" />
                   </div>
                   <p className="text-sm text-secondary">
-                    Görev havuzun temiz — sonra planlamak istediğin görevleri buraya biriktirebilirsin.
+                    {isCoach
+                      ? 'Görev havuzun temiz — sonra planlamak istediğin görevleri, testleri veya denemeleri buraya tarihsiz biriktirebilirsin.'
+                      : 'Şu an havuzda bekleyen tarihsiz görev bulunmuyor.'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => openAddModal('pool', 'free')}
-                    className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover transition-colors"
-                  >
-                    Havuz Görevi Ekle
-                  </button>
+                  {isCoach && (
+                    <button
+                      type="button"
+                      onClick={() => openAddModal('pool', 'free')}
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover transition-colors"
+                    >
+                      Havuz Görevi Ekle
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)] mt-2">
                   {poolTasks.map((task) => {
+                    const mockTask = isMockExamTask(task);
+                    const linkedMock =
+                      mockTask && task.linkedExamId
+                        ? mockExamById.get(task.linkedExamId)
+                        : undefined;
+                    const linkedMockSummary = linkedMock
+                      ? calculateMockSummary(linkedMock)
+                      : null;
                     const subj = getSubjectIdentity(task.subject);
                     const SubjIcon = subj.icon;
                     return (
@@ -2850,23 +3012,72 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openDetailModal(task)}
-                          className="text-base font-medium text-primary text-left hover:text-accent transition-colors break-words"
+                          className={`text-base font-medium text-left hover:text-accent transition-colors break-words ${
+                            task.completed ? 'line-through text-muted' : 'text-primary'
+                          }`}
                         >
                           {task.title}
                         </button>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
-                              style={{
-                                backgroundColor: subj.bg,
-                                color: subj.text,
-                                borderColor: subj.border,
-                              }}
-                            >
-                              <SubjIcon className="w-3 h-3 shrink-0" />
-                              <span>{task.subject}</span>
-                            </span>
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            {mockTask ? (
+                              <>
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                                  style={{
+                                    backgroundColor: 'var(--info-soft)',
+                                    color: 'var(--info)',
+                                    borderColor: 'var(--info)',
+                                  }}
+                                >
+                                  <ClipboardCheck className="w-3 h-3 shrink-0" />
+                                  <span>Deneme Sınavı</span>
+                                </span>
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold text-xs border border-subtle bg-canvas text-secondary">
+                                  {getExamTypeLabel(task.examType)}
+                                </span>
+                              </>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                                style={{
+                                  backgroundColor: subj.bg,
+                                  color: subj.text,
+                                  borderColor: subj.border,
+                                }}
+                              >
+                                <SubjIcon className="w-3 h-3 shrink-0" />
+                                <span>{task.subject}</span>
+                              </span>
+                            )}
+                            {task.sourceTestId && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                                <BookMarked className="w-3 h-3 shrink-0" />
+                                <span>Soru Bankası</span>
+                              </span>
+                            )}
+                            {task.completed && mockTask && linkedMockSummary ? (
+                              <span
+                                className="text-xs font-mono font-semibold"
+                                style={{ color: 'var(--success)' }}
+                              >
+                                · {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
+                                {linkedMockSummary.successPct}
+                              </span>
+                            ) : (
+                              <>
+                                {task.targetQuestions ? (
+                                  <span className="text-xs font-mono tabular-nums text-muted">
+                                    · {task.targetQuestions} soru
+                                  </span>
+                                ) : null}
+                                {task.estimatedMinutes ? (
+                                  <span className="text-xs font-mono tabular-nums text-muted">
+                                    · {task.estimatedMinutes} dk
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
                             {task.isWrittenExamPrep && (
                               <span
                                 className="text-xs font-semibold"
@@ -2877,20 +3088,20 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             )}
                           </div>
                           {isCoach && (
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
                                 onClick={() => openDetailModal(task)}
-                                className="min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-md border border-subtle bg-canvas text-secondary hover:text-primary"
+                                className="min-h-[40px] px-2.5 py-1 text-xs font-semibold rounded-md border border-subtle bg-canvas text-secondary hover:text-primary"
                               >
-                                Güne Taşı
+                                Güne Ata / Taşı
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleRequestRemoveTask(task)}
                                 title="Plandan Çıkar"
                                 aria-label="Plandan Çıkar"
-                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center p-1 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
                               >
                                 <X className="w-4 h-4" />
                               </button>
@@ -3144,8 +3355,10 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
         onClose={() => setModalOpen(false)}
         onAddFreeTask={handleAddFreeTask}
         onAddQuestionBankTests={handleAddQuestionBankTests}
+        onAddQuestionBankTestsToPool={handleAddQuestionBankTestsToPool}
         onAddMockExamTask={handleAddMockExamTask}
         onMoveAssignedTestToDate={handleMoveAssignedTestToDate}
+        onMoveAssignedTestToPool={handleMoveAssignedTestToPool}
         onUpdateTask={handleUpdateTaskDetails}
         onToggleTask={handleToggleTask}
         onMoveTask={(taskId, nextDay) => handleMoveTaskDay(taskId, nextDay)}

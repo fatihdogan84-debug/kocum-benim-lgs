@@ -18,6 +18,7 @@ import {
   Download,
   Filter,
   FolderOpen,
+  Inbox,
   Layers,
   ListChecks,
   Loader2,
@@ -58,6 +59,7 @@ import {
   findBestNextAvailableDate,
   QuestionBankTestMeta,
   syncAssignTestsInAppData,
+  syncAssignTestsToPoolInAppData,
   syncClearOrLegacyTestsInAppData,
   syncRescheduleAssignedTestInAppData,
   syncSolveTestInAppData,
@@ -249,6 +251,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       const toClear: string[] = [];
       const toLegacy: string[] = [];
       const toAssignByDate = new Map<string, QuestionBankTestMeta[]>();
+      const toPool: QuestionBankTestMeta[] = [];
       const toSolve: Array<{ meta: QuestionBankTestMeta; entry: QuestionBankProgressEntry }> = [];
       const fallbackRaw: Record<string, QuestionBankProgressEntry> = {};
 
@@ -263,6 +266,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             const list = toAssignByDate.get(oldEntry.at) || [];
             list.push(meta);
             toAssignByDate.set(oldEntry.at, list);
+          } else {
+            fallbackRaw[testId] = { ...oldEntry, u: now };
+          }
+        } else if (oldEntry.s === 'assigned' && !oldEntry.at) {
+          const meta = testLookup.get(testId);
+          if (meta) {
+            toPool.push(meta);
           } else {
             fallbackRaw[testId] = { ...oldEntry, u: now };
           }
@@ -286,6 +296,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       }
       for (const [dateISO, metas] of toAssignByDate.entries()) {
         next = syncAssignTestsInAppData(next, metas, dateISO);
+      }
+      if (toPool.length > 0) {
+        next = syncAssignTestsToPoolInAppData(next, toPool);
       }
       for (const item of toSolve) {
         next = syncSolveTestInAppData(next, item.meta, item.entry);
@@ -788,7 +801,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     }
   };
 
-  // Student assigned tests list
+  // Student assigned tests list (dateless pooled tests are grouped under 'POOL', never under todayISO)
   const studentAssignedGroups = useMemo(() => {
     const items: Array<{
       book: QuestionBankBook;
@@ -809,7 +822,10 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
               unitName: unit.name,
               test,
               entry,
-              dateISO: entry.at || todayISO,
+              dateISO:
+                entry.s === 'assigned' && !entry.at
+                  ? 'POOL'
+                  : entry.at || todayISO,
             });
           }
         }
@@ -821,7 +837,11 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     const grouped = new Map<string, typeof items>();
     for (const item of items) {
       const key =
-        item.entry.s === 'review_needed' ? 'REVIEW' : item.dateISO;
+        item.entry.s === 'review_needed'
+          ? 'REVIEW'
+          : item.entry.s === 'assigned' && !item.entry.at
+            ? 'POOL'
+            : item.dateISO;
       const list = grouped.get(key) || [];
       list.push(item);
       grouped.set(key, list);
@@ -830,6 +850,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     return Array.from(grouped.entries()).sort(([a], [b]) => {
       if (a === 'REVIEW') return 1;
       if (b === 'REVIEW') return -1;
+      if (a === 'POOL') return 1;
+      if (b === 'POOL') return -1;
       return a.localeCompare(b);
     });
   }, [activeNonArchivedBooks, progressMap, todayISO]);
@@ -1044,9 +1066,23 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     }
 
     if (status === 'assigned') {
-      const assignedLabel = entry?.at
-        ? `${formatTurkishShortDate(entry.at)} ${DAY_SHORT_LABELS[getDayOfWeekKey(entry.at)]}`
-        : '';
+      if (!entry?.at) {
+        return (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--info-soft)',
+              color: 'var(--info)',
+              borderColor: 'var(--info)',
+            }}
+            title="Görev havuzunda (tarihsiz)"
+          >
+            <Inbox className="w-3 h-3 shrink-0" />
+            <span>Havuzda (Tarihsiz)</span>
+          </span>
+        );
+      }
+      const assignedLabel = `${formatTurkishShortDate(entry.at)} ${DAY_SHORT_LABELS[getDayOfWeekKey(entry.at)]}`;
       return (
         <span
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border whitespace-nowrap"
@@ -1055,10 +1091,10 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
             color: 'var(--info)',
             borderColor: 'var(--info)',
           }}
-          title={assignedLabel ? `${assignedLabel} gününe atanmış` : 'Atandı'}
+          title={`${assignedLabel} gününe atanmış`}
         >
           <CalendarCheck2 className="w-3 h-3 shrink-0" />
-          <span>Atandı{assignedLabel ? ` · ${assignedLabel}` : ''}</span>
+          <span>Atandı · {assignedLabel}</span>
         </span>
       );
     }
@@ -1616,11 +1652,13 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                                         type="button"
                                         onClick={() => handleToggleSingleAssign(test)}
                                         title={
-                                          status === 'assigned' && entry?.at && !isAssignedToSelected
-                                            ? `${formatTurkishShortDate(entry.at)} ${DAY_SHORT_LABELS[getDayOfWeekKey(entry.at)]} gününe atanmış — seçili güne (${formatTurkishShortDate(selectedTargetDate)}) taşı`
-                                            : isAssignedToSelected
-                                              ? 'Atamayı kaldır'
-                                              : `${formatTurkishShortDate(selectedTargetDate)} gününe ata`
+                                          status === 'assigned' && !entry?.at
+                                            ? `Havuzda (Tarihsiz) — seçili güne (${formatTurkishShortDate(selectedTargetDate)}) taşı`
+                                            : status === 'assigned' && entry?.at && !isAssignedToSelected
+                                              ? `${formatTurkishShortDate(entry.at)} ${DAY_SHORT_LABELS[getDayOfWeekKey(entry.at)]} gününe atanmış — seçili güne (${formatTurkishShortDate(selectedTargetDate)}) taşı`
+                                              : isAssignedToSelected
+                                                ? 'Atamayı kaldır'
+                                                : `${formatTurkishShortDate(selectedTargetDate)} gününe ata`
                                         }
                                         className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                                           isAssignedToSelected
@@ -2271,8 +2309,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
               ) : (
                 studentAssignedGroups.map(([groupKey, items]) => {
                   const isReviewGroup = groupKey === 'REVIEW';
+                  const isPoolGroup = groupKey === 'POOL';
                   const isTodayGroup = groupKey === todayISO;
-                  const isPastGroup = !isReviewGroup && groupKey < todayISO;
+                  const isPastGroup = !isReviewGroup && !isPoolGroup && groupKey < todayISO;
                   const groupQuestions = items.reduce(
                     (s, i) => s + i.test.questionCount,
                     0
@@ -2289,6 +2328,11 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                             <>
                               <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                               <span>Tekrar Gereken Testler</span>
+                            </>
+                          ) : isPoolGroup ? (
+                            <>
+                              <Inbox className="w-4 h-4 shrink-0" style={{ color: 'var(--info)' }} />
+                              <span>Havuzda (Tarihsiz)</span>
                             </>
                           ) : (
                             <>

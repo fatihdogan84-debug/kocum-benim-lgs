@@ -4,11 +4,13 @@ import {
   ArrowRight,
   BarChart3,
   BookMarked,
+  Calendar,
   Check,
   CheckCircle2,
   Circle,
   ClipboardCheck,
   Coffee,
+  Inbox,
   Plus,
   Search,
   Sparkles,
@@ -86,15 +88,20 @@ interface PlannerTaskModalProps {
     targetDateISO: string,
     customDurationByTestId: Record<string, number>
   ) => void;
+  onAddQuestionBankTestsToPool?: (
+    items: QuestionBankTestMeta[],
+    customDurationByTestId: Record<string, number>
+  ) => void;
   onAddMockExamTask?: (payload: {
     name: string;
     examType: MockExamType;
-    assignedDate: string;
+    assignedDate?: string;
     targetQuestions?: number;
     estimatedMinutes?: number;
     note?: string;
   }) => void;
   onMoveAssignedTestToDate: (meta: QuestionBankTestMeta, targetDateISO: string) => void;
+  onMoveAssignedTestToPool?: (meta: QuestionBankTestMeta) => void;
   onUpdateTask: (
     taskId: string,
     patch: {
@@ -115,7 +122,7 @@ interface PlannerTaskModalProps {
   onOpenMockExams?: (examId?: string) => void;
 }
 
-type TestRowStatus = 'unsolved' | 'assigned_here' | 'assigned_elsewhere' | 'solved';
+type TestRowStatus = 'unsolved' | 'assigned_here' | 'assigned_elsewhere' | 'in_pool' | 'solved';
 
 interface TestPickerRow {
   meta: QuestionBankTestMeta;
@@ -141,8 +148,10 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
   onClose,
   onAddFreeTask,
   onAddQuestionBankTests,
+  onAddQuestionBankTestsToPool,
   onAddMockExamTask,
   onMoveAssignedTestToDate,
+  onMoveAssignedTestToPool,
   onUpdateTask,
   onToggleTask,
   onMoveTask,
@@ -158,11 +167,13 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
 
   // Add mode tabs: 'free' | 'qb' | 'mock' (qb & mock strictly Coach-only)
   const [addTab, setAddTab] = useState<'free' | 'qb' | 'mock'>('free');
+  // Shared Add Target Mode across ALL 3 tabs: 'pool' (dateless) | 'date' (specific calendar date)
+  const [addTargetMode, setAddTargetMode] = useState<'pool' | 'date'>('date');
 
   // Free task form state (also used in detail mode for editing)
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState<Subject>('Matematik');
-  const [targetDay, setTargetDay] = useState<DayOfWeekKey | 'pool'>('Pazartesi');
+  const [targetDay, setTargetDay] = useState<DayOfWeekKey>('Pazartesi');
   const [estimatedMinutes, setEstimatedMinutes] = useState<number>(30);
   const [targetQuestions, setTargetQuestions] = useState<number>(0);
   const [isWrittenPrep, setIsWrittenPrep] = useState(false);
@@ -203,16 +214,17 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       const safeInitialTab: 'free' | 'qb' | 'mock' =
         isCoach && (initialTab === 'qb' || initialTab === 'mock') ? initialTab : 'free';
       setAddTab(safeInitialTab);
+      setAddTargetMode(isCoach && initialDay === 'pool' ? 'pool' : 'date');
       setTitle('');
       setSubject('Matematik');
-      setTargetDay(initialDay);
+      const safeCalendarDay: DayOfWeekKey =
+        initialDay === 'pool' ? getDayOfWeekKey(todayISO) : initialDay;
+      setTargetDay(safeCalendarDay);
       setEstimatedMinutes(30);
       setTargetQuestions(0);
       setIsWrittenPrep(false);
 
-      const safeQbDay: DayOfWeekKey =
-        initialDay === 'pool' ? getDayOfWeekKey(todayISO) : initialDay;
-      setQbTargetDay(safeQbDay);
+      setQbTargetDay(safeCalendarDay);
       setSelectedTestIds([]);
       setCustomDurations({});
       setSearchQuery('');
@@ -221,7 +233,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       const matchedInitialDate =
         initialDay !== 'pool'
           ? currentWeekDays.find((d) => d.dayKey === initialDay)?.dateISO || todayISO
-          : currentWeekDays[0]?.dateISO || todayISO;
+          : currentWeekDays.find((d) => d.dayKey === safeCalendarDay)?.dateISO || todayISO;
       setMockExamType('standard_lgs');
       setMockExamName('');
       setMockExamDate(matchedInitialDate);
@@ -231,7 +243,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     } else if (task) {
       setTitle(task.title);
       setSubject(task.subject);
-      setTargetDay(task.day);
+      setTargetDay(task.day === 'pool' ? getDayOfWeekKey(todayISO) : task.day);
       setEstimatedMinutes(task.estimatedMinutes || 0);
       setTargetQuestions(task.targetQuestions || 0);
       setIsWrittenPrep(Boolean(task.isWrittenExamPrep));
@@ -278,18 +290,20 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     }
   }, [filterUnitName, unitsForBook]);
 
+  const isPoolTarget = isCoach && addTargetMode === 'pool';
+
   const qbTargetDateISO = useMemo(() => {
     const found = currentWeekDays.find((d) => d.dayKey === qbTargetDay);
     return found ? found.dateISO : todayISO;
   }, [currentWeekDays, qbTargetDay, todayISO]);
 
   const freeTargetDateISO = useMemo(() => {
-    if (targetDay === 'pool') return null;
+    if (isPoolTarget) return null;
     const found = currentWeekDays.find((d) => d.dayKey === targetDay);
     return found ? found.dateISO : todayISO;
-  }, [currentWeekDays, targetDay, todayISO]);
+  }, [currentWeekDays, targetDay, todayISO, isPoolTarget]);
 
-  // Build filtered test rows with accurate status badges
+  // Build filtered test rows with accurate status badges (including dateless 'in_pool')
   const filteredTestRows = useMemo<TestPickerRow[]>(() => {
     if (!isOpen || mode !== 'add' || !isCoach) return [];
     const progressMap = data.questionBankProgress || {};
@@ -325,17 +339,29 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
           let assignedDayLabel: string | undefined;
           let assignedDateISO: string | undefined;
 
+          const isPooled =
+            !isSolved &&
+            ((entry?.s === 'assigned' && !entry?.at) ||
+              (Boolean(linkedTask) && !linkedTask?.completed && linkedTask?.day === 'pool'));
+
           if (isSolved) {
             status = 'solved';
+          } else if (isPooled) {
+            status = 'in_pool';
+            assignedDayLabel = 'Havuzda (Tarihsiz)';
           } else if (entry?.s === 'assigned' || linkedTask) {
-            assignedDateISO = entry?.at || linkedTask?.scheduledDate;
+            assignedDateISO = entry?.at || linkedTask?.assignedDate || linkedTask?.scheduledDate;
             const assignedDayKey = assignedDateISO
               ? getDayOfWeekKey(assignedDateISO)
               : linkedTask && linkedTask.day !== 'pool'
                 ? linkedTask.day
                 : undefined;
 
-            if (assignedDateISO === qbTargetDateISO || (!assignedDateISO && assignedDayKey === qbTargetDay)) {
+            if (
+              !isPoolTarget &&
+              (assignedDateISO === qbTargetDateISO ||
+                (!assignedDateISO && assignedDayKey === qbTargetDay))
+            ) {
               status = 'assigned_here';
               assignedDayLabel = qbTargetDay;
             } else {
@@ -372,6 +398,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     isOpen,
     mode,
     isCoach,
+    isPoolTarget,
     data.questionBankProgress,
     data.plannerTasks,
     data.settings.paceTargets,
@@ -409,8 +436,9 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     [selectedRows]
   );
 
-  // Target day load summary for Add Free, Add QB, or Add Mock Exam (shared single-source capacity math + 10-min breaks)
+  // Target day load summary (NEVER computed when adding to dateless Pool)
   const activeDayLoadInfo = useMemo(() => {
+    if (isPoolTarget) return null;
     const iso =
       addTab === 'qb'
         ? qbTargetDateISO
@@ -450,6 +478,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
       addedMinutes,
     };
   }, [
+    isPoolTarget,
     addTab,
     qbTargetDateISO,
     mockExamDate,
@@ -505,7 +534,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     onAddFreeTask({
       title: title.trim(),
       subject,
-      day: targetDay,
+      day: isPoolTarget ? 'pool' : targetDay,
       estimatedMinutes: estimatedMinutes > 0 ? Math.round(estimatedMinutes) : undefined,
       targetQuestions: !isWrittenPrep && targetQuestions > 0 ? Math.round(targetQuestions) : undefined,
       isWrittenExamPrep: isWrittenPrep,
@@ -518,6 +547,14 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     const durationMap: Record<string, number> = {};
     for (const r of selectedRows) {
       durationMap[r.meta.test.id] = r.minutes;
+    }
+    if (isPoolTarget) {
+      onAddQuestionBankTestsToPool?.(
+        selectedRows.map((r) => r.meta),
+        durationMap
+      );
+      onClose();
+      return;
     }
     onAddQuestionBankTests(
       selectedRows.map((r) => r.meta),
@@ -546,14 +583,15 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
     e.preventDefault();
     if (!isCoach || !onAddMockExamTask) return;
     const trimmedName = mockExamName.trim();
-    if (!trimmedName || !/^\d{4}-\d{2}-\d{2}$/.test(mockExamDate)) return;
+    if (!trimmedName) return;
+    if (!isPoolTarget && !/^\d{4}-\d{2}-\d{2}$/.test(mockExamDate)) return;
     const parsedQ = Math.round(Number(mockExamQuestionsStr) || 0);
     const parsedMin = Math.round(Number(mockExamMinutesStr) || 0);
     const trimmedNote = mockExamNote.trim();
     onAddMockExamTask({
       name: trimmedName,
       examType: mockExamType,
-      assignedDate: mockExamDate,
+      ...(isPoolTarget ? {} : { assignedDate: mockExamDate }),
       targetQuestions: parsedQ > 0 ? parsedQ : undefined,
       estimatedMinutes: parsedMin > 0 ? parsedMin : undefined,
       note: trimmedNote || undefined,
@@ -651,9 +689,61 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
         {/* Mode: ADD */}
         {mode === 'add' && (
           <>
-            {/* Three-tab switcher (Soru Bankasından Seç & Deneme Sınavı strictly Coach-only) */}
+            {/* Shared Target Mode Selector + Three-tab switcher (Coach-only) */}
             {isCoach && (
-              <div className="px-4 sm:px-5 pt-3 shrink-0">
+              <div className="px-4 sm:px-5 pt-3 space-y-2.5 shrink-0">
+                {/* Common Target Mode across ALL 3 tabs (preserved when switching tabs!) */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div
+                    role="group"
+                    aria-label="Hedef konumu seçici"
+                    className="inline-flex flex-wrap w-full sm:w-auto items-center gap-1 p-1 rounded-xl bg-surface-muted border border-subtle"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={addTargetMode === 'pool'}
+                      onClick={() => setAddTargetMode('pool')}
+                      className={`flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                        addTargetMode === 'pool'
+                          ? 'bg-accent text-accent-fg shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      <Inbox className="w-3.5 h-3.5 shrink-0" />
+                      <span>Havuza Ekle (Tarihsiz)</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={addTargetMode === 'date'}
+                      onClick={() => setAddTargetMode('date')}
+                      className={`flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                        addTargetMode === 'date'
+                          ? 'bg-accent text-accent-fg shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Belirli Güne Ata</span>
+                    </button>
+                  </div>
+                </div>
+
+                {isPoolTarget && (
+                  <div
+                    className="px-3 py-2 rounded-xl border text-xs sm:text-sm flex items-center gap-2"
+                    style={{
+                      backgroundColor: 'var(--info-soft)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--info)',
+                    }}
+                  >
+                    <Inbox className="w-4 h-4 shrink-0" />
+                    <span>
+                      Bu görev belirli bir güne değil, görev havuzuna tarihsiz eklenecek.
+                    </span>
+                  </div>
+                )}
+
                 <div
                   role="tablist"
                   aria-label="Görev ekleme türü"
@@ -730,7 +820,11 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div
+                  className={`grid grid-cols-1 gap-3 ${
+                    isPoolTarget ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  }`}
+                >
                   <div>
                     <label className="block text-sm font-medium text-secondary mb-1.5">
                       Ders
@@ -747,23 +841,24 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-sm font-medium text-secondary mb-1.5">
-                      Hedef Gün
-                    </label>
-                    <select
-                      value={targetDay}
-                      onChange={(e) => setTargetDay(e.target.value as DayOfWeekKey | 'pool')}
-                      className="w-full min-h-[44px] px-3 py-2 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                    >
-                      <option value="pool">Görev Havuzu</option>
-                      {currentWeekDays.map((d) => (
-                        <option key={d.dayKey} value={d.dayKey}>
-                          {d.dayKey} ({formatTurkishShortDate(d.dateISO)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!isPoolTarget && (
+                    <div>
+                      <label className="block text-sm font-medium text-secondary mb-1.5">
+                        Hedef Gün
+                      </label>
+                      <select
+                        value={targetDay}
+                        onChange={(e) => setTargetDay(e.target.value as DayOfWeekKey)}
+                        className="w-full min-h-[44px] px-3 py-2 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                      >
+                        {currentWeekDays.map((d) => (
+                          <option key={d.dayKey} value={d.dayKey}>
+                            {d.dayKey} ({formatTurkishShortDate(d.dateISO)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-sm font-medium text-secondary mb-1.5">
                       Tahmini Süre (dk)
@@ -841,8 +936,8 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                     type="submit"
                     className="min-h-[44px] px-5 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg inline-flex items-center gap-1.5"
                   >
-                    <Plus className="w-4 h-4" />
-                    Görevi Ekle
+                    {isPoolTarget ? <Inbox className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                    <span>{isPoolTarget ? 'Havuza Ekle' : 'Görevi Ekle'}</span>
                   </button>
                 </div>
               </form>
@@ -852,49 +947,51 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
             {addTab === 'qb' && isCoach && (
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                 <div className="px-4 sm:px-5 pt-3.5 pb-3 space-y-3 border-b border-subtle shrink-0">
-                  {/* Target Day + Live Load Strip */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <label className="text-xs sm:text-sm font-semibold text-secondary whitespace-nowrap">
-                        Hedef Gün:
-                      </label>
-                      <select
-                        aria-label="Test atanacak gün"
-                        value={qbTargetDay}
-                        onChange={(e) => setQbTargetDay(e.target.value as DayOfWeekKey)}
-                        className="min-h-[40px] px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                      >
-                        {currentWeekDays.map((d) => (
-                          <option key={d.dayKey} value={d.dayKey}>
-                            {d.dayKey} ({formatTurkishShortDate(d.dateISO)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {activeDayLoadInfo && (
-                      <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
-                        {activeDayLoadInfo.baseLoad.isRest && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-soft text-accent font-sans font-semibold">
-                            <Coffee className="w-3 h-3" />
-                            Mola / Hafif Gün
-                          </span>
-                        )}
-                        <span className="text-secondary">
-                          Yük:{' '}
-                          <strong className="text-primary">
-                            {Math.round(activeDayLoadInfo.baseLoad.totalMinutes)}
-                          </strong>
-                          {selectedTotalMinutes > 0 && (
-                            <span className="text-accent font-semibold">
-                              {' '}→ {activeDayLoadInfo.projectedMinutes}
-                            </span>
-                          )}{' '}
-                          / {activeDayLoadInfo.baseLoad.dailyTargetMinutes} dk (
-                          {activeDayLoadInfo.projectedCap.label})
-                        </span>
+                  {/* Target Day + Live Load Strip (Shown only in Belirli Güne Ata mode) */}
+                  {!isPoolTarget && (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label className="text-xs sm:text-sm font-semibold text-secondary whitespace-nowrap">
+                          Hedef Gün:
+                        </label>
+                        <select
+                          aria-label="Test atanacak gün"
+                          value={qbTargetDay}
+                          onChange={(e) => setQbTargetDay(e.target.value as DayOfWeekKey)}
+                          className="min-h-[40px] px-3 py-1.5 text-sm font-medium rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                        >
+                          {currentWeekDays.map((d) => (
+                            <option key={d.dayKey} value={d.dayKey}>
+                              {d.dayKey} ({formatTurkishShortDate(d.dateISO)})
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                    )}
-                  </div>
+                      {activeDayLoadInfo && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                          {activeDayLoadInfo.baseLoad.isRest && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-soft text-accent font-sans font-semibold">
+                              <Coffee className="w-3 h-3" />
+                              Mola / Hafif Gün
+                            </span>
+                          )}
+                          <span className="text-secondary">
+                            Yük:{' '}
+                            <strong className="text-primary">
+                              {Math.round(activeDayLoadInfo.baseLoad.totalMinutes)}
+                            </strong>
+                            {selectedTotalMinutes > 0 && (
+                              <span className="text-accent font-semibold">
+                                {' '}→ {activeDayLoadInfo.projectedMinutes}
+                              </span>
+                            )}{' '}
+                            / {activeDayLoadInfo.baseLoad.dailyTargetMinutes} dk (
+                            {activeDayLoadInfo.projectedCap.label})
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Chained Compact Filters: Lesson -> Book -> Unit + Search */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1066,6 +1163,18 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                                     Çözülmemiş
                                   </span>
                                 )}
+                                {row.status === 'in_pool' && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-sans font-semibold"
+                                    style={{
+                                      backgroundColor: 'var(--info-soft)',
+                                      color: 'var(--info)',
+                                    }}
+                                  >
+                                    <Inbox className="w-3 h-3 shrink-0" />
+                                    <span>Havuzda (Tarihsiz)</span>
+                                  </span>
+                                )}
                                 {row.status === 'assigned_here' && (
                                   <span className="px-1.5 py-0.5 rounded text-[11px] font-sans font-semibold bg-accent-soft text-accent">
                                     Bu günde atanmış
@@ -1097,7 +1206,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                             </div>
                           </div>
 
-                          {/* Right action: Editable minutes when selected OR Move Here button if assigned elsewhere */}
+                          {/* Right action: Editable minutes when selected OR 1-click Move button */}
                           <div className="flex items-center justify-end gap-2 shrink-0">
                             {isSelected && row.status === 'unsolved' && (
                               <div
@@ -1120,16 +1229,30 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                               </div>
                             )}
 
-                            {row.status === 'assigned_elsewhere' && (
-                              <button
-                                type="button"
-                                onClick={() => onMoveAssignedTestToDate(row.meta, qbTargetDateISO)}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
-                              >
-                                <ArrowRight className="w-3.5 h-3.5 text-accent" />
-                                <span>Bu güne taşı</span>
-                              </button>
-                            )}
+                            {!isPoolTarget &&
+                              (row.status === 'assigned_elsewhere' || row.status === 'in_pool') && (
+                                <button
+                                  type="button"
+                                  onClick={() => onMoveAssignedTestToDate(row.meta, qbTargetDateISO)}
+                                  className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <ArrowRight className="w-3.5 h-3.5 text-accent" />
+                                  <span>Bu güne taşı</span>
+                                </button>
+                              )}
+
+                            {isPoolTarget &&
+                              row.status === 'assigned_elsewhere' &&
+                              onMoveAssignedTestToPool && (
+                                <button
+                                  type="button"
+                                  onClick={() => onMoveAssignedTestToPool(row.meta)}
+                                  className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-subtle bg-canvas text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Inbox className="w-3.5 h-3.5 text-accent" />
+                                  <span>Havuza Al</span>
+                                </button>
+                              )}
                           </div>
                         </div>
                       );
@@ -1199,11 +1322,15 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                         onClick={handleSubmitQbAdd}
                         className="min-h-[42px] px-4 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
                       >
-                        <Plus className="w-4 h-4" />
+                        {isPoolTarget ? <Inbox className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                         <span>
-                          {selectedRows.length > 0
-                            ? `${selectedRows.length} Testi ${qbTargetDay} Gününe Ekle`
-                            : 'Test Ekle'}
+                          {isPoolTarget
+                            ? selectedRows.length > 1
+                              ? `${selectedRows.length} Testi Havuza Ekle`
+                              : 'Havuza Ekle'
+                            : selectedRows.length > 0
+                              ? `${selectedRows.length} Testi ${qbTargetDay} Gününe Ekle`
+                              : 'Test Ekle'}
                         </span>
                       </button>
                     </div>
@@ -1260,7 +1387,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   </p>
                 </div>
 
-                {/* Name + Date */}
+                {/* Name + Date (Date disabled/not required when adding to dateless Pool) */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-sm font-medium text-secondary mb-1.5">
@@ -1282,15 +1409,22 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-secondary mb-1.5">
-                      Tarih <span style={{ color: 'var(--warning)' }}>*</span>
+                      Tarih {!isPoolTarget && <span style={{ color: 'var(--warning)' }}>*</span>}
                     </label>
-                    <input
-                      type="date"
-                      required
-                      value={mockExamDate}
-                      onChange={(e) => setMockExamDate(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 text-sm sm:text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
-                    />
+                    {isPoolTarget ? (
+                      <div className="w-full min-h-[44px] px-3 py-2 text-xs sm:text-sm rounded-lg border border-dashed border-subtle bg-surface-muted/60 text-muted flex items-center gap-1.5 select-none">
+                        <Inbox className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Tarihsiz (Havuz)</span>
+                      </div>
+                    ) : (
+                      <input
+                        type="date"
+                        required
+                        value={mockExamDate}
+                        onChange={(e) => setMockExamDate(e.target.value)}
+                        className="w-full min-h-[44px] px-3 py-2 text-sm sm:text-base font-mono tabular-nums rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1340,7 +1474,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   />
                 </div>
 
-                {/* Live Load Summary & Non-blocking Mola / Capacity Warning */}
+                {/* Live Load Summary & Non-blocking Mola / Capacity Warning (only in Belirli Güne Ata mode) */}
                 {activeDayLoadInfo && (
                   <div className="space-y-2">
                     <div className="px-3.5 py-2.5 rounded-xl bg-canvas border border-subtle flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
@@ -1385,11 +1519,15 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={!mockExamName.trim() || !mockExamDate}
+                    disabled={!mockExamName.trim() || (!isPoolTarget && !mockExamDate)}
                     className="min-h-[44px] px-5 py-2 text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-45 inline-flex items-center gap-1.5"
                   >
-                    <ClipboardCheck className="w-4 h-4" />
-                    <span>Denemeyi Plana Ekle</span>
+                    {isPoolTarget ? (
+                      <Inbox className="w-4 h-4" />
+                    ) : (
+                      <ClipboardCheck className="w-4 h-4" />
+                    )}
+                    <span>{isPoolTarget ? 'Havuza Ekle' : 'Denemeyi Plana Ekle'}</span>
                   </button>
                 </div>
               </form>
@@ -1607,9 +1745,17 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                 )}
                 <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-secondary">
                   {task.targetQuestions ? <span>{task.targetQuestions} soru</span> : null}
-                  {task.scheduledDate && (
+                  {task.day === 'pool' ? (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded font-sans font-semibold"
+                      style={{ backgroundColor: 'var(--info-soft)', color: 'var(--info)' }}
+                    >
+                      <Inbox className="w-3 h-3 shrink-0" />
+                      <span>Havuzda (Tarihsiz)</span>
+                    </span>
+                  ) : task.scheduledDate ? (
                     <span>Planlanan: {formatTurkishShortDate(task.scheduledDate)}</span>
-                  )}
+                  ) : null}
                 </div>
 
                 {isCoach && (
@@ -1627,7 +1773,7 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                         className="w-20 min-h-[38px] px-2.5 py-1 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-surface text-primary"
                       />
                     </div>
-                    {!task.completed && (
+                    {!task.completed && task.day !== 'pool' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1781,30 +1927,28 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                                 </button>
                               );
                             })}
-                            {!task.sourceTestId && !detailIsMockExam && (
+                            {/* Havuza Gönder (available for ANY uncompleted task: Free, QB, or Mock Exam) */}
+                            {task.day !== 'pool' && (
                               <button
                                 type="button"
-                                disabled={task.day === 'pool'}
                                 onClick={() => {
                                   onMoveTask(task.id, 'pool');
                                   onClose();
                                 }}
-                                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                                  task.day === 'pool'
-                                    ? 'bg-accent text-accent-fg border-accent cursor-default'
-                                    : 'bg-canvas border-subtle text-secondary hover:text-primary hover:bg-surface-hover'
-                                }`}
+                                className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1.5 whitespace-nowrap"
+                                title="Tarihini temizleyip Görev Havuzuna gönder"
                               >
-                                Havuz
+                                <Inbox className="w-3.5 h-3.5 shrink-0" />
+                                <span>Havuza Gönder</span>
                               </button>
                             )}
                           </div>
 
-                          {/* Cross-week explicit date picker */}
+                          {/* Cross-week explicit date picker (Assign from Pool or Move to any YYYY-MM-DD) */}
                           {onMoveTaskToDate && (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               <label className="text-xs font-medium text-secondary whitespace-nowrap">
-                                Tarih Değiştir:
+                                {task.day === 'pool' ? 'Belirli Güne Ata:' : 'Tarih Değiştir:'}
                               </label>
                               <input
                                 type="date"
@@ -1816,7 +1960,8 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                               <button
                                 type="button"
                                 disabled={
-                                  !detailDateInput || detailDateInput === resolvedTaskDate
+                                  !detailDateInput ||
+                                  (task.day !== 'pool' && detailDateInput === resolvedTaskDate)
                                 }
                                 onClick={() => {
                                   if (!detailDateInput || task.completed) return;
@@ -1826,7 +1971,9 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                                 className="min-h-[40px] px-3 py-1.5 rounded-lg border border-accent bg-accent-soft text-accent text-xs font-semibold hover:opacity-90 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
                               >
                                 <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                                <span>Bu Tarihe Taşı</span>
+                                <span>
+                                  {task.day === 'pool' ? 'Bu Tarihe Ata' : 'Bu Tarihe Taşı'}
+                                </span>
                               </button>
                             </div>
                           )}

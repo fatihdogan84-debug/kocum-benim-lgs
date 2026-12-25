@@ -389,6 +389,154 @@ export function syncRescheduleAssignedTestInAppData(
 }
 
 /**
+ * Adds one or more Question Bank tests to the dateless Task Pool (`day: 'pool'`),
+ * matching the exact pool structure of Free tasks (NO `scheduledDate`, `assignedDate`, `weekStart`,
+ * and NO `at` field on `questionBankProgress[testId]`). Never creates duplicate linked tasks.
+ */
+export function syncAssignTestsToPoolInAppData(
+  prev: AppData,
+  items: QuestionBankTestMeta[],
+  customDurationByTestId?: Record<string, number>
+): AppData {
+  if (items.length === 0) return prev;
+  const now = Date.now();
+  const nextProgress: Record<string, QuestionBankProgressEntry> = {
+    ...(prev.questionBankProgress || {}),
+  };
+
+  const pooledIds = new Set<string>();
+  let nextTasks = [...prev.plannerTasks];
+
+  items.forEach(({ book, test }, idx) => {
+    pooledIds.add(test.id);
+    const existingEntry = nextProgress[test.id];
+    nextProgress[test.id] = {
+      s: 'assigned',
+      ...(existingEntry?.rc ? { rc: existingEntry.rc } : {}),
+      u: now,
+    };
+
+    const overrideDur = customDurationByTestId?.[test.id];
+    const autoEstMin = Math.max(
+      1,
+      Math.round(
+        estimateTestMinutesExact(book.lesson, test.questionCount, prev.settings.paceTargets)
+      )
+    );
+    const estMin =
+      typeof overrideDur === 'number' && Number.isFinite(overrideDur) && overrideDur > 0
+        ? Math.round(overrideDur)
+        : autoEstMin;
+    const title = buildLinkedPlannerTitle(book, test);
+
+    const matchingIndices: number[] = [];
+    nextTasks.forEach((t, i) => {
+      if (t.sourceTestId === test.id) matchingIndices.push(i);
+    });
+
+    if (matchingIndices.length > 0) {
+      const firstIdx = matchingIndices[0];
+      const existingTask = nextTasks[firstIdx];
+      const {
+        scheduledDate: _sd,
+        assignedDate: _ad,
+        weekStart: _ws,
+        ...restTask
+      } = existingTask;
+      nextTasks[firstIdx] = {
+        ...restTask,
+        title,
+        subject: book.lesson,
+        day: 'pool',
+        taskKind: 'question_bank',
+        estimatedMinutes:
+          typeof overrideDur === 'number' && Number.isFinite(overrideDur) && overrideDur > 0
+            ? Math.round(overrideDur)
+            : existingTask.estimatedMinutes && existingTask.estimatedMinutes > 0
+              ? existingTask.estimatedMinutes
+              : estMin,
+        targetQuestions: test.questionCount,
+        completed: false,
+      };
+      if (matchingIndices.length > 1) {
+        const keepId = existingTask.id;
+        nextTasks = nextTasks.filter(
+          (t) => t.sourceTestId !== test.id || t.id === keepId
+        );
+      }
+    } else {
+      const newTask: PlannerTask = {
+        id: `pt-qb-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        subject: book.lesson,
+        day: 'pool',
+        taskKind: 'question_bank',
+        estimatedMinutes: estMin,
+        targetQuestions: test.questionCount,
+        completed: false,
+        sourceTestId: test.id,
+        createdBy: 'coach',
+      };
+      nextTasks.push(newTask);
+    }
+  });
+
+  const nextStudyLogs = prev.studyLogs.filter(
+    (log) => !log.sourceTestId || !pooledIds.has(log.sourceTestId)
+  );
+
+  return {
+    ...prev,
+    questionBankProgress: nextProgress,
+    plannerTasks: nextTasks,
+    studyLogs: nextStudyLogs,
+  };
+}
+
+/**
+ * Moves an uncompleted Question Bank test (by `testId`) from a calendar date into the dateless
+ * Task Pool (`day: 'pool'`), stripping `at` from `questionBankProgress[testId]` and clearing
+ * `scheduledDate` / `assignedDate` / `weekStart` from the linked `PlannerTask` atomically.
+ */
+export function syncMoveAssignedTestToPoolInAppData(
+  prev: AppData,
+  testId: string
+): AppData {
+  const now = Date.now();
+  const existingEntry = prev.questionBankProgress?.[testId];
+  const nextProgress: Record<string, QuestionBankProgressEntry> = {
+    ...(prev.questionBankProgress || {}),
+    [testId]: {
+      s: 'assigned',
+      ...(existingEntry?.rc ? { rc: existingEntry.rc } : {}),
+      u: now,
+    },
+  };
+
+  const nextTasks = prev.plannerTasks.map((t) => {
+    if (t.sourceTestId !== testId || t.completed) return t;
+    const {
+      scheduledDate: _sd,
+      assignedDate: _ad,
+      weekStart: _ws,
+      ...restTask
+    } = t;
+    return {
+      ...restTask,
+      day: 'pool' as const,
+      taskKind: 'question_bank' as const,
+      completed: false,
+    };
+  });
+
+  return {
+    ...prev,
+    questionBankProgress: nextProgress,
+    plannerTasks: nextTasks,
+  };
+}
+
+/**
  * Sets tests to `'unsolved'` or `'solved_legacy'` (NEVER deletes progress keys),
  * and cleanly removes linked PlannerTasks & StudyLogs (`applyLocalMutationMeta`
  * automatically records removed IDs into `_deletedIds`).
@@ -713,7 +861,7 @@ export function syncRestoreRemovedPlannerTaskInAppData(
   } else if (!task.completed) {
     nextProgress[task.sourceTestId] = {
       s: 'assigned',
-      at: task.scheduledDate || getTodayISO(),
+      ...(task.day !== 'pool' ? { at: task.scheduledDate || getTodayISO() } : {}),
       u: now,
     };
   }

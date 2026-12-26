@@ -13,8 +13,7 @@ import {
   resolvePlannerTaskDateISO,
 } from './calculations';
 
-const NTFY_ENDPOINT = 'https://ntfy.sh';
-const NTFY_TIMEOUT_MS = 6000;
+const NTFY_TIMEOUT_MS = 10000;
 const TOPIC_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
 const SECURE_TOPIC_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
@@ -47,6 +46,7 @@ export const ALL_OFF_NOTIFICATION_EVENTS: NotificationEventSettings = {
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   enabled: false,
   ntfyTopic: '',
+  relayUrl: '',
   onlyInStudentMode: true,
   events: { ...DEFAULT_NOTIFICATION_EVENTS },
 };
@@ -65,6 +65,12 @@ export interface NtfySendResult {
 }
 
 export interface NtfyTopicValidation {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+}
+
+export interface NtfyRelayUrlValidation {
   valid: boolean;
   normalized: string;
   error?: string;
@@ -119,6 +125,7 @@ export function normalizeNotificationSettings(
   return {
     enabled: Boolean(raw.enabled),
     ntfyTopic: typeof raw.ntfyTopic === 'string' ? raw.ntfyTopic.trim() : '',
+    relayUrl: typeof raw.relayUrl === 'string' ? raw.relayUrl.trim() : '',
     onlyInStudentMode:
       typeof raw.onlyInStudentMode === 'boolean'
         ? raw.onlyInStudentMode
@@ -194,6 +201,42 @@ export function validateNtfyTopic(topic: string): NtfyTopicValidation {
   return { valid: true, normalized };
 }
 
+export function validateRelayUrl(url: string): NtfyRelayUrlValidation {
+  const normalized = (url || '').trim();
+  if (!normalized) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Önce Bildirim Köprü Adresini (/exec URL) girin.',
+    };
+  }
+  if (!normalized.startsWith('https://')) {
+    return {
+      valid: false,
+      normalized,
+      error:
+        'Bildirim Köprü Adresi https:// ile başlamalıdır (ör. https://script.google.com/macros/s/.../exec).',
+    };
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return {
+        valid: false,
+        normalized,
+        error: 'Geçerli bir https:// Bildirim Köprü Adresi girin.',
+      };
+    }
+    return { valid: true, normalized };
+  } catch {
+    return {
+      valid: false,
+      normalized,
+      error: 'Geçerli bir https:// Bildirim Köprü Adresi girin.',
+    };
+  }
+}
+
 function getAppClickUrl(): string | undefined {
   try {
     if (typeof window === 'undefined' || !window.location) return undefined;
@@ -206,6 +249,7 @@ function getAppClickUrl(): string | undefined {
 }
 
 async function postToNtfy(
+  relayUrl: string,
   topic: string,
   payload: NtfyNotificationPayload
 ): Promise<NtfySendResult> {
@@ -226,31 +270,66 @@ async function postToNtfy(
       ...(clickUrl ? { click: clickUrl } : {}),
     };
 
-    // Use `text/plain; charset=utf-8` with UTF-8 JSON body to avoid CORS preflight
-    // and avoid non-ISO-8859-1 ByteString errors for Turkish characters in HTTP headers.
-    const response = await fetch(NTFY_ENDPOINT, {
+    // Simple CORS POST (`text/plain; charset=utf-8`) + `redirect: 'follow'` (no `keepalive`)
+    // so Google Apps Script Web App 302 redirects resolve cleanly without CORS preflight.
+    const response = await fetch(relayUrl, {
       method: 'POST',
+      redirect: 'follow',
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
       },
       body: JSON.stringify(bodyObj),
       signal: controller.signal,
-      keepalive: true,
     });
 
-    if (!response.ok) {
-      return {
-        ok: false,
-        error: `Sunucu yanıtı: HTTP ${response.status}`,
-      };
+    const rawText = await response.text();
+    let parsedJson: Record<string, unknown> | null = null;
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsedJson = parsed as Record<string, unknown>;
+        }
+      } catch {
+        parsedJson = null;
+      }
     }
 
-    return { ok: true };
+    if (!response.ok) {
+      const serverErr =
+        parsedJson && typeof parsedJson.error === 'string' && parsedJson.error.trim()
+          ? parsedJson.error.trim()
+          : parsedJson && typeof parsedJson.message === 'string' && parsedJson.message.trim()
+            ? parsedJson.message.trim()
+            : `Sunucu yanıtı: HTTP ${response.status}`;
+      return { ok: false, error: serverErr };
+    }
+
+    if (parsedJson) {
+      if (parsedJson.ok === true) {
+        return { ok: true };
+      }
+      if (parsedJson.ok === false) {
+        const relayErr =
+          typeof parsedJson.error === 'string' && parsedJson.error.trim()
+            ? parsedJson.error.trim()
+            : typeof parsedJson.message === 'string' && parsedJson.message.trim()
+              ? parsedJson.message.trim()
+              : 'Köprü sunucusu bildirimi iletemedi.';
+        return { ok: false, error: relayErr };
+      }
+    }
+
+    return {
+      ok: false,
+      error:
+        'Köprü adresinden beklenen { "ok": true } JSON yanıtı alınamadı. Apps Script Web App erişiminin "Herkes (Anyone)" olduğunu doğrulayın.',
+    };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       return {
         ok: false,
-        error: 'İstek zaman aşımına uğradı (6 sn). İnternet bağlantısını kontrol edin.',
+        error: 'İstek zaman aşımına uğradı (10 sn). Köprü adresini ve internet bağlantısını kontrol edin.',
       };
     }
     return {
@@ -258,7 +337,7 @@ async function postToNtfy(
       error:
         err instanceof Error && err.message
           ? err.message
-          : 'ntfy.sh sunucusuna ulaşılamadı.',
+          : 'Bildirim köprü adresine ulaşılamadı.',
     };
   } finally {
     if (typeof window !== 'undefined') {
@@ -283,13 +362,16 @@ export async function sendNtfyEvent(
     const norm = normalizeNotificationSettings(settings);
     if (!norm.enabled) return;
 
+    const relayCheck = validateRelayUrl(norm.relayUrl || '');
+    if (!relayCheck.valid) return;
+
     const topicCheck = validateNtfyTopic(norm.ntfyTopic);
     if (!topicCheck.valid) return;
 
     if (norm.onlyInStudentMode && isParentUnlocked) return;
     if (!norm.events[eventKey]) return;
 
-    await postToNtfy(topicCheck.normalized, payload);
+    await postToNtfy(relayCheck.normalized, topicCheck.normalized, payload);
   } catch {
     // Silent by design: never surface network errors to the student or affect saved data
   }
@@ -299,13 +381,24 @@ export async function sendNtfyEvent(
  * Explicit test button for Parent/Coach settings card.
  * Bypasses `onlyInStudentMode` and event toggles so parents can immediately verify their phone setup.
  */
-export async function sendTestNotification(topic: string): Promise<NtfySendResult> {
-  const check = validateNtfyTopic(topic);
-  if (!check.valid) {
-    return { ok: false, error: check.error || 'Geçersiz kanal adı.' };
+export async function sendTestNotification(
+  relayUrl: string,
+  topic: string
+): Promise<NtfySendResult> {
+  const relayCheck = validateRelayUrl(relayUrl);
+  if (!relayCheck.valid) {
+    return {
+      ok: false,
+      error: relayCheck.error || 'Önce Bildirim Köprü Adresini (/exec URL) girin.',
+    };
   }
 
-  return postToNtfy(check.normalized, {
+  const topicCheck = validateNtfyTopic(topic);
+  if (!topicCheck.valid) {
+    return { ok: false, error: topicCheck.error || 'Geçersiz kanal adı.' };
+  }
+
+  return postToNtfy(relayCheck.normalized, topicCheck.normalized, {
     title: 'KOÇum Benim · Test Bildirimi',
     message:
       'ntfy.sh bağlantısı hazır! Öğrenci görevleri tamamladıkça bildirimler buraya düşecek.',
@@ -440,6 +533,8 @@ export async function dispatchNtfyIntent(
     const norm = normalizeNotificationSettings(committedData.notificationSettings);
     if (!norm.enabled) return;
     if (norm.onlyInStudentMode && isParentUnlocked) return;
+    const relayCheck = validateRelayUrl(norm.relayUrl || '');
+    if (!relayCheck.valid) return;
     const topicCheck = validateNtfyTopic(norm.ntfyTopic);
     if (!topicCheck.valid) return;
 

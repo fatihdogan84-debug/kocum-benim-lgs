@@ -22,6 +22,7 @@ import {
   RECOMMENDED_NOTIFICATION_EVENTS,
   sendTestNotification,
   validateNtfyTopic,
+  validateRelayUrl,
 } from '../utils/ntfyService';
 
 interface NtfySettingsCardProps {
@@ -102,6 +103,7 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
 
   const [enabled, setEnabled] = useState<boolean>(persisted.enabled);
   const [topic, setTopic] = useState<string>(persisted.ntfyTopic);
+  const [relayUrl, setRelayUrl] = useState<string>(persisted.relayUrl || '');
   const [onlyInStudentMode, setOnlyInStudentMode] = useState<boolean>(
     persisted.onlyInStudentMode
   );
@@ -120,6 +122,7 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
   useEffect(() => {
     setEnabled(persisted.enabled);
     setTopic(persisted.ntfyTopic);
+    setRelayUrl(persisted.relayUrl || '');
     setOnlyInStudentMode(persisted.onlyInStudentMode);
     setEvents(persisted.events);
   }, [persisted]);
@@ -128,10 +131,11 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
     () => ({
       enabled,
       ntfyTopic: topic.trim(),
+      relayUrl: relayUrl.trim(),
       onlyInStudentMode,
       events,
     }),
-    [enabled, topic, onlyInStudentMode, events]
+    [enabled, topic, relayUrl, onlyInStudentMode, events]
   );
 
   const enabledEventCount = useMemo(
@@ -142,12 +146,13 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
   const hasUnsavedChanges = useMemo(() => {
     if (enabled !== persisted.enabled) return true;
     if (topic.trim() !== persisted.ntfyTopic) return true;
+    if (relayUrl.trim() !== (persisted.relayUrl || '')) return true;
     if (onlyInStudentMode !== persisted.onlyInStudentMode) return true;
     for (const row of EVENT_ROWS) {
       if (events[row.key] !== persisted.events[row.key]) return true;
     }
     return false;
-  }, [enabled, topic, onlyInStudentMode, events, persisted]);
+  }, [enabled, topic, relayUrl, onlyInStudentMode, events, persisted]);
 
   const handleGenerateTopic = () => {
     const generated = generateSecureNtfyTopic();
@@ -197,6 +202,8 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
     setSaveNotice(null);
 
     const trimmedTopic = topic.trim();
+    const trimmedRelayUrl = relayUrl.trim();
+
     if (enabled || trimmedTopic.length > 0) {
       const check = validateNtfyTopic(trimmedTopic);
       if (!check.valid) {
@@ -205,9 +212,20 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
       }
     }
 
+    if (enabled || trimmedRelayUrl.length > 0) {
+      const relayCheck = validateRelayUrl(trimmedRelayUrl);
+      if (!relayCheck.valid) {
+        setValidationError(
+          relayCheck.error || 'Önce Bildirim Köprü Adresini (/exec URL) girin.'
+        );
+        return;
+      }
+    }
+
     const nextToSave: NotificationSettings = {
       enabled,
       ntfyTopic: trimmedTopic,
+      relayUrl: trimmedRelayUrl,
       onlyInStudentMode,
       events: { ...events },
       updatedAt: new Date().toISOString(),
@@ -222,15 +240,23 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
     setValidationError(null);
     setTestResult(null);
 
-    const check = validateNtfyTopic(topic);
-    if (!check.valid) {
-      setValidationError(check.error || 'Test için geçerli bir kanal adı gerekli.');
+    const relayCheck = validateRelayUrl(relayUrl);
+    if (!relayCheck.valid) {
+      setValidationError(
+        relayCheck.error || 'Önce Bildirim Köprü Adresini (/exec URL) girin.'
+      );
+      return;
+    }
+
+    const topicCheck = validateNtfyTopic(topic);
+    if (!topicCheck.valid) {
+      setValidationError(topicCheck.error || 'Test için geçerli bir kanal adı gerekli.');
       return;
     }
 
     setTestBusy(true);
     try {
-      const res = await sendTestNotification(check.normalized);
+      const res = await sendTestNotification(relayCheck.normalized, topicCheck.normalized);
       if (res.ok) {
         setTestResult({
           ok: true,
@@ -374,6 +400,34 @@ export const NtfySettingsCard: React.FC<NtfySettingsCardProps> = ({
           <span>
             Uzun ve rastgele bir kanal adı kullanın; bildirimlere isim/okul yazılmaz.
           </span>
+        </p>
+      </div>
+
+      {/* Google Apps Script Relay URL */}
+      <div className="space-y-2 min-w-0">
+        <label
+          htmlFor="ntfy-relay-url-input"
+          className="block text-sm font-semibold text-primary"
+        >
+          Bildirim Köprü Adresi (Google Apps Script /exec URL)
+        </label>
+        <input
+          id="ntfy-relay-url-input"
+          type="url"
+          value={relayUrl}
+          onChange={(e) => {
+            setRelayUrl(e.target.value.trim());
+            setValidationError(null);
+            setTestResult(null);
+            setSaveNotice(null);
+          }}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="https://script.google.com/macros/s/.../exec"
+          className="w-full min-w-0 min-h-[44px] px-3.5 py-2 rounded-lg border border-subtle bg-canvas text-primary font-mono text-sm placeholder:text-muted focus:outline-none focus:border-accent"
+        />
+        <p className="text-xs text-muted leading-relaxed">
+          ntfy.sh tarayıcıdan doğrudan gönderimi engellediği için kendi Google Apps Script Web App (/exec) adresinizi buraya yapıştırın.
         </p>
       </div>
 

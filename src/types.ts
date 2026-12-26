@@ -432,6 +432,7 @@ export interface NotificationEventSettings {
 export interface NotificationSettings {
   enabled: boolean;
   ntfyTopic: string;
+  relayUrl?: string;
   onlyInStudentMode: boolean;
   events: NotificationEventSettings;
   updatedAt?: string;

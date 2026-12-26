@@ -63,6 +63,7 @@ import {
   CompletedBookModal,
   normalizeBookTitle,
 } from './CompletedBookModal';
+import { NtfyPendingIntent } from '../utils/ntfyService';
 
 interface StudyLogViewProps {
   data: AppData;
@@ -81,6 +82,7 @@ interface StudyLogViewProps {
   transferredDuration: { minutes: number; nonce: number } | null;
   focusReadingArchiveNonce?: number;
   onCelebrate?: (message: string, subtitle?: string) => void;
+  onNotifyNtfy?: (intent: NtfyPendingIntent) => void;
 }
 
 const STUDY_TYPES: StudyType[] = [
@@ -121,6 +123,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   transferredDuration,
   focusReadingArchiveNonce = 0,
   onCelebrate,
+  onNotifyNtfy,
 }) => {
   const isCoach = data.role === 'coach';
   const [activeTab, setActiveTab] = useState<EntryTab>('form');
@@ -477,6 +480,19 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
       createdAt: new Date().toISOString(),
     };
 
+    onNotifyNtfy?.({
+      type: 'free_study_saved',
+      subject: newLog.subject,
+      studyType: newLog.studyType,
+      topic: newLog.topic,
+      note: newLog.note,
+      durationMinutes: newLog.durationMinutes,
+      totalQuestions: newLog.totalQuestions,
+      correct: newLog.correct,
+      wrong: newLog.wrong,
+      blank: newLog.blank,
+    });
+
     onUpdateData((prev) => ({
       ...prev,
       studyLogs: [newLog, ...prev.studyLogs],
@@ -543,6 +559,29 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
       createdAt: nowISO,
     }));
 
+    for (const sLog of newStudies) {
+      onNotifyNtfy?.({
+        type: 'free_study_saved',
+        subject: sLog.subject,
+        studyType: sLog.studyType,
+        topic: sLog.topic,
+        note: sLog.note,
+        durationMinutes: sLog.durationMinutes,
+        totalQuestions: sLog.totalQuestions,
+        correct: sLog.correct,
+        wrong: sLog.wrong,
+        blank: sLog.blank,
+      });
+    }
+    for (const rLog of newReadings) {
+      onNotifyNtfy?.({
+        type: 'reading_session_saved',
+        bookTitle: rLog.bookTitle,
+        pages: rLog.pages,
+        durationMinutes: rLog.durationMinutes,
+      });
+    }
+
     onUpdateData((prev) => ({
       ...prev,
       studyLogs: [...newStudies, ...prev.studyLogs],
@@ -570,6 +609,13 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
       notes: readNotes.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
+
+    onNotifyNtfy?.({
+      type: 'reading_session_saved',
+      bookTitle: newReading.bookTitle,
+      pages: newReading.pages,
+      durationMinutes: newReading.durationMinutes,
+    });
 
     onUpdateData((prev) => ({
       ...prev,
@@ -734,6 +780,19 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   const handleSaveCompletedBook = (savedBook: CompletedBook) => {
     const isNewCompletion = bookModalMode !== 'edit';
     const savedNorm = normalizeBookTitle(savedBook.title);
+    const alreadyArchived = (data.completedBooks || []).some(
+      (item) => normalizeBookTitle(item.title) === savedNorm
+    );
+
+    if (isNewCompletion && !alreadyArchived) {
+      onNotifyNtfy?.({
+        type: 'book_completed',
+        title: savedBook.title,
+        totalPages: savedBook.totalPages,
+        totalMinutes: savedBook.totalMinutes,
+        totalBooksCount: (data.completedBooks || []).length + 1,
+      });
+    }
 
     onUpdateData((prev) => {
       const existingList = prev.completedBooks || [];

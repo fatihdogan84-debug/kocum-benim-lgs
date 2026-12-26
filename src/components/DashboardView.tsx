@@ -100,6 +100,7 @@ import {
   TaskCompletionPayload,
 } from './TaskCompletionModal';
 import { getAvatarOption, PersonalizationPrefs } from '../utils/personalization';
+import { getTodayPlannedTasksStatus, NtfyPendingIntent } from '../utils/ntfyService';
 
 interface DashboardViewProps {
   data: AppData;
@@ -117,6 +118,7 @@ interface DashboardViewProps {
   personalization?: PersonalizationPrefs;
   onStartTaskTimer?: (ctx: TaskCompletionContext) => void;
   onCompleteTaskDirect?: (payload: TaskCompletionPayload) => void;
+  onNotifyNtfy?: (intent: NtfyPendingIntent) => void;
 }
 
 const ENERGY_LABELS: Record<number, string> = {
@@ -150,6 +152,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   personalization,
   onStartTaskTimer,
   onCompleteTaskDirect,
+  onNotifyNtfy,
 }) => {
   const todayISO = getTodayISO();
   const isCoach = data.role === 'coach';
@@ -730,6 +733,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleConfirmDashboardSolve = (testId: string, entry: QuestionBankProgressEntry) => {
     const meta = solveTarget;
     if (!meta || meta.test.id !== testId) return;
+    const prevStatus = data.questionBankProgress?.[testId]?.s;
+    if (entry.s === 'solved' && prevStatus !== 'solved') {
+      const todayStatusBefore = getTodayPlannedTasksStatus(data);
+      const linkedTask = data.plannerTasks.find((t) => t.sourceTestId === testId);
+      const taskDateISO = linkedTask
+        ? resolvePlannerTaskDateISO(linkedTask, todayISO)
+        : entry.cd || todayISO;
+      onNotifyNtfy?.({
+        type: 'planned_task_completed',
+        subject: meta.book.lesson,
+        taskTitle: `${meta.book.name} · ${meta.test.name}`,
+        durationMinutes: entry.dur || 0,
+        correct: entry.c,
+        wrong: entry.w,
+        blank: entry.b,
+        isNonQuestion: false,
+        taskDateISO,
+        wasTodayAllDoneBefore: todayStatusBefore.allDone,
+      });
+    }
     onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
     setSolveTarget(null);
     const remainingAfter = todayPlanSummary.remainingCount - 1;

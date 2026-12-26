@@ -55,7 +55,13 @@ import {
   getActiveSeasonInfo,
   getDaysToLgs,
   getTodayISO,
+  resolvePlannerTaskDateISO,
 } from './utils/calculations';
+import {
+  dispatchNtfyIntent,
+  getTodayPlannedTasksStatus,
+  NtfyPendingIntent,
+} from './utils/ntfyService';
 import {
   isCoachSessionUnlocked,
   isMobileDevice,
@@ -217,6 +223,21 @@ export default function App() {
   };
 
   const handleStartTaskTimer = (ctx: TaskCompletionContext) => {
+    const startKey = `${ctx.taskId || ctx.sourceTestId || ctx.taskTitle}::${getTodayISO()}`;
+    if (!notifiedTaskStartKeysRef.current.has(startKey)) {
+      notifiedTaskStartKeysRef.current.add(startKey);
+      void dispatchNtfyIntent(
+        {
+          type: 'task_started',
+          subject: ctx.subject,
+          isMockExam: ctx.taskKind === 'mock_exam',
+          taskTitle: ctx.taskTitle,
+          estimatedMinutes: ctx.estimatedMinutes,
+        },
+        data,
+        viewRole === 'coach'
+      );
+    }
     setFocusTimer({
       seconds: 0,
       running: true,
@@ -262,6 +283,32 @@ export default function App() {
   };
 
   const handleCompleteTaskFromTimer = (payload: TaskCompletionPayload) => {
+    const todayStatusBefore = getTodayPlannedTasksStatus(data);
+    const matchedTask = data.plannerTasks.find(
+      (t) =>
+        (payload.context.taskId && t.id === payload.context.taskId) ||
+        (payload.context.sourceTestId && t.sourceTestId === payload.context.sourceTestId)
+    );
+    const alreadyCompleted = Boolean(matchedTask?.completed);
+    const taskDateISO =
+      payload.context.assignedDateISO ||
+      (matchedTask ? resolvePlannerTaskDateISO(matchedTask, todayStatusBefore.todayISO) : undefined);
+
+    if (!alreadyCompleted) {
+      handleQueueNtfyIntent({
+        type: 'planned_task_completed',
+        subject: payload.context.subject,
+        taskTitle: payload.context.taskTitle,
+        durationMinutes: payload.durationMinutes,
+        correct: payload.correct,
+        wrong: payload.wrong,
+        blank: payload.blank,
+        isNonQuestion: payload.isNonQuestion,
+        taskDateISO,
+        wasTodayAllDoneBefore: todayStatusBefore.allDone,
+      });
+    }
+
     handleUpdateData((prev) =>
       syncCompleteTaskWithResultInAppData(prev, {
         taskId: payload.context.taskId,
@@ -340,6 +387,23 @@ export default function App() {
   const initialSnapshotReceivedRef = useRef<boolean>(false);
   const pendingForceReplaceRef = useRef<boolean>(false);
   const localPreviewRequestedRef = useRef<boolean>(false);
+
+  // Post-commit ntfy.sh notification queue (dispatched strictly after Firestore save succeeds)
+  const pendingNtfyIntentsRef = useRef<
+    Array<{ intent: NtfyPendingIntent; isParentUnlocked: boolean }>
+  >([]);
+  const notifiedTaskStartKeysRef = useRef<Set<string>>(new Set());
+
+  const handleQueueNtfyIntent = (intent: NtfyPendingIntent) => {
+    pendingNtfyIntentsRef.current.push({
+      intent,
+      isParentUnlocked: viewRole === 'coach',
+    });
+  };
+
+  const handleImmediateNtfyIntent = (intent: NtfyPendingIntent) => {
+    void dispatchNtfyIntent(intent, data, viewRole === 'coach');
+  };
 
   const effectiveTheme = deviceUiPrefs.customThemeEnabled
     ? ('custom' as const)
@@ -479,6 +543,10 @@ export default function App() {
   useEffect(() => {
     if (appMode === 'local') {
       storageService.save(data);
+      const queuedLocal = pendingNtfyIntentsRef.current.splice(0);
+      for (const item of queuedLocal) {
+        void dispatchNtfyIntent(item.intent, data, item.isParentUnlocked);
+      }
       return;
     }
 
@@ -491,6 +559,7 @@ export default function App() {
       lastSyncedJsonRef.current = currentJson;
       const forceReplace = pendingForceReplaceRef.current;
       pendingForceReplaceRef.current = false;
+      const queuedForCommit = pendingNtfyIntentsRef.current.splice(0);
 
       cloudStorageService
         .save(data, { forceReplace })
@@ -504,6 +573,10 @@ export default function App() {
             }
             return committed;
           });
+          // Send ntfy notifications strictly AFTER Firestore save succeeds
+          for (const item of queuedForCommit) {
+            void dispatchNtfyIntent(item.intent, committed, item.isParentUnlocked);
+          }
         })
         .catch((err) => {
           const code = (err as { code?: string })?.code;
@@ -1200,6 +1273,7 @@ export default function App() {
               personalization={personalization}
               onStartTaskTimer={handleStartTaskTimer}
               onCompleteTaskDirect={handleCompleteTaskFromTimer}
+              onNotifyNtfy={handleQueueNtfyIntent}
             />
           )}
           {activeTab === 'study-log' && (
@@ -1217,6 +1291,7 @@ export default function App() {
               transferredDuration={transferredTimerDuration}
               focusReadingArchiveNonce={readingArchiveNonce}
               onCelebrate={handleCelebrate}
+              onNotifyNtfy={handleQueueNtfyIntent}
             />
           )}
           {activeTab === 'planner' && (
@@ -1239,6 +1314,7 @@ export default function App() {
               onOpenMockExamEntry={handleOpenMockExamEntry}
               onStartTaskTimer={handleStartTaskTimer}
               onCompleteTaskDirect={handleCompleteTaskFromTimer}
+              onNotifyNtfy={handleQueueNtfyIntent}
             />
           )}
           {activeTab === 'question-banks' && (
@@ -1250,6 +1326,7 @@ export default function App() {
               onNavigate={setActiveTab}
               onCelebrate={handleCelebrate}
               onExportJSON={handleExportJSON}
+              onNotifyNtfy={handleQueueNtfyIntent}
             />
           )}
           {activeTab === 'written-exams' && (
@@ -1269,6 +1346,7 @@ export default function App() {
               focusExamId={focusMockExamId}
               focusExamNonce={focusMockExamNonce}
               onCelebrate={handleCelebrate}
+              onNotifyNtfy={handleQueueNtfyIntent}
             />
           )}
           {activeTab === 'arsenal' && (
@@ -1277,6 +1355,7 @@ export default function App() {
               onUpdateData={handleUpdateData}
               onCelebrate={handleCelebrate}
               soundEnabled={personalization.soundEnabled}
+              onNotifyImmediate={handleImmediateNtfyIntent}
             />
           )}
           {activeTab === 'ai-coach' && (

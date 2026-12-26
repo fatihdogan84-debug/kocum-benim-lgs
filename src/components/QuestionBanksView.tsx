@@ -88,6 +88,8 @@ import {
   getWeekDaysForDate,
   SUBJECTS,
 } from '../utils/calculations';
+import { resolvePlannerTaskDateISO } from '../utils/calculations';
+import { getTodayPlannedTasksStatus, NtfyPendingIntent } from '../utils/ntfyService';
 import { buildBookTimeMetricsMap } from '../services/questionBankAnalytics';
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import { QuestionBankImportModal } from './QuestionBankImportModal';
@@ -102,6 +104,7 @@ interface QuestionBanksViewProps {
   onNavigate?: (tab: NavTab) => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
   onExportJSON?: () => void;
+  onNotifyNtfy?: (intent: NtfyPendingIntent) => void;
 }
 
 type DayStripRangeMode = 'rolling7' | 'currentWeek';
@@ -135,6 +138,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
   onNavigate,
   onCelebrate,
   onExportJSON,
+  onNotifyNtfy,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -793,6 +797,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
 
   const handleConfirmSolve = (testId: string, entry: QuestionBankProgressEntry) => {
     const meta = testLookup.get(testId);
+    const prevStatus = data.questionBankProgress?.[testId]?.s;
+    const isNewlySolved = entry.s === 'solved' && prevStatus !== 'solved';
+
     if (!meta) {
       onUpdateData((prev) => ({
         ...prev,
@@ -806,6 +813,27 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       }
       return;
     }
+
+    if (isNewlySolved) {
+      const todayStatusBefore = getTodayPlannedTasksStatus(data);
+      const linkedTask = data.plannerTasks.find((t) => t.sourceTestId === testId);
+      const taskDateISO = linkedTask
+        ? resolvePlannerTaskDateISO(linkedTask, todayISO)
+        : entry.cd || todayISO;
+      onNotifyNtfy?.({
+        type: 'planned_task_completed',
+        subject: meta.book.lesson,
+        taskTitle: `${meta.book.name} · ${meta.test.name}`,
+        durationMinutes: entry.dur || 0,
+        correct: entry.c,
+        wrong: entry.w,
+        blank: entry.b,
+        isNonQuestion: false,
+        taskDateISO,
+        wasTodayAllDoneBefore: todayStatusBefore.allDone,
+      });
+    }
+
     onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
     if (entry.s === 'solved') {
       onCelebrate?.('Test çözüldü!', `${meta.book.lesson} · ${meta.test.name}`);

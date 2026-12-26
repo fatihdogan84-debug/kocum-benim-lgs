@@ -69,6 +69,8 @@ import {
   WrongReviewQuickModal,
   WrongReviewQuickPrefill,
 } from './WrongReviewQuickModal';
+import { resolvePlannerTaskDateISO } from '../utils/calculations';
+import { getTodayPlannedTasksStatus, NtfyPendingIntent } from '../utils/ntfyService';
 
 interface MockExamsViewProps {
   data: AppData;
@@ -78,6 +80,7 @@ interface MockExamsViewProps {
   focusExamId?: string | null;
   focusExamNonce?: number;
   onCelebrate?: (message: string, subtitle?: string) => void;
+  onNotifyNtfy?: (intent: NtfyPendingIntent) => void;
 }
 
 type ChartExamTypeFilter = 'standard_lgs' | 'branch_custom' | 'all';
@@ -134,6 +137,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
   focusExamId,
   focusExamNonce,
   onCelebrate,
+  onNotifyNtfy,
 }) => {
   const isCoach = data.role === 'coach';
   const [showAddForm, setShowAddForm] = useState(false);
@@ -1013,6 +1017,25 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
         mockExams: prev.mockExams.map((m) => (m.id === editingMockId ? payload : m)),
       }));
     } else {
+      const todayStatusBefore = getTodayPlannedTasksStatus(data);
+      const linkedTask = completedTaskId
+        ? data.plannerTasks.find((t) => t.id === completedTaskId)
+        : undefined;
+      const completedTaskDateISO = linkedTask
+        ? resolvePlannerTaskDateISO(linkedTask, todayISO)
+        : undefined;
+
+      onNotifyNtfy?.({
+        type: 'mock_exam_saved',
+        examType: payload.examType,
+        name: payload.name,
+        totalNet: savedSummary.totalNet,
+        successPct: savedSummary.successPct,
+        durationMinutes: resolvedDur,
+        completedTaskDateISO,
+        wasTodayAllDoneBefore: todayStatusBefore.allDone,
+      });
+
       // Single atomic _rev + runTransaction update: save MockExam and (if linked) complete PlannerTask
       onUpdateData((prev) => ({
         ...prev,

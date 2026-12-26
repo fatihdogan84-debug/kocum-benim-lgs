@@ -41,12 +41,14 @@ import {
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import { playSuccessDing } from '../utils/personalization';
 import { aiService } from '../services/aiService';
+import { NtfyPendingIntent } from '../utils/ntfyService';
 
 interface ArsenalViewProps {
   data: AppData;
   onUpdateData: (updater: (prev: AppData) => AppData) => void;
   onCelebrate?: (message: string, subtitle?: string) => void;
   soundEnabled?: boolean;
+  onNotifyImmediate?: (intent: NtfyPendingIntent) => void;
 }
 
 type ArsenalViewMode = 'cards' | 'list';
@@ -147,6 +149,7 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
   onUpdateData,
   onCelebrate,
   soundEnabled = false,
+  onNotifyImmediate,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -688,6 +691,11 @@ export const ArsenalView: React.FC<ArsenalViewProps> = ({
     if (quizIndex + 1 >= quizQuestions.length) {
       setQuizFinished(true);
       const correctCount = quizAnswers.filter((a) => a.isCorrect).length;
+      onNotifyImmediate?.({
+        type: 'mini_quiz_completed',
+        correctCount,
+        totalQuestions: quizQuestions.length,
+      });
       if (correctCount >= 4 && onCelebrate) {
         onCelebrate(
           `Harika! ${correctCount} / ${quizQuestions.length} doğru yaptın!`,

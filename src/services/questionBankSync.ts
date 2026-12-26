@@ -24,6 +24,7 @@ import {
   getTodayISO,
   getWeekStartISO,
   resolvePlannerTaskDateISO,
+  toIstanbulDateKey,
 } from '../utils/calculations';
 
 export interface QuestionBankTestMeta {
@@ -586,7 +587,7 @@ export function syncSolveTestInAppData(
   const { book, unitName, test } = meta;
   const now = Date.now();
   const nowISO = new Date().toISOString();
-  const completedDate = entry.cd || getTodayISO();
+  const completedDate = toIstanbulDateKey(entry.cd) || getTodayISO();
 
   const stampedEntry: QuestionBankProgressEntry = {
     ...entry,
@@ -900,7 +901,7 @@ export function syncCompleteTaskWithResultInAppData(
   prev: AppData,
   params: CompleteTaskWithResultParams
 ): AppData {
-  const completedDate = params.completedDate || getTodayISO();
+  const completedDate = toIstanbulDateKey(params.completedDate) || getTodayISO();
   const safeDuration = Math.max(1, Math.round(params.durationMinutes));
   const now = Date.now();
   const nowISO = new Date().toISOString();

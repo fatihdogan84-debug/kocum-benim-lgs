@@ -62,6 +62,7 @@ import {
   STANDARD_LGS_TOTAL_MINUTES,
   STANDARD_LGS_TOTAL_QUESTIONS,
   STANDARD_LGS_VERBAL_MINUTES,
+  toIstanbulDateKey,
 } from '../utils/calculations';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -1025,7 +1026,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                       ...t,
                       completed: true,
                       linkedExamId: payload.id,
-                      completedAt: todayISO,
+                      completedAt: toIstanbulDateKey(payload.date) || todayISO,
                       completedDurationMinutes: resolvedDur ?? t.completedDurationMinutes,
                       completedCorrect: savedSummary.totalCorrect,
                       completedWrong: savedSummary.totalWrong,

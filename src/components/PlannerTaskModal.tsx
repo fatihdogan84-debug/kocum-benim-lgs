@@ -950,6 +950,14 @@ export const PlannerTaskModal: React.FC<PlannerTaskModalProps> = ({
                       <div className="text-xs opacity-90">
                         {activeDayLoadInfo.projectedDensity.feedbackText}
                       </div>
+                      {Math.round(activeDayLoadInfo.baseLoad.completedMinutes) > 0 && (
+                        <div className="text-[11px] font-mono tabular-nums opacity-95">
+                          Mevcut gün yükü: ✓ {Math.round(activeDayLoadInfo.baseLoad.completedMinutes)} dk bitti
+                          {Math.round(activeDayLoadInfo.baseLoad.pendingMinutes) > 0
+                            ? ` + ${Math.round(activeDayLoadInfo.baseLoad.pendingMinutes)} dk bekliyor`
+                            : ''}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}

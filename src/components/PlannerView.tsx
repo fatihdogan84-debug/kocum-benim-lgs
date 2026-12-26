@@ -1972,12 +1972,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               const cellStyle = cellLoad
                 ? getDensityVisualStyle(cellLoad.densityLevel, data.settings.theme)
                 : null;
-              const cellBarPct =
-                !cellLoad
-                  ? 0
-                  : cellLoad.utilizationPct === null
-                    ? 100
-                    : Math.min(100, Math.max(0, Math.round(cellLoad.utilizationPct)));
               const overrideShortTag = cellLoad?.overrideTag
                 ? getDailyFreeTimeTagLabel(cellLoad.overrideTag, true)
                 : '';
@@ -2074,14 +2068,25 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           {cellLoad.densityLabel}
                         </span>
                       </div>
-                      <div className="h-1 w-full rounded-full bg-surface-muted overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${cellBarPct}%`,
-                            backgroundColor: cellStyle.bar,
-                          }}
-                        />
+                      <div className="flex h-1 w-full rounded-full bg-surface-muted overflow-hidden">
+                        {cellLoad.completedPctOfFree > 0 && (
+                          <div
+                            className="h-full"
+                            style={{
+                              width: `${cellLoad.completedPctOfFree}%`,
+                              backgroundColor: 'var(--success)',
+                            }}
+                          />
+                        )}
+                        {cellLoad.pendingPctOfFree > 0 && (
+                          <div
+                            className="h-full"
+                            style={{
+                              width: `${cellLoad.pendingPctOfFree}%`,
+                              backgroundColor: cellStyle.bar,
+                            }}
+                          />
+                        )}
                       </div>
                     </div>
                   )}
@@ -2177,12 +2182,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   const densityStyle = load
                     ? getDensityVisualStyle(load.densityLevel, data.settings.theme)
                     : getDensityVisualStyle('empty', data.settings.theme);
-                  const densityBarPct =
-                    !load
-                      ? 0
-                      : load.utilizationPct === null
-                        ? 100
-                        : Math.min(100, Math.max(0, Math.round(load.utilizationPct)));
                   const isOverflowDensity =
                     load?.densityLevel === 'exceeded' || load?.densityLevel === 'rest_load';
                   const overrideTagShort = load?.overrideTag
@@ -2341,25 +2340,60 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                 </span>
                               </div>
 
+                              {/* Two-segment progress bar: completed (green) + pending (density accent) */}
                               <div
-                                className={`h-1.5 w-full rounded-full bg-surface overflow-hidden ${
+                                className={`flex h-1.5 w-full rounded-full bg-surface overflow-hidden ${
                                   isOverflowDensity ? 'ring-1 ring-rose-500/60' : ''
                                 }`}
                               >
-                                <div
-                                  className="h-full rounded-full transition-all duration-200"
-                                  style={{
-                                    width: `${densityBarPct}%`,
-                                    backgroundColor: densityStyle.bar,
-                                  }}
-                                />
+                                {load.completedPctOfFree > 0 && (
+                                  <div
+                                    className="h-full transition-all duration-200"
+                                    style={{
+                                      width: `${load.completedPctOfFree}%`,
+                                      backgroundColor: 'var(--success)',
+                                    }}
+                                  />
+                                )}
+                                {load.pendingPctOfFree > 0 && (
+                                  <div
+                                    className="h-full transition-all duration-200"
+                                    style={{
+                                      width: `${load.pendingPctOfFree}%`,
+                                      backgroundColor: densityStyle.bar,
+                                    }}
+                                  />
+                                )}
                               </div>
 
                               <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-secondary leading-tight">
-                                <span className="truncate">
+                                <span className="truncate font-semibold text-primary">
                                   {Math.round(load.totalPlannedMinutes)} / {load.freeTimeMinutes} dk
                                 </span>
                               </div>
+
+                              {(Math.round(load.completedMinutes) > 0 ||
+                                Math.round(load.pendingMinutes) > 0) && (
+                                <div className="text-[9.5px] font-mono tabular-nums leading-tight truncate">
+                                  {Math.round(load.completedMinutes) > 0 && (
+                                    <span
+                                      className="font-semibold"
+                                      style={{ color: 'var(--success)' }}
+                                    >
+                                      ✓ {Math.round(load.completedMinutes)} dk bitti
+                                    </span>
+                                  )}
+                                  {Math.round(load.completedMinutes) > 0 &&
+                                    Math.round(load.pendingMinutes) > 0 && (
+                                      <span className="text-muted"> · </span>
+                                    )}
+                                  {Math.round(load.pendingMinutes) > 0 && (
+                                    <span className="text-secondary">
+                                      +{Math.round(load.pendingMinutes)} dk
+                                    </span>
+                                  )}
+                                </div>
+                              )}
 
                               <div className="text-[10px] font-mono tabular-nums text-muted leading-tight truncate">
                                 {load.remainingFreeMinutes >= 0
@@ -2905,11 +2939,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               const dStyle = load
                 ? getDensityVisualStyle(load.densityLevel, data.settings.theme)
                 : null;
-              const dBarPct = !load
-                ? 0
-                : load.utilizationPct === null
-                  ? 100
-                  : Math.min(100, Math.max(0, Math.round(load.utilizationPct)));
               const tagLabel = load?.overrideTag
                 ? getDailyFreeTimeTagLabel(load.overrideTag, false)
                 : '';
@@ -3019,15 +3048,48 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
-                        <div
-                          className="h-full rounded-full transition-all duration-200"
-                          style={{
-                            width: `${dBarPct}%`,
-                            backgroundColor: dStyle.bar,
-                          }}
-                        />
+                      {/* Two-segment progress bar: completed (green) + pending (density accent) */}
+                      <div className="flex h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
+                        {load.completedPctOfFree > 0 && (
+                          <div
+                            className="h-full transition-all duration-200"
+                            style={{
+                              width: `${load.completedPctOfFree}%`,
+                              backgroundColor: 'var(--success)',
+                            }}
+                          />
+                        )}
+                        {load.pendingPctOfFree > 0 && (
+                          <div
+                            className="h-full transition-all duration-200"
+                            style={{
+                              width: `${load.pendingPctOfFree}%`,
+                              backgroundColor: dStyle.bar,
+                            }}
+                          />
+                        )}
                       </div>
+
+                      {(Math.round(load.completedMinutes) > 0 ||
+                        Math.round(load.pendingMinutes) > 0) && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums">
+                          {Math.round(load.completedMinutes) > 0 && (
+                            <span className="font-semibold" style={{ color: 'var(--success)' }}>
+                              ✓ {Math.round(load.completedMinutes)} dk bitti
+                              {load.completedQuestions > 0 ? ` (${load.completedQuestions} soru)` : ''}
+                            </span>
+                          )}
+                          {Math.round(load.pendingMinutes) > 0 && (
+                            <span className="text-secondary">
+                              +{Math.round(load.pendingMinutes)} dk bekliyor
+                              {load.pendingQuestions > 0 ? ` (${load.pendingQuestions} soru)` : ''}
+                            </span>
+                          )}
+                          {load.breakMinutes > 0 && (
+                            <span className="text-muted">+{load.breakMinutes} dk ara</span>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-medium" style={{ color: dStyle.text }}>
@@ -3596,6 +3658,15 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       </span>
                       {load && dStyle && (
                         <span className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-xs">
+                          {Math.round(load.completedMinutes) > 0 && (
+                            <span
+                              className="text-[10px] font-semibold hidden sm:inline"
+                              style={{ color: 'var(--success)' }}
+                              title="Bu gün tamamlanan süre"
+                            >
+                              ✓{Math.round(load.completedMinutes)}
+                            </span>
+                          )}
                           <span className="text-muted">
                             {Math.round(load.totalPlannedMinutes)}/{load.freeTimeMinutes} dk
                           </span>

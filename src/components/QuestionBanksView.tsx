@@ -87,6 +87,7 @@ import {
   getTodayISO,
   getWeekDaysForDate,
   SUBJECTS,
+  toIstanbulDateKey,
 } from '../utils/calculations';
 import { buildBookTimeMetricsMap } from '../services/questionBankAnalytics';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -431,6 +432,9 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
     let remainingQuestions = 0;
     let assignedTodayTests = 0;
     let assignedTodayQuestions = 0;
+    let completedTodayTests = 0;
+    let completedTodayQuestions = 0;
+    const completedTodayTestIds = new Set<string>();
 
     for (const book of activeNonArchivedBooks) {
       for (const unit of book.units) {
@@ -440,18 +444,53 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
           const status = entry?.s || 'unsolved';
           if (status === 'solved_legacy') {
             solvedLegacy++;
-          } else if (status === 'solved') {
+          } else if (status === 'solved' || status === 'review_needed') {
             solvedNew++;
+            if (toIstanbulDateKey(entry?.cd) === todayISO) {
+              completedTodayTestIds.add(test.id);
+              completedTodayTests++;
+              completedTodayQuestions += test.questionCount;
+            }
           } else {
             remainingTests++;
             remainingQuestions += test.questionCount;
           }
-          if (status === 'assigned' && entry?.at === todayISO) {
+          if (
+            (status === 'assigned' || status === 'in_progress') &&
+            toIstanbulDateKey(entry?.at) === todayISO
+          ) {
             assignedTodayTests++;
             assignedTodayQuestions += test.questionCount;
           }
         }
       }
+    }
+
+    // Also catch any completed plannerTask linked via sourceTestId today (excluding solved_legacy & archived)
+    for (const task of data.plannerTasks || []) {
+      if (!task.completed || !task.sourceTestId) continue;
+      if (completedTodayTestIds.has(task.sourceTestId)) continue;
+      const entry = progressMap[task.sourceTestId];
+      if (entry?.s === 'solved_legacy') continue;
+      if (toIstanbulDateKey(task.completedAt) !== todayISO) continue;
+      const meta = testLookup.get(task.sourceTestId);
+      if (meta && archivedSet.has(meta.book.id)) continue;
+      completedTodayTestIds.add(task.sourceTestId);
+      completedTodayTests++;
+      completedTodayQuestions += meta?.test.questionCount || Math.max(0, Number(task.targetQuestions) || 0);
+    }
+
+    // Also catch any StudyLog linked via sourceTestId today (excluding solved_legacy & archived)
+    for (const log of data.studyLogs || []) {
+      if (!log.sourceTestId || completedTodayTestIds.has(log.sourceTestId)) continue;
+      const entry = progressMap[log.sourceTestId];
+      if (entry?.s === 'solved_legacy') continue;
+      if (toIstanbulDateKey(log.date) !== todayISO) continue;
+      const meta = testLookup.get(log.sourceTestId);
+      if (meta && archivedSet.has(meta.book.id)) continue;
+      completedTodayTestIds.add(log.sourceTestId);
+      completedTodayTests++;
+      completedTodayQuestions += meta?.test.questionCount || Math.max(0, Number(log.totalQuestions) || 0);
     }
 
     return {
@@ -463,8 +502,10 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       remainingQuestions,
       assignedTodayTests,
       assignedTodayQuestions,
+      completedTodayTests,
+      completedTodayQuestions,
     };
-  }, [activeNonArchivedBooks, progressMap, todayISO]);
+  }, [activeNonArchivedBooks, progressMap, todayISO, data.plannerTasks, data.studyLogs, testLookup, archivedSet]);
 
   // Day Strip (7 days) with planner + Question Bank load & density color
   const currentWeekDays = useMemo(() => getCurrentWeekDays(todayISO), [todayISO]);
@@ -520,16 +561,26 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
       return {
         ...d,
         isRest: load.isRest,
+        activeItemCount: load.activeItemCount,
+        completedItemCount: load.completedItemCount,
+        pendingItemCount: load.pendingItemCount,
         plannerTaskCount: load.plannerTaskCount,
         plannerMinutes: load.plannerMinutes,
         untimedPlannerTaskCount: load.untimedPlannerTaskCount,
         qbTestCount: load.qbTestCount,
         qbQuestionCount: load.qbQuestionCount,
         qbEstMinutes: load.qbEstMinutes,
+        completedMinutes: load.completedMinutes,
+        pendingMinutes: load.pendingMinutes,
+        completedQuestions: load.completedQuestions,
+        pendingQuestions: load.pendingQuestions,
+        totalQuestions: load.totalQuestions,
         studyMinutes: load.studyMinutes,
         breakMinutes: load.breakMinutes,
         totalPlannedMinutes: load.totalPlannedMinutes,
         totalMinutes: load.totalMinutes,
+        completedPctOfFree: load.completedPctOfFree,
+        pendingPctOfFree: load.pendingPctOfFree,
         capacityLevel: load.capacityLevel,
         capacityLabel: load.capacityLabel,
         freeTimeMinutes: load.freeTimeMinutes,
@@ -2110,11 +2161,19 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
               </div>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-soft text-accent text-xs sm:text-sm font-semibold font-mono tabular-nums shrink-0">
+            <div
+              className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent-soft text-accent text-xs sm:text-sm font-semibold font-mono tabular-nums shrink-0"
+              title="Bugün tamamlanan gerçek soru bankası testleri (Önceden Çözüldü toplu işaretlemeleri hariç)"
+            >
               <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
               <span>
-                Bugün: {kpiStats.assignedTodayTests} test ({kpiStats.assignedTodayQuestions} soru)
+                Bugün: {kpiStats.completedTodayTests} test ({kpiStats.completedTodayQuestions} soru)
               </span>
+              {kpiStats.assignedTodayTests > 0 && (
+                <span className="text-[11px] opacity-85 font-sans font-medium">
+                  · {kpiStats.assignedTodayTests} bekliyor
+                </span>
+              )}
             </div>
           </div>
 
@@ -2244,7 +2303,15 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                   {densityPercentThresholds.busyMaxPct} · Çok Yoğun &gt;%
                   {densityPercentThresholds.busyMaxPct}
                 </span>
-                <span>· Kesikli kenarlık: Mola / Dinlenme</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="inline-block w-2.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: 'var(--success)' }}
+                  />
+                  <span>Tamamlanan</span>
+                  <span>·</span>
+                  <span>Kesikli: Mola</span>
+                </span>
                 <span className="hidden xl:inline opacity-75">
                   (Ref: {capacityThresholds.rahatMaxMin}/{capacityThresholds.dengeliMaxMin} dk)
                 </span>
@@ -2254,10 +2321,8 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                 {dayStripCards.map((card) => {
                   const selected = card.dateISO === selectedTargetDate;
                   const dStyle = getDensityVisualStyle(card.densityLevel, data.settings.theme);
-                  const dBarPct =
-                    card.utilizationPct === null
-                      ? 100
-                      : Math.min(100, Math.max(0, Math.round(card.utilizationPct)));
+                  const completedMinRounded = Math.round(card.completedMinutes);
+                  const pendingMinRounded = Math.round(card.pendingMinutes);
                   const tagShort = card.overrideTag
                     ? getDailyFreeTimeTagLabel(card.overrideTag, true)
                     : '';
@@ -2267,7 +2332,7 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                       type="button"
                       onClick={() => setSelectedTargetDate(card.dateISO)}
                       title={card.feedbackText}
-                      className={`min-h-[86px] rounded-xl border p-2 text-left transition-all flex flex-col justify-between gap-1 ${
+                      className={`min-h-[96px] rounded-xl border p-2 text-left transition-all flex flex-col justify-between gap-1 ${
                         card.isRest ? 'border-dashed' : ''
                       } ${selected ? 'ring-2 ring-[var(--accent)] shadow-xs' : 'hover:opacity-95'}`}
                       style={{
@@ -2300,19 +2365,31 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="h-1.5 w-full rounded-full bg-surface/80 overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${dBarPct}%`,
-                            backgroundColor: dStyle.bar,
-                          }}
-                        />
+                      {/* Two-segment progress bar: completed (green) + pending (density accent) */}
+                      <div className="flex h-1.5 w-full rounded-full bg-surface/80 overflow-hidden">
+                        {card.completedPctOfFree > 0 && (
+                          <div
+                            className="h-full transition-all"
+                            style={{
+                              width: `${card.completedPctOfFree}%`,
+                              backgroundColor: 'var(--success)',
+                            }}
+                          />
+                        )}
+                        {card.pendingPctOfFree > 0 && (
+                          <div
+                            className="h-full transition-all"
+                            style={{
+                              width: `${card.pendingPctOfFree}%`,
+                              backgroundColor: dStyle.bar,
+                            }}
+                          />
+                        )}
                       </div>
 
                       <div className="text-[10px] font-mono tabular-nums text-secondary leading-tight space-y-0.5">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="truncate">
+                          <span className="truncate font-semibold text-primary">
                             {Math.round(card.totalPlannedMinutes)}/{card.freeTimeMinutes} dk
                           </span>
                           {card.isOverride && (
@@ -2324,11 +2401,28 @@ export const QuestionBanksView: React.FC<QuestionBanksViewProps> = ({
                             <Coffee className="w-2.5 h-2.5 text-accent shrink-0" />
                           )}
                         </div>
+                        {(completedMinRounded > 0 || pendingMinRounded > 0) && (
+                          <div className="text-[9.5px] leading-tight truncate">
+                            {completedMinRounded > 0 && (
+                              <span className="font-semibold" style={{ color: 'var(--success)' }}>
+                                ✓ {completedMinRounded} dk bitti
+                              </span>
+                            )}
+                            {completedMinRounded > 0 && pendingMinRounded > 0 && (
+                              <span className="text-muted"> · </span>
+                            )}
+                            {pendingMinRounded > 0 && (
+                              <span className="text-secondary">
+                                +{pendingMinRounded} dk bekliyor
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <div className="text-[10px] text-muted truncate">
-                          {card.qbQuestionCount > 0
-                            ? `${card.qbQuestionCount} soru`
+                          {card.totalQuestions > 0
+                            ? `${card.totalQuestions} soru`
                             : '0 soru'}
-                          {card.plannerTaskCount > 0 ? ` · ${card.plannerTaskCount} görev` : ''}
+                          {card.activeItemCount > 0 ? ` · ${card.activeItemCount} kayıt` : ''}
                           {card.breakMinutes > 0 ? ` · +${card.breakMinutes} ara` : ''}
                         </div>
                       </div>

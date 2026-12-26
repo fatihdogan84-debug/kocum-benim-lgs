@@ -1135,10 +1135,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Today's Free-Time & Percentage Density Strip (Visible in BOTH Student & Coach modes; read-only in Student mode) */}
       {(() => {
         const todayStyle = getDensityVisualStyle(todayLoad.densityLevel, data.settings.theme);
-        const todayBarPct =
-          todayLoad.utilizationPct === null
-            ? 100
-            : Math.min(100, Math.max(0, Math.round(todayLoad.utilizationPct)));
+        const completedMinRounded = Math.round(todayLoad.completedMinutes);
+        const pendingMinRounded = Math.round(todayLoad.pendingMinutes);
         const todayTagLabel = todayLoad.overrideTag
           ? getDailyFreeTimeTagLabel(todayLoad.overrideTag, false)
           : '';
@@ -1174,7 +1172,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-mono tabular-nums">
                 <span className="text-primary font-semibold">
-                  Planlı: {Math.round(todayLoad.totalPlannedMinutes)} dk /{' '}
+                  Doluluk: {Math.round(todayLoad.totalPlannedMinutes)} dk /{' '}
                   {todayLoad.freeTimeMinutes === 0
                     ? '0 dk (Mola)'
                     : formatMinutesReadable(todayLoad.freeTimeMinutes)}
@@ -1191,23 +1189,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            <div className="h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${todayBarPct}%`,
-                  backgroundColor: todayStyle.bar,
-                }}
-              />
+            {/* Two-segment progress bar: completed (green) + pending (density accent) */}
+            <div className="flex h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
+              {todayLoad.completedPctOfFree > 0 && (
+                <div
+                  className="h-full transition-all duration-300"
+                  style={{
+                    width: `${todayLoad.completedPctOfFree}%`,
+                    backgroundColor: 'var(--success)',
+                  }}
+                />
+              )}
+              {todayLoad.pendingPctOfFree > 0 && (
+                <div
+                  className="h-full transition-all duration-300"
+                  style={{
+                    width: `${todayLoad.pendingPctOfFree}%`,
+                    backgroundColor: todayStyle.bar,
+                  }}
+                />
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
               <span className="font-medium" style={{ color: todayStyle.text }}>
                 {todayLoad.feedbackText}
               </span>
-              {todayLoad.breakMinutes > 0 && (
-                <span className="text-xs font-mono tabular-nums text-secondary">
-                  ({Math.round(todayLoad.studyMinutes)} dk çalışma + {todayLoad.breakMinutes} dk ara)
+              {(completedMinRounded > 0 || pendingMinRounded > 0 || todayLoad.breakMinutes > 0) && (
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums text-secondary">
+                  {completedMinRounded > 0 && (
+                    <span className="font-semibold" style={{ color: 'var(--success)' }}>
+                      ✓ {completedMinRounded} dk bitti
+                    </span>
+                  )}
+                  {pendingMinRounded > 0 && (
+                    <span>
+                      {completedMinRounded > 0 ? '+ ' : ''}
+                      {pendingMinRounded} dk bekliyor
+                    </span>
+                  )}
+                  {todayLoad.breakMinutes > 0 && (
+                    <span className="text-muted">(+{todayLoad.breakMinutes} dk ara)</span>
+                  )}
                 </span>
               )}
             </div>

@@ -352,6 +352,101 @@ export function getTodayISO(): string {
   return istanbulIsoFormatter.format(new Date());
 }
 
+/**
+ * Normalizes any date representation (YYYY-MM-DD, ISO timestamp with Z/offset,
+ * DD.MM.YYYY, Date instance, epoch ms, or Firestore Timestamp) into an exact
+ * `Europe/Istanbul` YYYY-MM-DD key without UTC day-shift drift.
+ */
+export function toIstanbulDateKey(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null;
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+
+    // 1) Pure YYYY-MM-DD (already a calendar date — validate and preserve as-is)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const parts = parseIsoParts(trimmed);
+      if (!parts) return null;
+      const [y, m, d] = parts;
+      const check = new Date(Date.UTC(y, m - 1, d));
+      if (
+        check.getUTCFullYear() !== y ||
+        check.getUTCMonth() + 1 !== m ||
+        check.getUTCDate() !== d
+      ) {
+        return null;
+      }
+      return trimmed;
+    }
+
+    // 2) Turkish DD.MM.YYYY
+    const trMatch = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(trimmed);
+    if (trMatch) {
+      const d = Number(trMatch[1]);
+      const m = Number(trMatch[2]);
+      const y = Number(trMatch[3]);
+      if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+      const check = new Date(Date.UTC(y, m - 1, d));
+      if (
+        check.getUTCFullYear() !== y ||
+        check.getUTCMonth() + 1 !== m ||
+        check.getUTCDate() !== d
+      ) {
+        return null;
+      }
+      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+
+    // 3) ISO timestamp / full date-time string -> convert in Europe/Istanbul
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return istanbulIsoFormatter.format(parsed);
+    }
+    return null;
+  }
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return istanbulIsoFormatter.format(value);
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const dt = new Date(value);
+    if (Number.isNaN(dt.getTime())) return null;
+    return istanbulIsoFormatter.format(dt);
+  }
+
+  if (typeof value === 'object') {
+    const maybeTs = value as {
+      toDate?: () => unknown;
+      seconds?: unknown;
+      nanoseconds?: unknown;
+    };
+    if (typeof maybeTs.toDate === 'function') {
+      try {
+        const dt = maybeTs.toDate();
+        if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+          return istanbulIsoFormatter.format(dt);
+        }
+      } catch {
+        return null;
+      }
+    }
+    if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds)) {
+      const ns = typeof maybeTs.nanoseconds === 'number' && Number.isFinite(maybeTs.nanoseconds)
+        ? maybeTs.nanoseconds
+        : 0;
+      const dt = new Date(maybeTs.seconds * 1000 + Math.floor(ns / 1_000_000));
+      if (!Number.isNaN(dt.getTime())) {
+        return istanbulIsoFormatter.format(dt);
+      }
+    }
+  }
+
+  return null;
+}
+
 export function addDaysISO(baseISO: string, offsetDays: number): string {
   const parts = parseIsoParts(baseISO);
   if (!parts) return getTodayISO();
@@ -1761,17 +1856,27 @@ export interface DayLoadTestMeta {
 export interface DayLoadSummary {
   dateISO: string;
   dayKey: DayOfWeekKey;
-  activeTaskCount: number; // Total active (uncompleted) planned tasks: plannerTaskCount + qbTestCount
+  activeTaskCount: number; // Total active items for the day (completed + pending, deduplicated)
+  activeItemCount: number; // Alias of activeTaskCount (completedItemCount + pendingItemCount)
+  completedItemCount: number; // Completed tasks + solved QB tests + independent study/reading/mock logs
+  pendingItemCount: number; // Uncompleted planned items (plannerTaskCount + qbTestCount)
   plannerTaskCount: number; // Non-QB uncompleted planner tasks
   plannerMinutes: number; // Non-QB uncompleted planner tasks minutes (zero double-counting)
   untimedPlannerTaskCount: number; // Manual non-QB uncompleted tasks with no/0 estimatedMinutes
-  qbTestCount: number; // Assigned Question Bank tests only (s === 'assigned')
-  qbQuestionCount: number;
-  qbEstMinutes: number;
-  studyMinutes: number; // Pure planned study duration (plannerMinutes + qbEstMinutes)
-  breakMinutes: number; // Inter-task breaks: activeTaskCount > 1 ? (activeTaskCount - 1) * 10 : 0
-  totalPlannedMinutes: number; // studyMinutes + breakMinutes
+  qbTestCount: number; // Assigned Question Bank tests (pending: s === 'assigned' | 'in_progress')
+  qbQuestionCount: number; // Pending QB test questions
+  qbEstMinutes: number; // Pending QB test estimated minutes
+  completedMinutes: number; // Actual (or fallback estimated) minutes completed on this day
+  pendingMinutes: number; // Estimated minutes of uncompleted planned tasks on this day
+  completedQuestions: number; // Questions completed on this day (tasks + solved QB + independent logs/mocks)
+  pendingQuestions: number; // Questions in pending planned items on this day
+  totalQuestions: number; // completedQuestions + pendingQuestions
+  studyMinutes: number; // Pure study/work duration (completedMinutes + pendingMinutes, excluding breaks)
+  breakMinutes: number; // Inter-task breaks: activeItemCount > 1 ? (activeItemCount - 1) * 10 : 0
+  totalPlannedMinutes: number; // completedMinutes + pendingMinutes + breakMinutes
   totalMinutes: number; // Backward-compatible alias equal to totalPlannedMinutes
+  completedPctOfFree: number; // Completed segment width (0–100) for two-segment progress bar
+  pendingPctOfFree: number; // Pending segment width (0–100, completedPctOfFree + pendingPctOfFree <= 100)
   isRest: boolean; // Mola (Hafif Gün) flag — does not hide actual load
   capacityLevel: DayCapacityLevel;
   capacityLabel: 'Rahat' | 'Dengeli' | 'Yoğun';
@@ -2294,11 +2399,46 @@ export function getDayCapacityLevel(
   return { level: 'yogun', label: 'Yoğun', thresholds };
 }
 
+function resolveMockExamDurationMinutes(exam: MockExam): number {
+  if (typeof exam.durationMinutes === 'number' && Number.isFinite(exam.durationMinutes) && exam.durationMinutes > 0) {
+    return Math.round(exam.durationMinutes);
+  }
+  if (
+    typeof exam.totalDurationMinutes === 'number' &&
+    Number.isFinite(exam.totalDurationMinutes) &&
+    exam.totalDurationMinutes > 0
+  ) {
+    return Math.round(exam.totalDurationMinutes);
+  }
+  const sessionSum =
+    (typeof exam.verbalDurationMinutes === 'number' && exam.verbalDurationMinutes > 0
+      ? exam.verbalDurationMinutes
+      : 0) +
+    (typeof exam.numericalDurationMinutes === 'number' && exam.numericalDurationMinutes > 0
+      ? exam.numericalDurationMinutes
+      : 0);
+  if (sessionSum > 0) return Math.round(sessionSum);
+
+  const branchSum = (exam.branches || []).reduce(
+    (sum, b) =>
+      sum +
+      (typeof b.durationMinutes === 'number' && Number.isFinite(b.durationMinutes) && b.durationMinutes > 0
+        ? b.durationMinutes
+        : 0),
+    0
+  );
+  return branchSum > 0 ? Math.round(branchSum) : 0;
+}
+
 /**
- * Single-source daily load summary used by Target Day Picker, Smart Reschedule, and future AI suggestions.
- * - Counts ONLY s === 'assigned' (non-archived) Question Bank tests and uncompleted (completed === false) tasks.
- * - Prevents double-counting any task whose sourceTestId is already counted via questionBankProgress.
- * - Tracks untimed manual tasks (estimatedMinutes <= 0 / missing) without inventing fake minutes.
+ * Single-source daily load summary used by Target Day Picker, Weekly/Daily/Monthly Planner,
+ * Dashboard, Smart Reschedule, and AI Planner.
+ * - Counts BOTH pending planned tasks AND completed tasks/tests/independent studies on `dateISO`
+ *   so completing work never drops a day back to 0 dk / %0 Boş.
+ * - Strictly deduplicates across `plannerTasks`, `questionBankProgress` (`sourceTestId`),
+ *   `studyLogs` (`sourceTaskId` / `sourceTestId`), `readingLogs`, and `mockExams` (`linkedExamId`).
+ * - Excludes `'solved_legacy'` ("Önceden Çözüldü") bulk marks completely.
+ * - Never double-counts tasks assigned to Day A and completed on Day B (counted ONLY on Day B).
  */
 export function getDayLoadSummary(
   data: AppData,
@@ -2311,7 +2451,8 @@ export function getDayLoadSummary(
     todayISO?: string;
   }
 ): DayLoadSummary {
-  const todayISO = options?.todayISO || getTodayISO();
+  const targetISO = toIstanbulDateKey(dateISO) || dateISO;
+  const todayISO = toIstanbulDateKey(options?.todayISO) || getTodayISO();
   const currentWeekDateSet =
     options?.currentWeekDateSet ||
     new Set(getCurrentWeekDays(todayISO).map((d) => d.dateISO));
@@ -2319,25 +2460,70 @@ export function getDayLoadSummary(
   const testLookup = options?.testLookup;
   const excludeTestId = options?.excludeTestId;
 
-  const dayKey = getDayOfWeekKey(dateISO);
-  const isRest = isDateMarkedRest(data, dateISO, dayKey, currentWeekDateSet);
+  const dayKey = getDayOfWeekKey(targetISO);
   const progressMap = data.questionBankProgress || {};
 
-  // 1) Collect assigned Question Bank tests (s === 'assigned' only)
+  // Fast lookups for linked studyLogs & mockExams (zero double-counting)
+  const studyLogs = data.studyLogs || [];
+  const studyLogByTaskIdOnDay = new Map<string, StudyLog>();
+  const studyLogByTestIdOnDay = new Map<string, StudyLog>();
+  const studyLogByTaskIdAny = new Map<string, StudyLog>();
+  const studyLogByTestIdAny = new Map<string, StudyLog>();
+
+  for (const log of studyLogs) {
+    const logDateKey = toIstanbulDateKey(log.date);
+    if (log.sourceTaskId) {
+      if (!studyLogByTaskIdAny.has(log.sourceTaskId)) {
+        studyLogByTaskIdAny.set(log.sourceTaskId, log);
+      }
+      if (logDateKey === targetISO) {
+        studyLogByTaskIdOnDay.set(log.sourceTaskId, log);
+      }
+    }
+    if (log.sourceTestId) {
+      if (!studyLogByTestIdAny.has(log.sourceTestId)) {
+        studyLogByTestIdAny.set(log.sourceTestId, log);
+      }
+      if (logDateKey === targetISO) {
+        studyLogByTestIdOnDay.set(log.sourceTestId, log);
+      }
+    }
+  }
+
+  const mockExamById = new Map<string, MockExam>();
+  for (const exam of data.mockExams || []) {
+    mockExamById.set(exam.id, exam);
+  }
+
+  // Deduplication sets for targetISO
+  const countedTaskIds = new Set<string>();
   const countedSourceTestIds = new Set<string>();
+  const countedMockExamIds = new Set<string>();
+
+  // ---------------------------------------------------------------------------
+  // A) PENDING PLANNED ITEMS (uncompleted tests & tasks assigned to targetISO)
+  // ---------------------------------------------------------------------------
   let qbTestCount = 0;
   let qbQuestionCount = 0;
   let qbEstMinutes = 0;
+  let plannerTaskCount = 0;
+  let plannerMinutes = 0;
+  let untimedPlannerTaskCount = 0;
+  let pendingQuestions = 0;
 
+  // A1) Assigned / in-progress Question Bank tests for targetISO
   for (const [testId, entry] of Object.entries(progressMap)) {
     if (testId === excludeTestId) continue;
-    if (entry.s !== 'assigned' || entry.at !== dateISO) continue;
+    if (entry.s !== 'assigned' && entry.s !== 'in_progress') continue;
+    if (toIstanbulDateKey(entry.at) !== targetISO) continue;
+
     const meta = testLookup?.get(testId);
     if (meta) {
       if (archivedSet.has(meta.book.id)) continue;
       countedSourceTestIds.add(testId);
       qbTestCount += 1;
       qbQuestionCount += meta.test.questionCount;
+      pendingQuestions += meta.test.questionCount;
       const pace = getSubjectTargetPace(meta.book.lesson, data.settings.paceTargets);
       qbEstMinutes += Math.max(0, meta.test.questionCount * pace);
     } else {
@@ -2347,9 +2533,11 @@ export function getDayLoadSummary(
       );
       if (linkedTask) {
         countedSourceTestIds.add(testId);
+        countedTaskIds.add(linkedTask.id);
         qbTestCount += 1;
         const q = linkedTask.targetQuestions || 0;
         qbQuestionCount += q;
+        pendingQuestions += q;
         const pace = getSubjectTargetPace(linkedTask.subject, data.settings.paceTargets);
         qbEstMinutes +=
           typeof linkedTask.estimatedMinutes === 'number' && linkedTask.estimatedMinutes > 0
@@ -2359,38 +2547,234 @@ export function getDayLoadSummary(
     }
   }
 
-  // 2) Collect uncompleted planner tasks for dateISO, strictly skipping already-counted sourceTestId tasks
-  let plannerTaskCount = 0;
-  let plannerMinutes = 0;
-  let untimedPlannerTaskCount = 0;
-
+  // A2) Uncompleted non-pool planner tasks for targetISO (strictly skipping counted sourceTestIds)
   for (const task of data.plannerTasks) {
     if (task.completed) continue;
+    if (task.day === 'pool') continue;
     if (task.sourceTestId && task.sourceTestId === excludeTestId) continue;
+    if (countedTaskIds.has(task.id)) continue;
     if (task.sourceTestId && countedSourceTestIds.has(task.sourceTestId)) {
+      countedTaskIds.add(task.id);
       continue; // CRITICAL: never double-count linked QB task
     }
 
-    const resolvedDate = resolvePlannerTaskDateISO(task, todayISO);
-    const matchesDate = resolvedDate === dateISO;
+    const resolvedDate = toIstanbulDateKey(resolvePlannerTaskDateISO(task, todayISO));
+    if (resolvedDate !== targetISO) continue;
 
-    if (!matchesDate) continue;
+    countedTaskIds.add(task.id);
+    if (task.sourceTestId) countedSourceTestIds.add(task.sourceTestId);
+    if (task.linkedExamId) countedMockExamIds.add(task.linkedExamId);
 
     plannerTaskCount += 1;
+    const q = Math.max(0, Number(task.targetQuestions) || 0);
+    pendingQuestions += q;
     const mins = Math.max(0, Number(task.estimatedMinutes) || 0);
     if (mins > 0) {
       plannerMinutes += mins;
+    } else if (q > 0 && task.sourceTestId) {
+      const pace = getSubjectTargetPace(task.subject, data.settings.paceTargets);
+      plannerMinutes += Math.max(0, q * pace);
     } else if (!task.sourceTestId) {
       // Manual non-QB task without estimatedMinutes: do NOT invent minutes; flag for visibility
       untimedPlannerTaskCount += 1;
     }
   }
 
-  const activeTaskCount = plannerTaskCount + qbTestCount;
-  const studyMinutes = plannerMinutes + qbEstMinutes;
-  const breakMinutes = computeInterTaskBreakMinutes(activeTaskCount);
+  const pendingItemCount = plannerTaskCount + qbTestCount;
+  const pendingMinutes = plannerMinutes + qbEstMinutes;
+
+  // ---------------------------------------------------------------------------
+  // B) COMPLETED ITEMS ON targetISO (tasks + solved QB tests, zero double-count)
+  // ---------------------------------------------------------------------------
+  let completedMinutes = 0;
+  let completedQuestions = 0;
+  let completedItemCount = 0;
+
+  // B1) Completed planner tasks (including tasks taken from pool or assigned to another day and completed on targetISO)
+  for (const task of data.plannerTasks) {
+    if (!task.completed) continue;
+    if (task.sourceTestId && task.sourceTestId === excludeTestId) continue;
+    if (countedTaskIds.has(task.id)) continue;
+
+    const completedDateKey = toIstanbulDateKey(task.completedAt);
+    let matchesTargetDay = false;
+    if (completedDateKey) {
+      // If completedAt exists, count ONLY on the actual completion day (never twice on original assigned day)
+      matchesTargetDay = completedDateKey === targetISO;
+    } else if (task.day !== 'pool') {
+      // Legacy completed task without completedAt -> fall back to its assigned/scheduled date
+      const fallbackDate = toIstanbulDateKey(resolvePlannerTaskDateISO(task, todayISO));
+      matchesTargetDay = fallbackDate === targetISO;
+    }
+
+    if (!matchesTargetDay) continue;
+
+    // Exclude if linked to a solved_legacy test
+    if (task.sourceTestId) {
+      const linkedEntry = progressMap[task.sourceTestId];
+      if (linkedEntry?.s === 'solved_legacy') continue;
+    }
+
+    countedTaskIds.add(task.id);
+    if (task.sourceTestId) countedSourceTestIds.add(task.sourceTestId);
+    if (task.linkedExamId) countedMockExamIds.add(task.linkedExamId);
+
+    const linkedLog =
+      studyLogByTaskIdOnDay.get(task.id) ||
+      (task.sourceTestId ? studyLogByTestIdOnDay.get(task.sourceTestId) : undefined) ||
+      studyLogByTaskIdAny.get(task.id) ||
+      (task.sourceTestId ? studyLogByTestIdAny.get(task.sourceTestId) : undefined);
+    const linkedQbEntry = task.sourceTestId ? progressMap[task.sourceTestId] : undefined;
+    const linkedQbMeta = task.sourceTestId ? testLookup?.get(task.sourceTestId) : undefined;
+    const linkedMock = task.linkedExamId ? mockExamById.get(task.linkedExamId) : undefined;
+
+    // Resolve actual completed duration first, then fallback to estimatedMinutes / questionCount * pace
+    let dur = 0;
+    if (typeof task.completedDurationMinutes === 'number' && task.completedDurationMinutes > 0) {
+      dur = task.completedDurationMinutes;
+    } else if (linkedLog && Number(linkedLog.durationMinutes) > 0) {
+      dur = Number(linkedLog.durationMinutes);
+    } else if (linkedQbEntry && typeof linkedQbEntry.dur === 'number' && linkedQbEntry.dur > 0) {
+      dur = linkedQbEntry.dur;
+    } else if (linkedMock && resolveMockExamDurationMinutes(linkedMock) > 0) {
+      dur = resolveMockExamDurationMinutes(linkedMock);
+    } else if (typeof task.estimatedMinutes === 'number' && task.estimatedMinutes > 0) {
+      dur = task.estimatedMinutes;
+    } else {
+      const estQ =
+        linkedQbMeta?.test.questionCount ||
+        (typeof task.targetQuestions === 'number' ? task.targetQuestions : 0);
+      if (estQ > 0) {
+        const pace = getSubjectTargetPace(
+          linkedQbMeta?.book.lesson || task.subject,
+          data.settings.paceTargets
+        );
+        dur = Math.max(0, estQ * pace);
+      }
+    }
+
+    // Resolve completed question count
+    const recordedScoreQ =
+      (typeof task.completedCorrect === 'number' ? Math.max(0, task.completedCorrect) : 0) +
+      (typeof task.completedWrong === 'number' ? Math.max(0, task.completedWrong) : 0) +
+      (typeof task.completedBlank === 'number' ? Math.max(0, task.completedBlank) : 0);
+    const qbScoreQ = linkedQbEntry
+      ? (typeof linkedQbEntry.c === 'number' ? Math.max(0, linkedQbEntry.c) : 0) +
+        (typeof linkedQbEntry.w === 'number' ? Math.max(0, linkedQbEntry.w) : 0) +
+        (typeof linkedQbEntry.b === 'number' ? Math.max(0, linkedQbEntry.b) : 0)
+      : 0;
+    const mockQ = linkedMock ? calculateMockSummary(linkedMock).totalQuestions : 0;
+
+    const resolvedQ =
+      recordedScoreQ > 0
+        ? recordedScoreQ
+        : linkedLog && Number(linkedLog.totalQuestions) > 0
+          ? Number(linkedLog.totalQuestions)
+          : mockQ > 0
+            ? mockQ
+            : linkedQbMeta?.test.questionCount ||
+              (qbScoreQ > 0 ? qbScoreQ : Math.max(0, Number(task.targetQuestions) || 0));
+
+    completedMinutes += Math.max(0, dur);
+    completedQuestions += Math.max(0, resolvedQ);
+    completedItemCount += 1;
+  }
+
+  // B2) Question Bank tests solved on targetISO WITHOUT an already-counted linked planner task
+  // Strictly excludes 'solved_legacy' ("Önceden Çözüldü") bulk marks!
+  for (const [testId, entry] of Object.entries(progressMap)) {
+    if (testId === excludeTestId) continue;
+    if (countedSourceTestIds.has(testId)) continue;
+    if (entry.s !== 'solved' && entry.s !== 'review_needed') continue;
+    if (toIstanbulDateKey(entry.cd) !== targetISO) continue;
+
+    const meta = testLookup?.get(testId);
+    if (meta && archivedSet.has(meta.book.id)) continue;
+
+    countedSourceTestIds.add(testId);
+
+    const linkedLog = studyLogByTestIdOnDay.get(testId) || studyLogByTestIdAny.get(testId);
+    const entryScoreQ =
+      (typeof entry.c === 'number' ? Math.max(0, entry.c) : 0) +
+      (typeof entry.w === 'number' ? Math.max(0, entry.w) : 0) +
+      (typeof entry.b === 'number' ? Math.max(0, entry.b) : 0);
+    const q =
+      meta?.test.questionCount ||
+      (linkedLog && Number(linkedLog.totalQuestions) > 0 ? Number(linkedLog.totalQuestions) : entryScoreQ);
+
+    let dur = 0;
+    if (typeof entry.dur === 'number' && entry.dur > 0) {
+      dur = entry.dur;
+    } else if (linkedLog && Number(linkedLog.durationMinutes) > 0) {
+      dur = Number(linkedLog.durationMinutes);
+    } else if (q > 0) {
+      const lesson = meta?.book.lesson || linkedLog?.subject || 'Diğer';
+      const pace = getSubjectTargetPace(lesson, data.settings.paceTargets);
+      dur = Math.max(0, q * pace);
+    }
+
+    completedMinutes += Math.max(0, dur);
+    completedQuestions += Math.max(0, q);
+    completedItemCount += 1;
+  }
+
+  // ---------------------------------------------------------------------------
+  // C) INDEPENDENT / OFF-PLAN STUDIES ON targetISO (zero double-counting!)
+  // ---------------------------------------------------------------------------
+  // C1) Independent studyLogs (skip any already linked to counted tasks/tests)
+  for (const log of studyLogs) {
+    if (toIstanbulDateKey(log.date) !== targetISO) continue;
+    if (log.sourceTaskId && countedTaskIds.has(log.sourceTaskId)) continue;
+    if (log.sourceTestId && countedSourceTestIds.has(log.sourceTestId)) continue;
+    if (log.sourceTestId && log.sourceTestId === excludeTestId) continue;
+
+    const dur = Math.max(0, Number(log.durationMinutes) || 0);
+    const q = Math.max(0, Number(log.totalQuestions) || 0);
+    if (dur <= 0 && q <= 0) continue;
+
+    if (log.sourceTaskId) countedTaskIds.add(log.sourceTaskId);
+    if (log.sourceTestId) countedSourceTestIds.add(log.sourceTestId);
+
+    completedMinutes += dur;
+    completedQuestions += q;
+    completedItemCount += 1;
+  }
+
+  // C2) Independent readingLogs on targetISO
+  for (const rlog of data.readingLogs || []) {
+    if (toIstanbulDateKey(rlog.date) !== targetISO) continue;
+    const dur = Math.max(0, Number(rlog.durationMinutes) || 0);
+    if (dur <= 0) continue;
+    completedMinutes += dur;
+    completedItemCount += 1;
+  }
+
+  // C3) Independent mockExams on targetISO (skip any already linked to a counted planner task)
+  for (const exam of data.mockExams || []) {
+    if (toIstanbulDateKey(exam.date) !== targetISO) continue;
+    if (countedMockExamIds.has(exam.id)) continue;
+
+    const dur = resolveMockExamDurationMinutes(exam);
+    const mockSummary = calculateMockSummary(exam);
+    if (dur <= 0 && mockSummary.totalQuestions <= 0) continue;
+
+    countedMockExamIds.add(exam.id);
+    completedMinutes += dur;
+    completedQuestions += Math.max(0, mockSummary.totalQuestions);
+    completedItemCount += 1;
+  }
+
+  // ---------------------------------------------------------------------------
+  // D) TOTALS, 10-MIN INTER-TASK BREAKS, DENSITY & TWO-SEGMENT BAR SHARES
+  // ---------------------------------------------------------------------------
+  const activeItemCount = completedItemCount + pendingItemCount;
+  const activeTaskCount = activeItemCount;
+  const studyMinutes = completedMinutes + pendingMinutes;
+  const breakMinutes = computeInterTaskBreakMinutes(activeItemCount);
   const totalPlannedMinutes = studyMinutes + breakMinutes;
   const totalMinutes = totalPlannedMinutes;
+  const totalQuestions = completedQuestions + pendingQuestions;
+
   const dailyTargetMinutes = getDailyTargetMinutes(data.settings);
   const { level: capacityLevel, label: capacityLabel, thresholds } = getDayCapacityLevel(
     totalPlannedMinutes,
@@ -2398,7 +2782,7 @@ export function getDayLoadSummary(
   );
 
   // Dynamic daily free-time & percentage density evaluation (planning-only)
-  const freeTimeInfo = resolveDayFreeTime(data, dateISO, dayKey, currentWeekDateSet);
+  const freeTimeInfo = resolveDayFreeTime(data, targetISO, dayKey, currentWeekDateSet);
   const densityThresholds = getEffectiveDensityPercentThresholds(data);
   const densityEval = evaluateDayDensity(
     totalPlannedMinutes,
@@ -2406,20 +2790,62 @@ export function getDayLoadSummary(
     densityThresholds
   );
 
+  // Two-segment progress bar widths (completed in green + pending in accent/warning, <= 100%)
+  let completedPctOfFree = 0;
+  let pendingPctOfFree = 0;
+  const totalBarPct =
+    freeTimeInfo.freeTimeMinutes === 0
+      ? totalPlannedMinutes > 0
+        ? 100
+        : 0
+      : Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round((totalPlannedMinutes / freeTimeInfo.freeTimeMinutes) * 100)
+          )
+        );
+
+  if (totalBarPct > 0) {
+    if (pendingMinutes <= 0 && completedMinutes > 0) {
+      completedPctOfFree = totalBarPct;
+      pendingPctOfFree = 0;
+    } else if (completedMinutes <= 0 && pendingMinutes > 0) {
+      completedPctOfFree = 0;
+      pendingPctOfFree = totalBarPct;
+    } else if (studyMinutes > 0) {
+      const share = Math.round((completedMinutes / studyMinutes) * totalBarPct);
+      completedPctOfFree = Math.min(totalBarPct, Math.max(1, share));
+      pendingPctOfFree = Math.max(0, totalBarPct - completedPctOfFree);
+    } else {
+      pendingPctOfFree = totalBarPct;
+    }
+  }
+
   return {
-    dateISO,
+    dateISO: targetISO,
     dayKey,
     activeTaskCount,
+    activeItemCount,
+    completedItemCount,
+    pendingItemCount,
     plannerTaskCount,
     plannerMinutes,
     untimedPlannerTaskCount,
     qbTestCount,
     qbQuestionCount,
     qbEstMinutes,
+    completedMinutes,
+    pendingMinutes,
+    completedQuestions,
+    pendingQuestions,
+    totalQuestions,
     studyMinutes,
     breakMinutes,
     totalPlannedMinutes,
     totalMinutes,
+    completedPctOfFree,
+    pendingPctOfFree,
     isRest: freeTimeInfo.isRestDay,
     capacityLevel,
     capacityLabel,

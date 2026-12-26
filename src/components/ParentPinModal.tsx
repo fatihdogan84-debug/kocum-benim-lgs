@@ -32,11 +32,11 @@ export const ParentPinModal: React.FC<ParentPinModalProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
     setPin('');
     setConfirmPin('');
     setError(null);
     setBusy(false);
+    if (!isOpen) return;
     const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
     return () => window.clearTimeout(timer);
   }, [isOpen, mode]);
@@ -72,6 +72,8 @@ export const ParentPinModal: React.FC<ParentPinModalProps> = ({
           return;
         }
         const creds = await createPinCredentials(pin);
+        setPin('');
+        setConfirmPin('');
         onSetupComplete(creds);
       } else {
         if (!storedHash || !storedSalt) {
@@ -87,6 +89,7 @@ export const ParentPinModal: React.FC<ParentPinModalProps> = ({
           inputRef.current?.focus();
           return;
         }
+        setPin('');
         onVerified();
       }
     } catch {

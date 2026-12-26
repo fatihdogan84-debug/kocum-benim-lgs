@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeftRight,
   BookMarked,
   CalendarRange,
   Check,
@@ -26,6 +28,7 @@ import {
   getMonthDateRange,
   getTodayISO,
   isPaceEligibleStudyLog,
+  resolvePlannerTaskDateISO,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
 import {
@@ -44,10 +47,21 @@ interface PeriodSummaryModalProps {
   onClose: () => void;
 }
 
-type PeriodMode = 'weekly' | 'monthly' | 'seasonal';
+type PeriodMode = 'weekly' | 'monthly' | 'seasonal' | 'custom';
 type WeeklySubMode = 'last7' | 'calendar-week';
 type QbTimeScope = 'period' | 'all';
 type QbSortBy = 'duration' | 'pace' | 'progress';
+
+function getPreviousMonthKey(todayISO: string): string {
+  const [yStr, mStr] = todayISO.split('-');
+  let y = Number(yStr) || 2026;
+  let m = (Number(mStr) || 1) - 1;
+  if (m < 1) {
+    m = 12;
+    y -= 1;
+  }
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
 
 export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
   isOpen,
@@ -65,9 +79,9 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
   const [weeklySubMode, setWeeklySubMode] = useState<WeeklySubMode>('last7');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => todayISO.slice(0, 7));
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>(
-    () => activeSeasonInfo?.season.id || data.settings.seasons[0]?.id || 'custom'
+    () => activeSeasonInfo?.season.id || data.settings.seasons[0]?.id || ''
   );
-  const [customStart, setCustomStart] = useState<string>(() => addDaysISO(todayISO, -29));
+  const [customStart, setCustomStart] = useState<string>(() => addDaysISO(todayISO, -13));
   const [customEnd, setCustomEnd] = useState<string>(() => todayISO);
   const [copied, setCopied] = useState(false);
   const [qbTimeScope, setQbTimeScope] = useState<QbTimeScope>('period');
@@ -107,6 +121,9 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
     [rawCatalogBooks, data.bookMetaOverrides]
   );
 
+  const isCustomRangeInvalid =
+    mode === 'custom' && Boolean(customStart && customEnd && customStart > customEnd);
+
   const periodRange = useMemo(() => {
     if (mode === 'weekly') {
       if (weeklySubMode === 'calendar-week') {
@@ -135,13 +152,19 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       };
     }
 
-    if (selectedSeasonId === 'custom') {
-      const safeStart = customStart <= customEnd ? customStart : customEnd;
-      const safeEnd = customStart <= customEnd ? customEnd : customStart;
+    if (mode === 'custom') {
+      const s = customStart || todayISO;
+      const e = customEnd || todayISO;
+      const safeStart = s <= e ? s : e;
+      const safeEnd = s <= e ? e : s;
+      const rangeText =
+        safeStart === safeEnd
+          ? formatTurkishDate(safeStart)
+          : `${formatTurkishDate(safeStart)} – ${formatTurkishDate(safeEnd)}`;
       return {
         startISO: safeStart,
         endISO: safeEnd,
-        label: 'Özel Tarih Aralığı',
+        label: `Özel Dönem: ${rangeText}`,
       };
     }
 
@@ -174,7 +197,7 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
 
   const summary = useMemo(() => {
     const { startISO, endISO } = periodRange;
-    const inRange = (iso: string) => iso >= startISO && iso <= endISO;
+    const inRange = (iso: string) => Boolean(iso) && iso >= startISO && iso <= endISO;
 
     const studyLogs = data.studyLogs.filter((l) => inRange(l.date));
     const readingLogs = data.readingLogs.filter((r) => inRange(r.date));
@@ -191,9 +214,38 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       .filter((o) => inRange(o.date))
       .sort((a, b) => b.date.localeCompare(a.date));
 
+    // Planner task completion rate inside the selected period (excluding dateless pool tasks)
+    const periodPlannerTasks = (data.plannerTasks || []).filter((t) => {
+      if (t.day === 'pool') return false;
+      const resolvedISO = resolvePlannerTaskDateISO(t, todayISO);
+      return resolvedISO ? inRange(resolvedISO) : false;
+    });
+    const completedPlannerTasksCount = periodPlannerTasks.filter((t) => t.completed).length;
+    const totalPlannerTasksCount = periodPlannerTasks.length;
+    const plannerCompletionPct =
+      totalPlannerTasksCount > 0
+        ? Math.round((completedPlannerTasksCount / totalPlannerTasksCount) * 100)
+        : null;
+
     const totalMinutes = studyLogs.reduce((s, l) => s + l.durationMinutes, 0);
     const totalQuestions = studyLogs.reduce((s, l) => s + l.totalQuestions, 0);
     const totalPages = readingLogs.reduce((s, r) => s + r.pages, 0);
+
+    // Question accuracy across question logs that recorded D/Y/B
+    let accCorrect = 0;
+    let accTotal = 0;
+    for (const log of studyLogs) {
+      if (log.studyType !== 'Test / Soru Çözümü') continue;
+      const d = Math.max(0, log.correct || 0);
+      const y = Math.max(0, log.wrong || 0);
+      const b = Math.max(0, log.blank || 0);
+      const counted = d + y + b;
+      if (counted > 0) {
+        accCorrect += d;
+        accTotal += counted;
+      }
+    }
+    const accuracyPct = accTotal > 0 ? (accCorrect / accTotal) * 100 : null;
 
     const paceLogs = studyLogs.filter((l) => isPaceEligibleStudyLog(l));
     const paceMins = paceLogs.reduce((s, l) => s + l.durationMinutes, 0);
@@ -261,20 +313,42 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       };
     });
 
+    const stdMockRows = mockRows.filter((r) => getExamType(r.exam) === 'standard_lgs');
+    const customMockRows = mockRows.filter((r) => getExamType(r.exam) === 'branch_custom');
+    const avgStdNet =
+      stdMockRows.length > 0
+        ? stdMockRows.reduce((s, r) => s + r.summary.totalNet, 0) / stdMockRows.length
+        : null;
+    const allMockSuccessPcts = mockRows
+      .map((r) => r.summary.successPct)
+      .filter((v): v is number => v !== null);
+    const avgMockSuccessPct =
+      allMockSuccessPcts.length > 0
+        ? allMockSuccessPcts.reduce((s, v) => s + v, 0) / allMockSuccessPcts.length
+        : null;
+
     return {
       totalMinutes,
       totalQuestions,
+      accuracyPct,
       totalPages,
       completedBooks,
       avgPace,
       writtenExams,
       mockRows,
+      stdMockCount: stdMockRows.length,
+      customMockCount: customMockRows.length,
+      avgStdNet,
+      avgMockSuccessPct,
       topCauses,
       observations,
       activeDaysCount: activeDates.size,
       restDaysInPeriodCount: restDatesInPeriod.length,
       totalPeriodDays,
       streakCount: streakInfo.streakCount,
+      completedPlannerTasksCount,
+      totalPlannerTasksCount,
+      plannerCompletionPct,
       doneReviews,
       dueReviews,
       upcomingReviews,
@@ -339,7 +413,13 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
     lines.push('');
     lines.push(`GENEL ÖZET`);
     lines.push(`- Toplam Çalışma Süresi: ${summary.totalMinutes} dk`);
-    lines.push(`- Çözülen Soru: ${summary.totalQuestions} soru`);
+    lines.push(
+      `- Çözülen Soru: ${summary.totalQuestions} soru${
+        summary.accuracyPct !== null
+          ? ` (Doğruluk: %${formatTRNumber(summary.accuracyPct, 1)})`
+          : ''
+      }`
+    );
     lines.push(
       `- Kitap Okuma: ${summary.totalPages} sayfa · Biten: ${summary.completedBooks.length} kitap${
         summary.completedBooks.length > 0
@@ -354,6 +434,11 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
           : 'Soru hızı kaydı yok'
       }`
     );
+    if (summary.totalPlannerTasksCount > 0 && summary.plannerCompletionPct !== null) {
+      lines.push(
+        `- Plan Görev Tamamlanma: ${summary.completedPlannerTasksCount}/${summary.totalPlannerTasksCount} (%${summary.plannerCompletionPct})`
+      );
+    }
     lines.push(
       `- İstikrar & Denge: ${summary.activeDaysCount} aktif gün · ${summary.restDaysInPeriodCount} dinlenme günü · Güncel Seri: ${summary.streakCount} gün`
     );
@@ -567,106 +652,203 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
           </div>
 
           {/* Period Mode & Sub-Selector Row */}
-          <div className="flex flex-col md:flex-row md:items-center gap-2.5 pt-1">
-            <div
-              className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle self-start shrink-0"
-              role="group"
-              aria-label="Dönem türü"
-            >
-              {(
-                [
-                  { id: 'weekly', label: 'Haftalık' },
-                  { id: 'monthly', label: 'Aylık' },
-                  { id: 'seasonal', label: 'Sezonluk / Dönemsel' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setMode(item.id)}
-                  className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                    mode === item.id
-                      ? 'bg-surface text-primary shadow-xs'
-                      : 'text-secondary hover:text-primary'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+          <div className="flex flex-col gap-2.5 pt-1">
+            <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+              <div
+                className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-surface-muted border border-subtle self-start"
+                role="group"
+                aria-label="Dönem türü"
+              >
+                {(
+                  [
+                    { id: 'weekly', label: 'Haftalık' },
+                    { id: 'monthly', label: 'Aylık' },
+                    { id: 'seasonal', label: 'Sezonluk' },
+                    { id: 'custom', label: 'Özel Tarih Aralığı' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setMode(item.id)}
+                    className={`px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                      mode === item.id
+                        ? 'bg-surface text-primary shadow-xs font-semibold'
+                        : 'text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {mode === 'weekly' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWeeklySubMode('last7')}
+                    className={`px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-medium rounded-lg border transition-colors ${
+                      weeklySubMode === 'last7'
+                        ? 'bg-accent-soft text-accent border-accent'
+                        : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                    }`}
+                  >
+                    Son 7 Gün
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWeeklySubMode('calendar-week')}
+                    className={`px-3 py-1.5 min-h-[38px] text-xs sm:text-sm font-medium rounded-lg border transition-colors ${
+                      weeklySubMode === 'calendar-week'
+                        ? 'bg-accent-soft text-accent border-accent'
+                        : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                    }`}
+                  >
+                    Bu Hafta (Pzt–Paz)
+                  </button>
+                </div>
+              )}
+
+              {mode === 'monthly' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs sm:text-sm text-secondary whitespace-nowrap">
+                    Ay Seç:
+                  </label>
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value || todayISO.slice(0, 7))}
+                    className="min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-subtle bg-canvas text-primary"
+                  />
+                </div>
+              )}
+
+              {mode === 'seasonal' && (
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <select
+                    aria-label="Sezon seçimi"
+                    value={selectedSeasonId}
+                    onChange={(e) => setSelectedSeasonId(e.target.value)}
+                    className="min-h-[38px] px-3 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-primary max-w-full"
+                  >
+                    {data.settings.seasons.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({formatTurkishDate(s.startDate)} – {formatTurkishDate(s.endDate)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
-            {mode === 'weekly' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setWeeklySubMode('last7')}
-                  className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-lg border transition-colors ${
-                    weeklySubMode === 'last7'
-                      ? 'bg-accent-soft text-accent border-accent'
-                      : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
-                  }`}
-                >
-                  Son 7 Gün
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWeeklySubMode('calendar-week')}
-                  className={`px-3 py-1.5 min-h-[36px] text-xs sm:text-sm font-medium rounded-lg border transition-colors ${
-                    weeklySubMode === 'calendar-week'
-                      ? 'bg-accent-soft text-accent border-accent'
-                      : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
-                  }`}
-                >
-                  Bu Hafta (Pzt–Paz)
-                </button>
-              </div>
-            )}
-
-            {mode === 'monthly' && (
-              <div className="flex items-center gap-2">
-                <label className="text-xs sm:text-sm text-secondary whitespace-nowrap">
-                  Ay Seç:
-                </label>
-                <input
-                  type="month"
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value || todayISO.slice(0, 7))}
-                  className="px-3 py-1.5 text-sm font-mono rounded-lg border border-subtle bg-canvas text-primary"
-                />
-              </div>
-            )}
-
-            {mode === 'seasonal' && (
-              <div className="flex flex-wrap items-center gap-2 flex-1">
-                <select
-                  aria-label="Sezon veya özel aralık seçimi"
-                  value={selectedSeasonId}
-                  onChange={(e) => setSelectedSeasonId(e.target.value)}
-                  className="px-3 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-primary max-w-full"
-                >
-                  {data.settings.seasons.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({formatTurkishDate(s.startDate)} – {formatTurkishDate(s.endDate)})
-                    </option>
-                  ))}
-                  <option value="custom">Özel Tarih Aralığı...</option>
-                </select>
-
-                {selectedSeasonId === 'custom' && (
-                  <div className="flex flex-wrap items-center gap-2">
+            {mode === 'custom' && (
+              <div className="rounded-xl border border-subtle bg-canvas p-3 space-y-2.5">
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <div className="flex flex-col gap-1 min-w-[140px] flex-1 sm:flex-none">
+                    <label
+                      htmlFor="period-custom-start"
+                      className="text-[11px] font-semibold uppercase tracking-wide text-muted"
+                    >
+                      Başlangıç Tarihi
+                    </label>
                     <input
+                      id="period-custom-start"
                       type="date"
                       value={customStart}
                       onChange={(e) => setCustomStart(e.target.value)}
-                      className="px-2.5 py-1.5 text-sm font-mono rounded-lg border border-subtle bg-canvas text-primary"
+                      className="min-h-[40px] px-2.5 py-1.5 text-sm font-mono rounded-lg border border-subtle bg-surface text-primary"
                     />
-                    <span className="text-xs text-muted">–</span>
+                  </div>
+
+                  <div className="flex flex-col gap-1 min-w-[140px] flex-1 sm:flex-none">
+                    <label
+                      htmlFor="period-custom-end"
+                      className="text-[11px] font-semibold uppercase tracking-wide text-muted"
+                    >
+                      Bitiş Tarihi
+                    </label>
                     <input
+                      id="period-custom-end"
                       type="date"
                       value={customEnd}
                       onChange={(e) => setCustomEnd(e.target.value)}
-                      className="px-2.5 py-1.5 text-sm font-mono rounded-lg border border-subtle bg-canvas text-primary"
+                      className="min-h-[40px] px-2.5 py-1.5 text-sm font-mono rounded-lg border border-subtle bg-surface text-primary"
                     />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-0">
+                    {[
+                      {
+                        label: 'Bu Hafta',
+                        apply: () => {
+                          const w = getCurrentWeekDays(todayISO);
+                          setCustomStart(w[0]?.dateISO || addDaysISO(todayISO, -6));
+                          setCustomEnd(w[6]?.dateISO || todayISO);
+                        },
+                      },
+                      {
+                        label: 'Son 14 Gün',
+                        apply: () => {
+                          setCustomStart(addDaysISO(todayISO, -13));
+                          setCustomEnd(todayISO);
+                        },
+                      },
+                      {
+                        label: 'Bu Ay',
+                        apply: () => {
+                          const m = getMonthDateRange(todayISO.slice(0, 7));
+                          setCustomStart(m.startISO);
+                          setCustomEnd(todayISO);
+                        },
+                      },
+                      {
+                        label: 'Geçen Ay',
+                        apply: () => {
+                          const m = getMonthDateRange(getPreviousMonthKey(todayISO));
+                          setCustomStart(m.startISO);
+                          setCustomEnd(m.endISO);
+                        },
+                      },
+                    ].map((shortcut) => (
+                      <button
+                        key={shortcut.label}
+                        type="button"
+                        onClick={shortcut.apply}
+                        className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                      >
+                        {shortcut.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {isCustomRangeInvalid && (
+                  <div
+                    className="rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--warning-soft)',
+                      color: 'var(--warning)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="inline-flex items-center gap-1.5 font-medium">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>
+                        Başlangıç tarihi bitiş tarihinden sonra olamaz. Önizleme tarihler sıralanarak gösteriliyor.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prevStart = customStart;
+                        setCustomStart(customEnd);
+                        setCustomEnd(prevStart);
+                      }}
+                      className="min-h-[34px] px-2.5 py-1 rounded-md border border-subtle bg-surface text-primary font-semibold inline-flex items-center gap-1 hover:bg-surface-hover whitespace-nowrap"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      <span>Tarihleri Yer Değiştir</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -685,10 +867,12 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
               <div className="text-xs font-semibold uppercase tracking-wider text-accent">
                 KOÇum Benim · LGS 2028 Gelişim Raporu
               </div>
-              <h1 className="text-2xl font-bold text-primary mt-1">{periodRange.label}</h1>
+              <h1 className="text-xl sm:text-2xl font-bold text-primary mt-1 break-words">
+                {periodRange.label}
+              </h1>
               <p className="text-sm text-secondary font-mono tabular-nums mt-0.5">
                 {formatTurkishDate(periodRange.startISO)} – {formatTurkishDate(periodRange.endISO)}{' '}
-                ({summary.totalPeriodDays} gün)
+                ({summary.totalPeriodDays} gün · her iki gün dahil)
               </p>
             </div>
             <div className="text-left sm:text-right text-xs font-mono tabular-nums text-muted">
@@ -705,12 +889,22 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                 <span className="text-2xl font-bold text-primary">{summary.totalMinutes}</span>
                 <span className="text-sm text-secondary">dk</span>
               </div>
+              {summary.totalMinutes >= 60 && (
+                <div className="mt-1 text-xs font-mono tabular-nums text-muted">
+                  ({formatMinutesReadable(summary.totalMinutes)})
+                </div>
+              )}
             </div>
             <div className="bg-surface border border-subtle rounded-xl p-4">
-              <div className="text-xs text-muted">Çözülen Soru</div>
+              <div className="text-xs text-muted">Çözülen Soru &amp; Doğruluk</div>
               <div className="mt-1.5 flex items-baseline gap-1.5 font-mono tabular-nums">
                 <span className="text-2xl font-bold text-primary">{summary.totalQuestions}</span>
                 <span className="text-sm text-secondary">soru</span>
+              </div>
+              <div className="mt-1 text-xs font-mono tabular-nums font-semibold text-accent">
+                {summary.accuracyPct !== null
+                  ? `Doğruluk: %${formatTRNumber(summary.accuracyPct, 1)}`
+                  : 'Doğruluk kaydı yok'}
               </div>
             </div>
             <div className="bg-surface border border-subtle rounded-xl p-4">
@@ -731,6 +925,12 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                 </span>
                 <span className="text-xs text-secondary">dk/soru</span>
               </div>
+              {summary.totalPlannerTasksCount > 0 && summary.plannerCompletionPct !== null && (
+                <div className="mt-1 text-xs font-mono tabular-nums text-secondary">
+                  Plan: {summary.completedPlannerTasksCount}/{summary.totalPlannerTasksCount} (%
+                  {summary.plannerCompletionPct})
+                </div>
+              )}
             </div>
           </div>
 
@@ -1143,12 +1343,28 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
 
             {/* Mock Exam Net Trend */}
             <section className="bg-surface border border-subtle rounded-xl p-5 space-y-3 print-section">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-primary">Deneme Net Trendi</h3>
                 <span className="text-xs font-mono text-muted">
                   {summary.mockRows.length} deneme
+                  {summary.mockRows.length > 0 &&
+                    ` (${summary.stdMockCount} LGS · ${summary.customMockCount} AGİS / Özel)`}
                 </span>
               </div>
+              {summary.mockRows.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                  {summary.avgStdNet !== null && (
+                    <span className="px-2.5 py-1 rounded-md bg-accent-soft text-accent font-semibold">
+                      Ort. Standart LGS Net: {formatTRNumber(summary.avgStdNet, 2)}
+                    </span>
+                  )}
+                  {summary.avgMockSuccessPct !== null && (
+                    <span className="px-2.5 py-1 rounded-md bg-canvas border border-subtle text-primary font-semibold">
+                      Ort. Başarı: %{formatTRNumber(summary.avgMockSuccessPct, 1)}
+                    </span>
+                  )}
+                </div>
+              )}
               {summary.mockRows.length === 0 ? (
                 <p className="text-sm text-muted py-3">
                   Seçili dönem aralığında kayıtlı deneme sınavı bulunmuyor.
@@ -1290,13 +1506,24 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                     <div className="text-[11px] font-sans text-muted">Güncel Seri (gün)</div>
                   </div>
                 </div>
-                <div className="text-xs text-muted">
-                  Haftalık planlı mola günü:{' '}
-                  <strong className="text-secondary">
-                    {data.weeklyRestDayKeys.length > 0
-                      ? data.weeklyRestDayKeys.join(', ')
-                      : 'Seçilmedi'}
-                  </strong>
+                <div className="text-xs text-muted flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Haftalık planlı mola günü:{' '}
+                    <strong className="text-secondary">
+                      {data.weeklyRestDayKeys.length > 0
+                        ? data.weeklyRestDayKeys.join(', ')
+                        : 'Seçilmedi'}
+                    </strong>
+                  </span>
+                  {summary.totalPlannerTasksCount > 0 && summary.plannerCompletionPct !== null && (
+                    <span className="font-mono tabular-nums text-secondary">
+                      Dönem Plan Görevleri:{' '}
+                      <strong className="text-accent">
+                        {summary.completedPlannerTasksCount}/{summary.totalPlannerTasksCount} (%
+                        {summary.plannerCompletionPct})
+                      </strong>
+                    </span>
+                  )}
                 </div>
               </div>
 

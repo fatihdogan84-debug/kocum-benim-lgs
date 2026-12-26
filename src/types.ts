@@ -8,7 +8,8 @@ export type ThemeId =
   | 'sunset-warm'
   | 'lavender-pastel'
   | 'ocean-mint'
-  | 'cyber-night';
+  | 'cyber-night'
+  | 'custom';
 
 export type NavTab =
   | 'dashboard'

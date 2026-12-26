@@ -2013,7 +2013,11 @@ export function evaluateDayDensity(
 }
 
 export function isDarkThemeId(theme?: ThemeId): boolean {
-  return theme === 'deep-space' || theme === 'cyber-night';
+  if (theme === 'deep-space' || theme === 'cyber-night') return true;
+  if (theme === 'custom' && typeof document !== 'undefined') {
+    return document.documentElement.getAttribute('data-theme-mode') === 'dark';
+  }
+  return false;
 }
 
 export function getDensityVisualStyle(

@@ -82,9 +82,10 @@ import {
 import { CelebrationEvent, MicroCelebration } from './components/MicroCelebration';
 import { syncCompleteTaskWithResultInAppData } from './services/questionBankSync';
 import {
+  applyThemeToDocument,
+  CustomThemeConfig,
   DeviceUiPrefs,
   getAvatarOption,
-  getThemeCatalogItem,
   loadDeviceUiPrefs,
   loadPersonalizationPrefs,
   PersonalizationPrefs,
@@ -340,18 +341,14 @@ export default function App() {
   const pendingForceReplaceRef = useRef<boolean>(false);
   const localPreviewRequestedRef = useRef<boolean>(false);
 
-  // Keep document theme & browser theme-color synced immediately (even on Login / Onboarding screens)
+  const effectiveTheme = deviceUiPrefs.customThemeEnabled
+    ? ('custom' as const)
+    : data.settings.theme;
+
+  // Keep document theme, custom CSS variables & browser theme-color synced immediately
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', data.settings.theme);
-    const themeMeta = getThemeCatalogItem(data.settings.theme);
-    let metaTag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!metaTag) {
-      metaTag = document.createElement('meta');
-      metaTag.name = 'theme-color';
-      document.head.appendChild(metaTag);
-    }
-    metaTag.content = themeMeta.themeColor;
-  }, [data.settings.theme]);
+    applyThemeToDocument(effectiveTheme, deviceUiPrefs.customTheme);
+  }, [effectiveTheme, deviceUiPrefs.customTheme]);
 
   // Keep device-local background texture attribute synced
   useEffect(() => {
@@ -664,15 +661,18 @@ export default function App() {
 
   const handleRoleSwitch = (nextRole: UserRole) => {
     if (nextRole === 'student') {
+      // Immediately clear Coach unlock state & sessionStorage flag; NEVER touch Firebase Auth session
+      setCoachSessionUnlocked(false);
       setViewRole('student');
       return;
     }
 
-    // Switching to Ebeveyn / Koç requires PIN setup or verification in this browser tab
-    if (isCoachSessionUnlocked() && Boolean(data.settings.parentPinHash)) {
-      setViewRole('coach');
+    if (viewRole === 'coach') {
       return;
     }
+
+    // Every transition into Ebeveyn / Koç view must re-verify PIN (never bypass via stale session flag)
+    setCoachSessionUnlocked(false);
     setPinModalOpen(true);
   };
 
@@ -701,13 +701,18 @@ export default function App() {
     setViewRole('student');
   };
 
-  // Effective view data injects tab-local `viewRole` without leaking 'coach' into Firestore
+  // Effective view data injects tab-local `viewRole` and device-local `effectiveTheme`
+  // without leaking 'coach' or device-local 'custom' theme into Firestore
   const effectiveData = useMemo<AppData>(
     () => ({
       ...data,
       role: viewRole,
+      settings: {
+        ...data.settings,
+        theme: effectiveTheme,
+      },
     }),
-    [data, viewRole]
+    [data, viewRole, effectiveTheme]
   );
 
   const handleExportJSON = () => {
@@ -1297,6 +1302,17 @@ export default function App() {
               onLockCoachSession={handleLockCoachSession}
               personalization={personalization}
               onUpdatePersonalization={handleUpdatePersonalization}
+              customThemeEnabled={deviceUiPrefs.customThemeEnabled}
+              customTheme={deviceUiPrefs.customTheme}
+              onSelectCustomThemeMode={(enabled) =>
+                handleUpdateDeviceUiPrefs({ customThemeEnabled: enabled })
+              }
+              onUpdateCustomTheme={(next: CustomThemeConfig) =>
+                handleUpdateDeviceUiPrefs({
+                  customTheme: next,
+                  customThemeEnabled: true,
+                })
+              }
               rememberDevice={rememberDevice}
               showIosSafariHint={isIosSafariBrowser}
             />

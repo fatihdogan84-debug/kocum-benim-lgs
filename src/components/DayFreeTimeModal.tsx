@@ -34,7 +34,8 @@ interface DayFreeTimeModalProps {
 }
 
 const QUICK_PRESETS: Array<{ label: string; minutes: number }> = [
-  { label: 'Mola (0 sa)', minutes: 0 },
+  { label: '0 (Mola)', minutes: 0 },
+  { label: '1 sa', minutes: 60 },
   { label: '2 sa', minutes: 120 },
   { label: '3 sa', minutes: 180 },
   { label: '4 sa', minutes: 240 },
@@ -105,6 +106,14 @@ export const DayFreeTimeModal: React.FC<DayFreeTimeModalProps> = ({
     const clamped = Math.min(MAX_FREE_MINUTES, Math.max(0, Math.round(nextVal)));
     setMinutes(clamped);
     setMinutesInput(String(clamped));
+  };
+
+  const stepMinutes = (delta: number) => {
+    setMinutes((prev) => {
+      const clamped = Math.min(MAX_FREE_MINUTES, Math.max(0, Math.round(prev + delta)));
+      setMinutesInput(String(clamped));
+      return clamped;
+    });
   };
 
   const handleQuickPreset = (presetMin: number) => {
@@ -222,7 +231,7 @@ export const DayFreeTimeModal: React.FC<DayFreeTimeModalProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => applyMinutes(minutes - 30)}
+                onClick={() => stepMinutes(-30)}
                 disabled={minutes <= 0}
                 aria-label="30 dakika azalt"
                 className="min-h-[42px] px-3 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-45 inline-flex items-center gap-1 text-sm font-semibold"
@@ -232,7 +241,7 @@ export const DayFreeTimeModal: React.FC<DayFreeTimeModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => applyMinutes(minutes + 30)}
+                onClick={() => stepMinutes(30)}
                 disabled={minutes >= MAX_FREE_MINUTES}
                 aria-label="30 dakika artır"
                 className="min-h-[42px] px-3 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-45 inline-flex items-center gap-1 text-sm font-semibold"
@@ -250,7 +259,10 @@ export const DayFreeTimeModal: React.FC<DayFreeTimeModalProps> = ({
             <div className="flex items-center gap-1.5">
               <input
                 id="free-time-minutes-input"
-                type="text"
+                type="number"
+                min={0}
+                max={MAX_FREE_MINUTES}
+                step={30}
                 inputMode="numeric"
                 value={minutesInput}
                 onChange={(e) => handleDirectInputChange(e.target.value)}

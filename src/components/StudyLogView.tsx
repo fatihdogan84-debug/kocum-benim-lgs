@@ -1,12 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeftRight,
   BookCheck,
   BookMarked,
   BookOpen,
+  Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Edit3,
+  Filter,
   Info,
   LogOut,
   Play,
@@ -29,10 +34,12 @@ import {
   Subject,
 } from '../types';
 import {
+  addDaysISO,
   advanceWrongReviewRecord,
   createWrongReviewRecord,
   ERROR_ROOT_CAUSES,
   evaluatePace,
+  formatMinutesReadable,
   formatTRNumber,
   formatTurkishDate,
   getActiveSeasonInfo,
@@ -83,6 +90,24 @@ const STUDY_TYPES: StudyType[] = [
 ];
 
 type EntryTab = 'form' | 'ai-text' | 'reading';
+type HistoryDateMode = 'all' | 'day' | 'range' | '7d' | '30d';
+type HistorySourceFilter = 'all' | 'question_bank' | 'free_questions' | 'reading' | 'other_study';
+
+type HistoryTimelineItem =
+  | {
+      kind: 'study';
+      id: string;
+      date: string;
+      sortTime: string;
+      log: StudyLog;
+    }
+  | {
+      kind: 'reading';
+      id: string;
+      date: string;
+      sortTime: string;
+      log: ReadingLog;
+    };
 
 export const StudyLogView: React.FC<StudyLogViewProps> = ({
   data,
@@ -156,9 +181,18 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   >(undefined);
   const [pendingDeleteBookId, setPendingDeleteBookId] = useState<string | null>(null);
 
-  // Filter state for history list
+  // Filter state for unified study & reading history list
+  const [historyDateMode, setHistoryDateMode] = useState<HistoryDateMode>('all');
+  const [historySelectedDate, setHistorySelectedDate] = useState<string>(() => getTodayISO());
+  const [historyRangeStart, setHistoryRangeStart] = useState<string>(() =>
+    addDaysISO(getTodayISO(), -6)
+  );
+  const [historyRangeEnd, setHistoryRangeEnd] = useState<string>(() => getTodayISO());
   const [historyFilterSubject, setHistoryFilterSubject] = useState<string>('Tümü');
+  const [historyFilterSource, setHistoryFilterSource] = useState<HistorySourceFilter>('all');
   const [historySearch, setHistorySearch] = useState('');
+  const [historyOnlyTimed, setHistoryOnlyTimed] = useState(false);
+  const [historyOnlyWithWrong, setHistoryOnlyWithWrong] = useState(false);
 
   // Lightweight Wrong Review quick-add & tracker state
   const [wrongModalOpen, setWrongModalOpen] = useState(false);
@@ -764,24 +798,204 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
     window.setTimeout(() => setReadFeedback(null), 4000);
   };
 
-  const filteredStudyLogs = useMemo(() => {
-    return data.studyLogs.filter((log) => {
-      if (historyFilterSubject !== 'Tümü' && log.subject !== historyFilterSubject) {
-        return false;
+  const todayISOForHistory = getTodayISO();
+
+  const isHistoryRangeInvalid =
+    historyDateMode === 'range' &&
+    Boolean(historyRangeStart && historyRangeEnd && historyRangeStart > historyRangeEnd);
+
+  const activeHistoryFilterCount = useMemo(() => {
+    let count = 0;
+    if (historyDateMode !== 'all') count += 1;
+    if (historyFilterSubject !== 'Tümü') count += 1;
+    if (historyFilterSource !== 'all') count += 1;
+    if (historySearch.trim().length > 0) count += 1;
+    if (historyOnlyTimed) count += 1;
+    if (historyOnlyWithWrong) count += 1;
+    return count;
+  }, [
+    historyDateMode,
+    historyFilterSubject,
+    historyFilterSource,
+    historySearch,
+    historyOnlyTimed,
+    historyOnlyWithWrong,
+  ]);
+
+  const handleResetHistoryFilters = () => {
+    setHistoryDateMode('all');
+    setHistoryFilterSubject('Tümü');
+    setHistoryFilterSource('all');
+    setHistorySearch('');
+    setHistoryOnlyTimed(false);
+    setHistoryOnlyWithWrong(false);
+  };
+
+  const handleSwapHistoryRange = () => {
+    setHistoryRangeStart(historyRangeEnd);
+    setHistoryRangeEnd(historyRangeStart);
+  };
+
+  const unifiedHistoryItems = useMemo<HistoryTimelineItem[]>(() => {
+    const studyItems: HistoryTimelineItem[] = data.studyLogs.map((log) => ({
+      kind: 'study',
+      id: `study-${log.id}`,
+      date: log.date,
+      sortTime: log.createdAt || log.updatedAt || '',
+      log,
+    }));
+    const readingItems: HistoryTimelineItem[] = data.readingLogs.map((log) => ({
+      kind: 'reading',
+      id: `reading-${log.id}`,
+      date: log.date,
+      sortTime: log.createdAt || log.updatedAt || '',
+      log,
+    }));
+    return [...studyItems, ...readingItems].sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return b.sortTime.localeCompare(a.sortTime);
+    });
+  }, [data.studyLogs, data.readingLogs]);
+
+  const filteredHistoryItems = useMemo(() => {
+    if (isHistoryRangeInvalid) return [];
+
+    const sevenDaysStart = addDaysISO(todayISOForHistory, -6);
+    const thirtyDaysStart = addDaysISO(todayISOForHistory, -29);
+    const normalizedSearch = historySearch.trim().toLocaleLowerCase('tr-TR');
+
+    return unifiedHistoryItems.filter((item) => {
+      // 1. Date filter (Europe/Istanbul YYYY-MM-DD, inclusive)
+      if (historyDateMode === 'day') {
+        if (!historySelectedDate || item.date !== historySelectedDate) return false;
+      } else if (historyDateMode === 'range') {
+        if (historyRangeStart && item.date < historyRangeStart) return false;
+        if (historyRangeEnd && item.date > historyRangeEnd) return false;
+      } else if (historyDateMode === '7d') {
+        if (item.date < sevenDaysStart || item.date > todayISOForHistory) return false;
+      } else if (historyDateMode === '30d') {
+        if (item.date < thirtyDaysStart || item.date > todayISOForHistory) return false;
       }
-      if (historySearch.trim()) {
-        const q = historySearch.toLowerCase();
-        const lessonsText = getStudyLogLessons(log).join(' ').toLowerCase();
-        return (
-          log.topic.toLowerCase().includes(q) ||
-          log.subject.toLowerCase().includes(q) ||
-          (log.note || '').toLowerCase().includes(q) ||
-          lessonsText.includes(q)
-        );
+
+      // 2. Subject filter
+      if (historyFilterSubject !== 'Tümü') {
+        if (historyFilterSubject === 'Kitap Okuma') {
+          if (item.kind !== 'reading') return false;
+        } else {
+          if (item.kind !== 'study' || item.log.subject !== historyFilterSubject) return false;
+        }
       }
+
+      // 3. Record type / source filter
+      if (historyFilterSource !== 'all') {
+        if (historyFilterSource === 'reading') {
+          if (item.kind !== 'reading') return false;
+        } else if (historyFilterSource === 'question_bank') {
+          if (item.kind !== 'study' || !item.log.sourceTestId) return false;
+        } else if (historyFilterSource === 'free_questions') {
+          if (
+            item.kind !== 'study' ||
+            Boolean(item.log.sourceTestId) ||
+            item.log.studyType !== 'Test / Soru Çözümü'
+          ) {
+            return false;
+          }
+        } else if (historyFilterSource === 'other_study') {
+          if (item.kind !== 'study' || item.log.studyType === 'Test / Soru Çözümü') return false;
+        }
+      }
+
+      // 4. Quick toggles
+      if (historyOnlyTimed) {
+        if (item.log.durationMinutes <= 0) return false;
+      }
+      if (historyOnlyWithWrong) {
+        if (item.kind !== 'study' || item.log.wrong <= 0) return false;
+      }
+
+      // 5. Instant search
+      if (normalizedSearch) {
+        if (item.kind === 'study') {
+          const lessonsText = getStudyLogLessons(item.log)
+            .join(' ')
+            .toLocaleLowerCase('tr-TR');
+          const matches =
+            item.log.topic.toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
+            item.log.subject.toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
+            item.log.studyType.toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
+            (item.log.note || '').toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
+            lessonsText.includes(normalizedSearch);
+          if (!matches) return false;
+        } else {
+          const matches =
+            item.log.bookTitle.toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
+            (item.log.notes || '').toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
+            'kitap okuma'.includes(normalizedSearch);
+          if (!matches) return false;
+        }
+      }
+
       return true;
     });
-  }, [data.studyLogs, historyFilterSubject, historySearch]);
+  }, [
+    unifiedHistoryItems,
+    isHistoryRangeInvalid,
+    todayISOForHistory,
+    historyDateMode,
+    historySelectedDate,
+    historyRangeStart,
+    historyRangeEnd,
+    historyFilterSubject,
+    historyFilterSource,
+    historyOnlyTimed,
+    historyOnlyWithWrong,
+    historySearch,
+  ]);
+
+  const historySummary = useMemo(() => {
+    let totalMinutes = 0;
+    let totalQuestions = 0;
+    let totalCorrect = 0;
+    let totalCounted = 0;
+    let totalPages = 0;
+
+    for (const item of filteredHistoryItems) {
+      totalMinutes += item.log.durationMinutes || 0;
+      if (item.kind === 'study') {
+        totalQuestions += item.log.totalQuestions || 0;
+        const counted =
+          (item.log.correct || 0) + (item.log.wrong || 0) + (item.log.blank || 0);
+        if (counted > 0) {
+          totalCorrect += item.log.correct || 0;
+          totalCounted += counted;
+        }
+      } else {
+        totalPages += item.log.pages || 0;
+      }
+    }
+
+    const accuracyPct = totalCounted > 0 ? (totalCorrect / totalCounted) * 100 : null;
+    return {
+      count: filteredHistoryItems.length,
+      totalMinutes,
+      totalQuestions,
+      accuracyPct,
+      totalPages,
+    };
+  }, [filteredHistoryItems]);
+
+  const historyDateScopeLabel = useMemo(() => {
+    if (historyDateMode === 'day' && historySelectedDate) {
+      return formatTurkishDate(historySelectedDate);
+    }
+    if (historyDateMode === 'range' && historyRangeStart && historyRangeEnd) {
+      return `${formatTurkishDate(historyRangeStart)} – ${formatTurkishDate(historyRangeEnd)}`;
+    }
+    if (historyDateMode === '7d') return 'Son 7 Gün';
+    if (historyDateMode === '30d') return 'Son 30 Gün';
+    return 'Tüm Tarihler';
+  }, [historyDateMode, historySelectedDate, historyRangeStart, historyRangeEnd]);
 
   const paceColorStyle = (status: 'target' | 'slow' | 'fast') => {
     if (status === 'target') {
@@ -2088,30 +2302,210 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
         );
       })()}
 
-      {/* Study Log History Table/List */}
-      <section className="bg-surface border border-subtle rounded-xl p-6">
+      {/* Study & Reading Log History Table/List */}
+      <section className="bg-surface border border-subtle rounded-xl p-4 sm:p-6 min-w-0">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-subtle">
-          <div>
-            <h2 className="text-lg font-bold text-primary">Çalışma Geçmişi ve Hız Kayıtları</h2>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold text-primary">Çalışma Geçmişi ve Hız Kayıtları</h2>
+              {activeHistoryFilterCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                  <Filter className="w-3 h-3 shrink-0" />
+                  <span>Filtreler ({activeHistoryFilterCount})</span>
+                </span>
+              )}
+            </div>
             <p className="text-sm text-muted mt-0.5 font-mono tabular-nums">
-              {filteredStudyLogs.length} kayıt gösteriliyor
+              {filteredHistoryItems.length} kayıt gösteriliyor
+              {unifiedHistoryItems.length !== filteredHistoryItems.length
+                ? ` / toplam ${unifiedHistoryItems.length}`
+                : ''}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          {activeHistoryFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={handleResetHistoryFilters}
+              className="min-h-[40px] self-start sm:self-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-subtle bg-canvas text-xs sm:text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              <X className="w-4 h-4" />
+              <span>Filtreleri Temizle</span>
+            </button>
+          )}
+        </div>
+
+        {/* Expanded Filter Bar */}
+        <div className="mt-4 space-y-3 pb-4 border-b border-subtle min-w-0">
+          {/* Date Mode Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Tüm Tarihler' },
+                { id: 'day', label: 'Belirli Gün' },
+                { id: 'range', label: 'Tarih Aralığı' },
+                { id: '7d', label: 'Son 7 Gün' },
+                { id: '30d', label: 'Son 30 Gün' },
+              ] as { id: HistoryDateMode; label: string }[]
+            ).map((mode) => {
+              const active = historyDateMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setHistoryDateMode(mode.id)}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-accent text-accent-fg border-accent shadow-xs'
+                      : 'bg-canvas text-secondary border-subtle hover:text-primary hover:bg-surface-hover'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Specific Day Picker & 1-click Shortcuts */}
+          {historyDateMode === 'day' && (
+            <div className="p-3 rounded-xl bg-canvas border border-subtle flex flex-wrap items-center gap-2 min-w-0">
+              <div className="inline-flex items-center gap-2 min-w-0">
+                <Calendar className="w-4 h-4 text-accent shrink-0" />
+                <input
+                  type="date"
+                  value={historySelectedDate}
+                  onChange={(e) => {
+                    if (e.target.value) setHistorySelectedDate(e.target.value);
+                  }}
+                  aria-label="Belirli gün seç"
+                  className="min-h-[40px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-surface text-primary focus:outline-none focus:border-accent"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistorySelectedDate((prev) =>
+                      addDaysISO(prev || todayISOForHistory, -1)
+                    )
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Önceki Gün</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistorySelectedDate(todayISOForHistory)}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                    historySelectedDate === todayISOForHistory
+                      ? 'bg-accent-soft text-accent border-accent/35'
+                      : 'border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover'
+                  }`}
+                >
+                  Bugün
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistorySelectedDate(addDaysISO(todayISOForHistory, -1))}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                    historySelectedDate === addDaysISO(todayISOForHistory, -1)
+                      ? 'bg-accent-soft text-accent border-accent/35'
+                      : 'border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover'
+                  }`}
+                >
+                  Dün
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistorySelectedDate((prev) =>
+                      addDaysISO(prev || todayISOForHistory, 1)
+                    )
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+                >
+                  <span>Sonraki Gün</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Date Range Picker */}
+          {historyDateMode === 'range' && (
+            <div className="p-3 rounded-xl bg-canvas border border-subtle space-y-2.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-xs sm:text-sm text-secondary min-w-0">
+                  <span className="font-medium whitespace-nowrap">Başlangıç</span>
+                  <input
+                    type="date"
+                    value={historyRangeStart}
+                    onChange={(e) => setHistoryRangeStart(e.target.value)}
+                    className="min-h-[40px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-surface text-primary focus:outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-xs sm:text-sm text-secondary min-w-0">
+                  <span className="font-medium whitespace-nowrap">Bitiş</span>
+                  <input
+                    type="date"
+                    value={historyRangeEnd}
+                    onChange={(e) => setHistoryRangeEnd(e.target.value)}
+                    className="min-h-[40px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-subtle bg-surface text-primary focus:outline-none focus:border-accent"
+                  />
+                </label>
+              </div>
+              {isHistoryRangeInvalid && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg text-xs sm:text-sm"
+                  style={{
+                    backgroundColor: 'var(--warning-soft)',
+                    color: 'var(--warning)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    Başlangıç tarihi bitiş tarihinden sonra olamaz.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSwapHistoryRange}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-surface text-primary border border-subtle text-xs font-semibold hover:bg-surface-hover transition-colors whitespace-nowrap"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>Tarihleri Yer Değiştir</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Subject, Source, Search & Quick Toggles */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 min-w-0">
+            <div className="relative md:col-span-5 min-w-0">
               <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
-                placeholder="Konu veya not ara..."
-                className="pl-9 pr-3 py-1.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
+                placeholder="Konu, kitap adı, ders veya not ara..."
+                className="w-full min-h-[40px] pl-9 pr-8 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
               />
+              {historySearch && (
+                <button
+                  type="button"
+                  onClick={() => setHistorySearch('')}
+                  aria-label="Aramayı temizle"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
             <select
               value={historyFilterSubject}
               onChange={(e) => setHistoryFilterSubject(e.target.value)}
-              className="px-3 py-1.5 text-sm sm:text-base rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent"
+              aria-label="Ders filtresi"
+              className="md:col-span-3 min-h-[40px] px-3 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent min-w-0"
             >
               <option value="Tümü">Tüm Dersler</option>
               {SUBJECTS.map((s) => (
@@ -2119,17 +2513,214 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
                   {s}
                 </option>
               ))}
+              <option value="Kitap Okuma">Kitap Okuma</option>
+            </select>
+            <select
+              value={historyFilterSource}
+              onChange={(e) => setHistoryFilterSource(e.target.value as HistorySourceFilter)}
+              aria-label="Kayıt türü filtresi"
+              className="md:col-span-4 min-h-[40px] px-3 py-1.5 text-sm rounded-lg border border-subtle bg-canvas text-primary focus:outline-none focus:border-accent min-w-0"
+            >
+              <option value="all">Tüm Kayıt Türleri</option>
+              <option value="question_bank">Soru Bankası Testi</option>
+              <option value="free_questions">Serbest Soru Çözümü</option>
+              <option value="reading">Kitap Okuma</option>
+              <option value="other_study">Konu Tekrarı / Diğer</option>
             </select>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHistoryOnlyTimed((prev) => !prev)}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                historyOnlyTimed
+                  ? 'bg-accent-soft text-accent border-accent/35'
+                  : 'bg-canvas text-secondary border-subtle hover:text-primary hover:bg-surface-hover'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>Yalnızca Süreli Kayıtlar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOnlyWithWrong((prev) => !prev)}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                historyOnlyWithWrong
+                  ? 'bg-accent-soft text-accent border-accent/35'
+                  : 'bg-canvas text-secondary border-subtle hover:text-primary hover:bg-surface-hover'
+              }`}
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Yanlışı Olanlar</span>
+            </button>
+          </div>
+
+          {/* Live Filtered Summary Strip */}
+          {activeHistoryFilterCount > 0 && !isHistoryRangeInvalid && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-accent-soft/60 border border-accent/25 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-primary">
+              <span className="font-bold text-accent">{historyDateScopeLabel}</span>
+              <span className="text-muted">·</span>
+              <span className="font-mono tabular-nums font-semibold">
+                {historySummary.count} kayıt
+              </span>
+              {historySummary.totalMinutes > 0 && (
+                <>
+                  <span className="text-muted">·</span>
+                  <span className="font-mono tabular-nums">
+                    Toplam {historySummary.totalMinutes} dk
+                    {historySummary.totalMinutes >= 60
+                      ? ` (${formatMinutesReadable(historySummary.totalMinutes)})`
+                      : ''}
+                  </span>
+                </>
+              )}
+              {historySummary.totalQuestions > 0 && (
+                <>
+                  <span className="text-muted">·</span>
+                  <span className="font-mono tabular-nums">
+                    {historySummary.totalQuestions} soru
+                    {historySummary.accuracyPct !== null
+                      ? ` (%${formatTRNumber(historySummary.accuracyPct, 1)} doğruluk)`
+                      : ''}
+                  </span>
+                </>
+              )}
+              {historySummary.totalPages > 0 && (
+                <>
+                  <span className="text-muted">·</span>
+                  <span className="font-mono tabular-nums">
+                    {historySummary.totalPages} sayfa okuma
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
-        {filteredStudyLogs.length === 0 ? (
-          <div className="py-10 text-center text-base text-muted">
-            Seçilen filtreye uygun çalışma kaydı bulunamadı.
+        {/* Filtered Results or Smart Empty State */}
+        {isHistoryRangeInvalid ? (
+          <div className="py-10 text-center space-y-3">
+            <p className="text-base text-muted">
+              Tarih aralığı geçersiz. Başlangıç tarihini bitiş tarihinden önce olacak şekilde düzelt.
+            </p>
+            <button
+              type="button"
+              onClick={handleSwapHistoryRange}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-accent-fg text-sm font-semibold hover:opacity-95 transition-opacity"
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+              <span>Tarihleri Yer Değiştir</span>
+            </button>
+          </div>
+        ) : filteredHistoryItems.length === 0 ? (
+          <div className="py-10 text-center space-y-3">
+            <p className="text-base text-muted">
+              {historyDateMode === 'day' && historySelectedDate
+                ? `${formatTurkishDate(historySelectedDate)} tarihinde ${
+                    activeHistoryFilterCount > 1
+                      ? 'seçili filtrelere uygun çalışma kaydı'
+                      : 'kayıtlı çalışma'
+                  } bulunmuyor.`
+                : 'Seçilen filtrelere uygun çalışma veya okuma kaydı bulunamadı.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {historyDateMode === 'day' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistorySelectedDate((prev) =>
+                      addDaysISO(prev || todayISOForHistory, -1)
+                    )
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-subtle bg-canvas text-sm font-medium text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Önceki Gün</span>
+                </button>
+              )}
+              {activeHistoryFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetHistoryFilters}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-accent text-accent-fg text-sm font-semibold hover:opacity-95 transition-opacity"
+                >
+                  <span>
+                    {historyDateMode === 'day'
+                      ? 'Tüm Tarihleri Göster'
+                      : 'Filtreleri Temizle'}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="mt-4 md:mt-0 space-y-3 md:space-y-0 md:divide-y md:divide-[var(--border-subtle)]">
-            {filteredStudyLogs.map((log) => {
+            {filteredHistoryItems.map((item) => {
+              if (item.kind === 'reading') {
+                const rLog = item.log;
+                return (
+                  <div
+                    key={item.id}
+                    className="p-4 rounded-xl bg-canvas border border-subtle md:p-0 md:py-4 md:rounded-none md:bg-transparent md:border-0 flex flex-col md:flex-row md:items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-muted">
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                          style={{
+                            backgroundColor: 'var(--info-soft)',
+                            color: 'var(--info)',
+                            borderColor: 'color-mix(in srgb, var(--info) 28%, transparent)',
+                          }}
+                        >
+                          <BookOpen className="w-3 h-3 shrink-0" />
+                          <span>Kitap Okuma</span>
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {formatTurkishDate(rLog.date)}
+                        </span>
+                      </div>
+                      <div className="text-base font-semibold text-primary break-words">
+                        {rLog.bookTitle}
+                      </div>
+                      {rLog.notes && (
+                        <p className="text-sm text-secondary leading-relaxed break-words">
+                          Not: {rLog.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap md:flex-col items-center md:items-end justify-between md:justify-start gap-2 shrink-0 pt-2 md:pt-0 border-t border-subtle md:border-0">
+                      <div className="flex flex-wrap items-center gap-3 text-sm font-mono tabular-nums text-secondary">
+                        <span className="inline-flex items-center gap-1">
+                          <BookOpen className="w-4 h-4 text-muted" />
+                          {rLog.pages} sayfa
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-4 h-4 text-muted" />
+                          {rLog.durationMinutes > 0 ? `${rLog.durationMinutes} dk` : 'Süre girilmedi'}
+                        </span>
+                      </div>
+                      {isCoach && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteReadingLog(rLog.id)}
+                            aria-label="Okuma kaydını sil"
+                            title="Sil"
+                            className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              const log = item.log;
               const pace = isPaceEligibleStudyLog(log)
                 ? evaluatePace(
                     log.durationMinutes,
@@ -2141,7 +2732,7 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
               const badgeStyle = getSubjectBadgeStyle(log.subject);
               return (
                 <div
-                  key={log.id}
+                  key={item.id}
                   className="p-4 rounded-xl bg-canvas border border-subtle md:p-0 md:py-4 md:rounded-none md:bg-transparent md:border-0 flex flex-col md:flex-row md:items-start justify-between gap-3"
                 >
                   <div className="min-w-0 space-y-1.5">
@@ -2176,7 +2767,8 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
                     )}
                     {log.errorCauses.length > 0 && (
                       <div className="text-sm text-secondary">
-                        Hata kök nedeni: <span className="font-medium">{log.errorCauses.join(' / ')}</span>
+                        Hata kök nedeni:{' '}
+                        <span className="font-medium">{log.errorCauses.join(' / ')}</span>
                       </div>
                     )}
                     {getStudyLogLessons(log).length > 0 && (

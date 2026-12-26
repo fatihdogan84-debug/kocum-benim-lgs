@@ -74,20 +74,114 @@ export const MAX_NICKNAME_LENGTH = 20;
 
 export type PlannerDesktopViewMode = 'board' | 'daily';
 
+export type CustomThemeBaseMode = 'light' | 'dark';
+
+export interface CustomThemeConfig {
+  baseMode: CustomThemeBaseMode;
+  canvas: string;
+  surface: string;
+  accent: string;
+  secondaryAccent: string;
+  text: string;
+}
+
+export interface CustomThemePreset {
+  id: string;
+  name: string;
+  config: CustomThemeConfig;
+}
+
+export const DEFAULT_CUSTOM_THEME: CustomThemeConfig = {
+  baseMode: 'light',
+  canvas: '#f8f6f2',
+  surface: '#ffffff',
+  accent: '#2563eb',
+  secondaryAccent: '#0d9488',
+  text: '#1e293b',
+};
+
+export const CUSTOM_THEME_PRESETS: CustomThemePreset[] = [
+  {
+    id: 'warm-cream',
+    name: 'Sıcak Krem',
+    config: {
+      baseMode: 'light',
+      canvas: '#faf5ee',
+      surface: '#ffffff',
+      accent: '#c2410c',
+      secondaryAccent: '#0f766e',
+      text: '#291d14',
+    },
+  },
+  {
+    id: 'night-emerald',
+    name: 'Gece Zümrüt',
+    config: {
+      baseMode: 'dark',
+      canvas: '#0b1614',
+      surface: '#122421',
+      accent: '#10b981',
+      secondaryAccent: '#38bdf8',
+      text: '#ecfdf5',
+    },
+  },
+  {
+    id: 'watermelon-navy',
+    name: 'Karpuz & Lacivert',
+    config: {
+      baseMode: 'light',
+      canvas: '#f4f7fc',
+      surface: '#ffffff',
+      accent: '#1d4ed8',
+      secondaryAccent: '#e11d48',
+      text: '#0f172a',
+    },
+  },
+];
+
 export interface DeviceUiPrefs {
   sidebarCollapsed: boolean;
   plannerDesktopView: PlannerDesktopViewMode;
+  customThemeEnabled: boolean;
+  customTheme: CustomThemeConfig;
 }
 
 export const DEFAULT_DEVICE_UI_PREFS: DeviceUiPrefs = {
   sidebarCollapsed: false,
   plannerDesktopView: 'board',
+  customThemeEnabled: false,
+  customTheme: { ...DEFAULT_CUSTOM_THEME },
 };
+
+export function normalizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const r = trimmed[1];
+    const g = trimmed[2];
+    const b = trimmed[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
+export function sanitizeCustomThemeConfig(raw?: Partial<CustomThemeConfig> | null): CustomThemeConfig {
+  const baseMode: CustomThemeBaseMode = raw?.baseMode === 'dark' ? 'dark' : 'light';
+  return {
+    baseMode,
+    canvas: normalizeHexColor(raw?.canvas, DEFAULT_CUSTOM_THEME.canvas),
+    surface: normalizeHexColor(raw?.surface, DEFAULT_CUSTOM_THEME.surface),
+    accent: normalizeHexColor(raw?.accent, DEFAULT_CUSTOM_THEME.accent),
+    secondaryAccent: normalizeHexColor(raw?.secondaryAccent, DEFAULT_CUSTOM_THEME.secondaryAccent),
+    text: normalizeHexColor(raw?.text, DEFAULT_CUSTOM_THEME.text),
+  };
+}
 
 export function loadDeviceUiPrefs(): DeviceUiPrefs {
   try {
     const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_DEVICE_UI_PREFS };
+    if (!raw) return { ...DEFAULT_DEVICE_UI_PREFS, customTheme: { ...DEFAULT_CUSTOM_THEME } };
     const parsed = JSON.parse(raw) as Partial<DeviceUiPrefs>;
     const sidebarCollapsed =
       typeof parsed.sidebarCollapsed === 'boolean'
@@ -97,9 +191,14 @@ export function loadDeviceUiPrefs(): DeviceUiPrefs {
       parsed.plannerDesktopView === 'board' || parsed.plannerDesktopView === 'daily'
         ? parsed.plannerDesktopView
         : DEFAULT_DEVICE_UI_PREFS.plannerDesktopView;
-    return { sidebarCollapsed, plannerDesktopView };
+    const customThemeEnabled =
+      typeof parsed.customThemeEnabled === 'boolean'
+        ? parsed.customThemeEnabled
+        : false;
+    const customTheme = sanitizeCustomThemeConfig(parsed.customTheme);
+    return { sidebarCollapsed, plannerDesktopView, customThemeEnabled, customTheme };
   } catch {
-    return { ...DEFAULT_DEVICE_UI_PREFS };
+    return { ...DEFAULT_DEVICE_UI_PREFS, customTheme: { ...DEFAULT_CUSTOM_THEME } };
   }
 }
 
@@ -121,11 +220,253 @@ export function saveDeviceUiPrefs(patch: Partial<DeviceUiPrefs>): void {
       ...(patch.plannerDesktopView === 'board' || patch.plannerDesktopView === 'daily'
         ? { plannerDesktopView: patch.plannerDesktopView }
         : {}),
+      ...(typeof patch.customThemeEnabled === 'boolean'
+        ? { customThemeEnabled: patch.customThemeEnabled }
+        : {}),
+      ...(patch.customTheme
+        ? { customTheme: sanitizeCustomThemeConfig(patch.customTheme) }
+        : {}),
     };
     window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = normalizeHexColor(hex, '#000000').slice(1);
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${[clamp(r), clamp(g), clamp(b)]
+    .map((v) => v.toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+export function mixHex(hexA: string, hexB: string, weightB: number): string {
+  const w = Math.max(0, Math.min(1, weightB));
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  return rgbToHex(
+    r1 + (r2 - r1) * w,
+    g1 + (g2 - g1) * w,
+    b1 + (b2 - b1) * w
+  );
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(2)})`;
+}
+
+export function getRelativeLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function getContrastRatio(hexA: string, hexB: string): number {
+  const l1 = getRelativeLuminance(hexA);
+  const l2 = getRelativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Picks `#ffffff` or `#0f172a` based on WCAG contrast ratio against `bgHex`
+ * so button labels remain legible on every custom accent color.
+ */
+export function getAutoReadableForeground(bgHex: string): '#ffffff' | '#0f172a' {
+  const whiteContrast = getContrastRatio(bgHex, '#ffffff');
+  const darkContrast = getContrastRatio(bgHex, '#0f172a');
+  return whiteContrast >= darkContrast ? '#ffffff' : '#0f172a';
+}
+
+export function evaluateCustomThemeContrast(cfg: CustomThemeConfig): {
+  canvasRatio: number;
+  surfaceRatio: number;
+  minRatio: number;
+  isLowContrast: boolean;
+} {
+  const canvasRatio = getContrastRatio(cfg.canvas, cfg.text);
+  const surfaceRatio = getContrastRatio(cfg.surface, cfg.text);
+  const minRatio = Math.min(canvasRatio, surfaceRatio);
+  return {
+    canvasRatio,
+    surfaceRatio,
+    minRatio,
+    isLowContrast: minRatio < 4.5,
+  };
+}
+
+/**
+ * Automatically adjusts text (and gently harmonizes canvas/surface if they disagree on polarity)
+ * so both canvas and card surfaces meet WCAG AA (>= 4.5:1) contrast with the main text color.
+ */
+export function fixCustomThemeContrast(cfg: CustomThemeConfig): CustomThemeConfig {
+  const isDark = cfg.baseMode === 'dark';
+  let nextCanvas = cfg.canvas;
+  let nextSurface = cfg.surface;
+
+  // Ensure both canvas and surface match the chosen baseMode luminance band if heavily mismatched
+  if (isDark) {
+    if (getRelativeLuminance(nextCanvas) > 0.22) {
+      nextCanvas = mixHex(nextCanvas, '#0b1120', 0.8);
+    }
+    if (getRelativeLuminance(nextSurface) > 0.28) {
+      nextSurface = mixHex(nextSurface, '#131d31', 0.78);
+    }
+  } else {
+    if (getRelativeLuminance(nextCanvas) < 0.45) {
+      nextCanvas = mixHex(nextCanvas, '#f8fafc', 0.82);
+    }
+    if (getRelativeLuminance(nextSurface) < 0.5) {
+      nextSurface = mixHex(nextSurface, '#ffffff', 0.85);
+    }
+  }
+
+  const preferredText = isDark ? '#f8fafc' : '#0f172a';
+  const altText = isDark ? '#0f172a' : '#f8fafc';
+  const prefMin = Math.min(
+    getContrastRatio(nextCanvas, preferredText),
+    getContrastRatio(nextSurface, preferredText)
+  );
+  const altMin = Math.min(
+    getContrastRatio(nextCanvas, altText),
+    getContrastRatio(nextSurface, altText)
+  );
+
+  return {
+    ...cfg,
+    canvas: nextCanvas,
+    surface: nextSurface,
+    text: prefMin >= altMin ? preferredText : altText,
+  };
+}
+
+const CUSTOM_THEME_CSS_VAR_KEYS = [
+  '--bg-canvas',
+  '--bg-surface',
+  '--bg-surface-muted',
+  '--bg-surface-hover',
+  '--border-subtle',
+  '--border-strong',
+  '--text-primary',
+  '--text-secondary',
+  '--text-muted',
+  '--accent',
+  '--accent-hover',
+  '--accent-soft',
+  '--accent-fg',
+  '--accent-text',
+  '--success',
+  '--success-soft',
+  '--warning',
+  '--warning-soft',
+  '--info',
+  '--info-soft',
+  '--chart-grid',
+  '--chart-axis',
+] as const;
+
+export function deriveCustomThemeCssVars(cfg: CustomThemeConfig): Record<string, string> {
+  const safe = sanitizeCustomThemeConfig(cfg);
+  const isDark = safe.baseMode === 'dark';
+
+  const surfaceMuted = mixHex(safe.surface, isDark ? '#ffffff' : '#0f172a', isDark ? 0.06 : 0.045);
+  const surfaceHover = mixHex(safe.surface, isDark ? '#ffffff' : '#0f172a', isDark ? 0.11 : 0.085);
+  const borderSubtle = mixHex(safe.surface, safe.text, isDark ? 0.16 : 0.14);
+  const borderStrong = mixHex(safe.surface, safe.text, isDark ? 0.28 : 0.25);
+
+  const textSecondary = mixHex(safe.text, safe.surface, isDark ? 0.2 : 0.24);
+  const textMuted = mixHex(safe.text, safe.surface, isDark ? 0.36 : 0.4);
+
+  const accentHover = mixHex(safe.accent, isDark ? '#ffffff' : '#000000', 0.14);
+  const accentSoft = isDark
+    ? hexToRgba(safe.accent, 0.16)
+    : mixHex(safe.surface, safe.accent, 0.11);
+  const accentFg = getAutoReadableForeground(safe.accent);
+
+  let accentText = safe.accent;
+  if (getContrastRatio(safe.surface, accentText) < 4.2) {
+    accentText = mixHex(safe.accent, isDark ? '#ffffff' : '#0f172a', 0.32);
+  }
+
+  let infoColor = safe.secondaryAccent;
+  if (getContrastRatio(safe.surface, infoColor) < 3.6) {
+    infoColor = mixHex(safe.secondaryAccent, isDark ? '#ffffff' : '#0f172a', 0.28);
+  }
+  const infoSoft = isDark
+    ? hexToRgba(safe.secondaryAccent, 0.16)
+    : mixHex(safe.surface, safe.secondaryAccent, 0.12);
+
+  return {
+    '--bg-canvas': safe.canvas,
+    '--bg-surface': safe.surface,
+    '--bg-surface-muted': surfaceMuted,
+    '--bg-surface-hover': surfaceHover,
+    '--border-subtle': borderSubtle,
+    '--border-strong': borderStrong,
+    '--text-primary': safe.text,
+    '--text-secondary': textSecondary,
+    '--text-muted': textMuted,
+    '--accent': safe.accent,
+    '--accent-hover': accentHover,
+    '--accent-soft': accentSoft,
+    '--accent-fg': accentFg,
+    '--accent-text': accentText,
+    '--success': isDark ? '#4ade80' : '#15803d',
+    '--success-soft': isDark ? 'rgba(74, 222, 128, 0.14)' : '#f0fdf4',
+    '--warning': isDark ? '#fbbf24' : '#b45309',
+    '--warning-soft': isDark ? 'rgba(251, 191, 36, 0.14)' : '#fffbeb',
+    '--info': infoColor,
+    '--info-soft': infoSoft,
+    '--chart-grid': borderSubtle,
+    '--chart-axis': textMuted,
+  };
+}
+
+export function applyThemeToDocument(themeId: ThemeId, customTheme: CustomThemeConfig): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.setAttribute('data-theme', themeId);
+
+  let metaTag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!metaTag) {
+    metaTag = document.createElement('meta');
+    metaTag.name = 'theme-color';
+    document.head.appendChild(metaTag);
+  }
+
+  if (themeId === 'custom') {
+    const safe = sanitizeCustomThemeConfig(customTheme);
+    const vars = deriveCustomThemeCssVars(safe);
+    root.setAttribute('data-theme-mode', safe.baseMode);
+    root.style.colorScheme = safe.baseMode;
+    for (const [k, v] of Object.entries(vars)) {
+      root.style.setProperty(k, v);
+    }
+    metaTag.content = safe.canvas;
+    return;
+  }
+
+  // Preset theme: remove any inline custom overrides so stylesheet tokens apply cleanly
+  for (const key of CUSTOM_THEME_CSS_VAR_KEYS) {
+    root.style.removeProperty(key);
+  }
+  root.style.removeProperty('color-scheme');
+  const themeMeta = getThemeCatalogItem(themeId);
+  root.setAttribute('data-theme-mode', themeMeta.mode);
+  metaTag.content = themeMeta.themeColor;
 }
 
 export const DEFAULT_PERSONALIZATION: PersonalizationPrefs = {

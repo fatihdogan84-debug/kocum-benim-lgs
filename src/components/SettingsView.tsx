@@ -35,7 +35,13 @@ import { AppData, DashboardCardOrder, DayOfWeekKey, Season, Subject, ThemeId } f
 import {
   AVATAR_OPTIONS,
   BG_TEXTURE_OPTIONS,
+  CUSTOM_THEME_PRESETS,
+  CustomThemeConfig,
+  DEFAULT_CUSTOM_THEME,
+  evaluateCustomThemeContrast,
+  fixCustomThemeContrast,
   MAX_NICKNAME_LENGTH,
+  mixHex,
   PersonalizationPrefs,
   playSuccessDing,
   sanitizeNickname,
@@ -99,6 +105,10 @@ interface SettingsViewProps {
   onLockCoachSession: () => void;
   personalization: PersonalizationPrefs;
   onUpdatePersonalization: (patch: Partial<PersonalizationPrefs>) => void;
+  customThemeEnabled: boolean;
+  customTheme: CustomThemeConfig;
+  onSelectCustomThemeMode: (enabled: boolean) => void;
+  onUpdateCustomTheme: (next: CustomThemeConfig) => void;
   rememberDevice?: boolean;
   showIosSafariHint?: boolean;
 }
@@ -124,6 +134,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLockCoachSession,
   personalization,
   onUpdatePersonalization,
+  customThemeEnabled,
+  customTheme,
+  onSelectCustomThemeMode,
+  onUpdateCustomTheme,
   rememberDevice = true,
   showIosSafariHint = false,
 }) => {
@@ -303,6 +317,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleThemeChange = (theme: ThemeId) => {
+    if (theme === 'custom') {
+      onSelectCustomThemeMode(true);
+      return;
+    }
+    onSelectCustomThemeMode(false);
     onUpdateData((prev) => ({
       ...prev,
       settings: {
@@ -319,6 +338,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     handleThemeChange(picked.id);
     showMessage('success', `Sürpriz tema uygulandı: ${picked.name}`);
   };
+
+  const customContrast = useMemo(
+    () => evaluateCustomThemeContrast(customTheme),
+    [customTheme]
+  );
 
   const handleDashboardCardOrderChange = (dashboardCardOrder: DashboardCardOrder) => {
     onUpdateData((prev) => ({
@@ -569,6 +593,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
   };
 
+  const handleStepTemplateDayFreeTime = (day: DayOfWeekKey, deltaMinutes: number) => {
+    if (!isCoach) return;
+    onUpdateData((prev) => {
+      const current = getEffectiveWeeklyFreeTimeTemplate(prev);
+      const currentMins = current[day];
+      const clamped = Math.min(720, Math.max(0, Math.round(currentMins + deltaMinutes)));
+      return {
+        ...prev,
+        weeklyFreeTimeTemplate: {
+          ...current,
+          [day]: clamped,
+        },
+      };
+    });
+  };
+
   const handleResetWeeklyFreeTemplate = () => {
     if (!isCoach) return;
     onUpdateData((prev) => ({
@@ -808,7 +848,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {/* 1. Theme Selector (8 Themes — always accessible, 4x2 desktop grid) */}
+      {/* 1. Theme Selector (8 Preset Themes + 9th Custom Theme — always accessible without PIN) */}
       <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -816,7 +856,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-primary">Görünüm Teması</h2>
               <p className="text-xs sm:text-sm text-muted">
-                8 göz dostu tema · İstediğin an tek tıkla değiştirebilirsin
+                8 hazır tema + Kendi Temam (Özel) · İstediğin an tek tıkla değiştirebilirsin
               </p>
             </div>
           </div>
@@ -831,9 +871,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {THEME_CATALOG.map((t) => {
-            const active = data.settings.theme === t.id;
+            const active = !customThemeEnabled && data.settings.theme === t.id;
             return (
               <button
                 key={t.id}
@@ -935,7 +975,273 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             );
           })}
+
+          {/* 9th Theme Card: Kendi Temam (Özel) */}
+          {(() => {
+            const customBorder = mixHex(
+              customTheme.surface,
+              customTheme.text,
+              customTheme.baseMode === 'dark' ? 0.2 : 0.16
+            );
+            const customMuted = mixHex(customTheme.text, customTheme.surface, 0.4);
+            return (
+              <button
+                type="button"
+                onClick={() => handleThemeChange('custom')}
+                aria-pressed={customThemeEnabled}
+                className={`p-3.5 rounded-xl border text-left transition-colors flex flex-col justify-between gap-2.5 min-w-0 ${
+                  customThemeEnabled
+                    ? 'border-accent bg-accent-soft ring-1 ring-[var(--accent)]'
+                    : 'border-subtle bg-canvas hover:bg-surface-hover'
+                }`}
+              >
+                <div
+                  className="w-full h-16 rounded-lg border overflow-hidden flex p-1.5 gap-1.5"
+                  style={{
+                    backgroundColor: customTheme.canvas,
+                    borderColor: customBorder,
+                  }}
+                  aria-hidden="true"
+                >
+                  <div
+                    className="w-6 rounded-sm p-1 flex flex-col gap-1 shrink-0 border"
+                    style={{
+                      backgroundColor: customTheme.surface,
+                      borderColor: customBorder,
+                    }}
+                  >
+                    <span
+                      className="h-1.5 w-full rounded-xs"
+                      style={{ backgroundColor: customTheme.accent }}
+                    />
+                    <span
+                      className="h-1 w-3/4 rounded-xs opacity-65"
+                      style={{ backgroundColor: customMuted }}
+                    />
+                    <span
+                      className="h-1 w-2/3 rounded-xs opacity-50"
+                      style={{ backgroundColor: customTheme.secondaryAccent }}
+                    />
+                  </div>
+                  <div
+                    className="flex-1 rounded-sm p-1.5 flex flex-col justify-between border min-w-0"
+                    style={{
+                      backgroundColor: customTheme.surface,
+                      borderColor: customBorder,
+                    }}
+                  >
+                    <div className="space-y-1">
+                      <div
+                        className="h-1.5 w-3/5 rounded-xs"
+                        style={{ backgroundColor: customTheme.text, opacity: 0.85 }}
+                      />
+                      <div
+                        className="h-1 w-4/5 rounded-xs"
+                        style={{ backgroundColor: customMuted, opacity: 0.55 }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="h-2.5 w-9 rounded-xs"
+                        style={{ backgroundColor: customTheme.accent }}
+                      />
+                      <span
+                        className="h-2.5 w-6 rounded-xs"
+                        style={{ backgroundColor: customTheme.secondaryAccent }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-sm sm:text-base font-bold text-primary truncate">
+                      Kendi Temam (Özel)
+                    </span>
+                    {customThemeEnabled && <Check className="w-4 h-4 text-accent shrink-0" />}
+                  </div>
+                  <p className="text-xs text-muted leading-snug line-clamp-2">
+                    Renk seçiciyle zemin, kart ve vurguları kendine göre tasarla
+                  </p>
+                  <div className="pt-1 flex items-center gap-1.5 text-[11px] font-medium">
+                    <span className="px-1.5 py-0.5 rounded bg-surface-muted text-secondary">
+                      {customTheme.baseMode === 'dark' ? 'Koyu Taban' : 'Açık Taban'}
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 rounded font-semibold"
+                      style={{
+                        backgroundColor: 'var(--info-soft)',
+                        color: 'var(--info)',
+                      }}
+                    >
+                      Renk Stüdyosu
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })()}
         </div>
+
+        {/* Custom Theme Color Studio (Visible when 9th theme is selected; strictly device-local) */}
+        {customThemeEnabled && (
+          <div className="rounded-xl border border-accent/45 bg-canvas p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-accent shrink-0" />
+                  <h3 className="text-base font-bold text-primary">
+                    Özel Tema Renk Stüdyosu
+                  </h3>
+                  <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-surface-muted text-secondary">
+                    Sadece Bu Cihaz
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-muted mt-0.5">
+                  Renkler anında uygulanır; kenarlık, soluk metin ve buton yazısı okunabilirliği otomatik hesaplanır.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateCustomTheme({ ...DEFAULT_CUSTOM_THEME })}
+                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface-hover inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Varsayılan Özel Renklere Dön</span>
+              </button>
+            </div>
+
+            {/* Base Mode + Starter Presets Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-subtle">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                  Taban Modu:
+                </span>
+                <div
+                  role="group"
+                  aria-label="Özel tema taban modu"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-surface-muted border border-subtle"
+                >
+                  {(
+                    [
+                      { id: 'light', label: 'Açık Taban' },
+                      { id: 'dark', label: 'Koyu Taban' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateCustomTheme({
+                          ...customTheme,
+                          baseMode: m.id,
+                        })
+                      }
+                      className={`min-h-[36px] px-3 py-1 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                        customTheme.baseMode === m.id
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-muted mr-0.5">Hazır Başlangıç:</span>
+                {CUSTOM_THEME_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onUpdateCustomTheme({ ...preset.config })}
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg border border-subtle bg-surface text-xs font-semibold text-primary hover:bg-surface-hover inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full border border-subtle shrink-0"
+                      style={{ backgroundColor: preset.config.accent }}
+                    />
+                    <span>{preset.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 5 Color Pickers with Hex Preview */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {(
+                [
+                  { key: 'canvas', label: 'Sayfa Zemini', hint: 'Ana arka plan' },
+                  { key: 'surface', label: 'Kart / Panel Zemini', hint: 'Kartlar ve paneller' },
+                  { key: 'accent', label: 'Ana Vurgu Rengi', hint: 'Butonlar & aktif sekme' },
+                  { key: 'secondaryAccent', label: 'İkincil Vurgu Rengi', hint: 'Rozetler & ikincil vurgu' },
+                  { key: 'text', label: 'Ana Metin Rengi', hint: 'Başlık & gövde yazısı' },
+                ] as const
+              ).map((field) => {
+                const value = customTheme[field.key];
+                return (
+                  <label
+                    key={field.key}
+                    className="rounded-xl border border-subtle bg-surface p-3 flex flex-col justify-between gap-2 cursor-pointer hover:bg-surface-hover/50 transition-colors min-w-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-primary truncate">
+                        {field.label}
+                      </div>
+                      <div className="text-[11px] text-muted truncate">{field.hint}</div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <input
+                        type="color"
+                        value={value}
+                        aria-label={field.label}
+                        onChange={(e) =>
+                          onUpdateCustomTheme({
+                            ...customTheme,
+                            [field.key]: e.target.value,
+                          })
+                        }
+                        className="w-10 h-9 rounded-lg border border-subtle bg-transparent cursor-pointer shrink-0 p-0.5"
+                      />
+                      <span className="text-xs font-mono uppercase font-semibold text-secondary px-2 py-1 rounded bg-canvas border border-subtle">
+                        {value}
+                      </span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            {/* WCAG Contrast Guard Banner (< 4.5:1) */}
+            {customContrast.isLowContrast && (
+              <div
+                className="rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+                style={{
+                  backgroundColor: 'var(--warning-soft)',
+                  color: 'var(--warning)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-start gap-2 text-xs sm:text-sm font-medium min-w-0 flex-1">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Metin ve zemin renkleri birbirine çok yakın, okuması zor olabilir (kontrast:{' '}
+                    <strong className="font-mono">{formatTRNumber(customContrast.minRatio, 1)}:1</strong>
+                    , önerilen ≥ 4,5:1).
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateCustomTheme(fixCustomThemeContrast(customTheme))}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+                >
+                  Kontrastı Otomatik Düzelt
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Dashboard Card Order Setting (8-theme compatible, backwards compatible) */}
         <div className="pt-4 border-t border-subtle space-y-3">
@@ -1431,49 +1737,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </span>
                     </div>
                     <span className="text-sm font-bold font-mono tabular-nums text-accent shrink-0">
-                      {mins === 0 ? 'Mola (0)' : formatMinutesReadable(mins)}
+                      {mins === 0 ? '0 dk (Mola)' : formatMinutesReadable(mins)}
                     </span>
                   </div>
 
                   {isCoach ? (
                     <>
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-1.5">
                         <button
                           type="button"
-                          onClick={() => handleTemplateDayFreeTimeChange(day, mins - 30)}
+                          onClick={() => handleStepTemplateDayFreeTime(day, -30)}
                           disabled={mins <= 0}
                           aria-label={`${day} serbest zamanı 30 dk azalt`}
-                          className="min-h-[38px] flex-1 px-2 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-40 inline-flex items-center justify-center gap-1 text-xs font-semibold"
+                          className="min-h-[40px] flex-1 px-2 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-40 inline-flex items-center justify-center gap-1 text-xs font-semibold"
                         >
                           <Minus className="w-3.5 h-3.5" />
                           <span>30 dk</span>
                         </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={720}
+                          step={30}
+                          inputMode="numeric"
+                          aria-label={`${day} serbest zaman dakika`}
+                          value={mins}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === '') return;
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed)) {
+                              handleTemplateDayFreeTimeChange(day, parsed);
+                            }
+                          }}
+                          className="w-16 min-h-[40px] px-1.5 py-1 rounded-lg border border-subtle bg-surface text-center text-xs font-mono tabular-nums text-primary"
+                        />
                         <button
                           type="button"
-                          onClick={() => handleTemplateDayFreeTimeChange(day, mins + 30)}
+                          onClick={() => handleStepTemplateDayFreeTime(day, 30)}
                           disabled={mins >= 720}
                           aria-label={`${day} serbest zamanı 30 dk artır`}
-                          className="min-h-[38px] flex-1 px-2 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-40 inline-flex items-center justify-center gap-1 text-xs font-semibold"
+                          className="min-h-[40px] flex-1 px-2 rounded-lg border border-subtle bg-surface text-primary hover:bg-surface-hover disabled:opacity-40 inline-flex items-center justify-center gap-1 text-xs font-semibold"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>30 dk</span>
                         </button>
                       </div>
                       <div className="flex flex-wrap gap-1">
-                        {[0, 120, 180, 240, 300, 360, 480, 600].map((chipMin) => {
+                        {[0, 60, 120, 180, 240, 300, 360, 480, 600].map((chipMin) => {
                           const active = mins === chipMin;
                           return (
                             <button
                               key={chipMin}
                               type="button"
                               onClick={() => handleTemplateDayFreeTimeChange(day, chipMin)}
-                              className={`min-h-[30px] px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono tabular-nums transition-colors ${
+                              className={`min-h-[32px] px-2 py-0.5 rounded-md border text-[11px] font-semibold font-mono tabular-nums transition-colors ${
                                 active
                                   ? 'bg-accent text-accent-fg border-accent'
                                   : 'bg-surface text-secondary border-subtle hover:text-primary hover:bg-surface-hover'
                               }`}
                             >
-                              {chipMin === 0 ? '0' : `${chipMin / 60}sa`}
+                              {chipMin === 0 ? '0 (Mola)' : `${chipMin / 60} sa`}
                             </button>
                           );
                         })}

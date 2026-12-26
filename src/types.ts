@@ -408,36 +408,6 @@ export interface BookMetaOverride {
   updatedAt: number;
 }
 
-export type NtfyEventKey =
-  | 'plannedTaskCompleted'
-  | 'allDailyTasksCompleted'
-  | 'mockExamSaved'
-  | 'bookCompleted'
-  | 'freeStudySaved'
-  | 'readingSessionSaved'
-  | 'miniQuizCompleted'
-  | 'taskStarted';
-
-export interface NotificationEventSettings {
-  plannedTaskCompleted: boolean;
-  allDailyTasksCompleted: boolean;
-  mockExamSaved: boolean;
-  bookCompleted: boolean;
-  freeStudySaved: boolean;
-  readingSessionSaved: boolean;
-  miniQuizCompleted: boolean;
-  taskStarted: boolean;
-}
-
-export interface NotificationSettings {
-  enabled: boolean;
-  ntfyTopic: string;
-  relayUrl?: string;
-  onlyInStudentMode: boolean;
-  events: NotificationEventSettings;
-  updatedAt?: string;
-}
-
 export interface AppData {
   version: number;
   role: UserRole;
@@ -452,7 +422,6 @@ export interface AppData {
   weeklyFreeTimeTemplate?: Partial<Record<DayOfWeekKey, number>>; // Optional default daily free time in minutes (Pazartesi–Pazar)
   dailyFreeTimeOverrides?: Record<string, DailyFreeTimeOverride>; // Optional YYYY-MM-DD date-specific free time overrides (only diffs from template)
   densityPercentThresholds?: DensityPercentThresholds; // Optional percentage thresholds (defaults 30 / 55 / 75)
-  notificationSettings?: NotificationSettings; // Optional ntfy.sh parent push notification settings
   writtenExams: WrittenExam[];
   mockExams: MockExam[];
   dailyCheckIns: Record<string, DailyCheckIn>;

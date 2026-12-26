@@ -86,7 +86,6 @@ import {
   verifyPin,
 } from '../utils/pinSecurity';
 import { createCleanData, createDemoData } from '../data/demoData';
-import { NtfySettingsCard } from './NtfySettingsCard';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -2205,19 +2204,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           })}
         </div>
       </section>
-
-      {/* 4.5. Instant Parent Phone Notifications via ntfy.sh (STRICTLY Coach mode only) */}
-      {isCoach && (
-        <NtfySettingsCard
-          settings={data.notificationSettings}
-          onSaveSettings={(nextNotificationSettings) => {
-            onUpdateData((prev) => ({
-              ...prev,
-              notificationSettings: nextNotificationSettings,
-            }));
-          }}
-        />
-      )}
 
       {/* 5. Parent / Coach PIN Security (Coach mode only) */}
       {isCoach && (

@@ -108,7 +108,6 @@ import {
   TaskCompletionModal,
   TaskCompletionPayload,
 } from './TaskCompletionModal';
-import { getTodayPlannedTasksStatus, NtfyPendingIntent } from '../utils/ntfyService';
 
 interface PlannerViewProps {
   data: AppData;
@@ -123,7 +122,6 @@ interface PlannerViewProps {
   onOpenMockExamEntry?: (prefill: Omit<MockExamTaskPrefill, 'nonce'>) => void;
   onStartTaskTimer?: (ctx: TaskCompletionContext) => void;
   onCompleteTaskDirect?: (payload: TaskCompletionPayload) => void;
-  onNotifyNtfy?: (intent: NtfyPendingIntent) => void;
 }
 
 interface MoveUndoRecord {
@@ -164,7 +162,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   onOpenMockExamEntry,
   onStartTaskTimer,
   onCompleteTaskDirect,
-  onNotifyNtfy,
 }) => {
   const isCoach = data.role === 'coach';
   const todayISO = getTodayISO();
@@ -1099,18 +1096,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
     const willComplete = !task.completed;
     const resolvedDate = resolvePlannerTaskDateISO(task, todayISO);
-    if (willComplete) {
-      const todayStatusBefore = getTodayPlannedTasksStatus(data);
-      onNotifyNtfy?.({
-        type: 'planned_task_completed',
-        subject: task.subject,
-        taskTitle: task.title,
-        durationMinutes: task.estimatedMinutes || 0,
-        isNonQuestion: true,
-        taskDateISO: resolvedDate,
-        wasTodayAllDoneBefore: todayStatusBefore.allDone,
-      });
-    }
     onUpdateData((prev) => ({
       ...prev,
       plannerTasks: prev.plannerTasks.map((t) =>
@@ -1148,26 +1133,6 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const handleConfirmLinkedSolve = (testId: string, entry: QuestionBankProgressEntry) => {
     const meta = solveTarget;
     if (!meta || meta.test.id !== testId) return;
-    const prevStatus = data.questionBankProgress?.[testId]?.s;
-    if (entry.s === 'solved' && prevStatus !== 'solved') {
-      const todayStatusBefore = getTodayPlannedTasksStatus(data);
-      const linkedTask = data.plannerTasks.find((t) => t.sourceTestId === testId);
-      const taskDateISO = linkedTask
-        ? resolvePlannerTaskDateISO(linkedTask, todayISO)
-        : entry.cd || todayISO;
-      onNotifyNtfy?.({
-        type: 'planned_task_completed',
-        subject: meta.book.lesson,
-        taskTitle: `${meta.book.name} · ${meta.test.name}`,
-        durationMinutes: entry.dur || 0,
-        correct: entry.c,
-        wrong: entry.w,
-        blank: entry.b,
-        isNonQuestion: false,
-        taskDateISO,
-        wasTodayAllDoneBefore: todayStatusBefore.allDone,
-      });
-    }
     onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
     showNotice(`"${meta.test.name}" çözüldü olarak kaydedildi ve çalışma geçmişine işlendi.`);
     onCelebrate?.('Test çözüldü ve kayda işlendi!', `${meta.book.lesson} · ${meta.test.name}`);

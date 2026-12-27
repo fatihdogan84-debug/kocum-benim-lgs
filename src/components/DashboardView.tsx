@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
-  BookMarked,
   BookOpen,
   Calendar,
   CalendarRange,
@@ -11,7 +10,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Circle,
   ClipboardCheck,
   Clock,
   Coffee,
@@ -37,14 +35,15 @@ import {
 import {
   AppData,
   CoachObservation,
-  DailyFocusItem,
   DayOfWeekKey,
   MockExamTaskPrefill,
+  MockExamType,
   MotivationQuote,
   NavTab,
   PlannerTask,
   QuestionBankBook,
   QuestionBankProgressEntry,
+  Subject,
 } from '../types';
 import {
   addDaysISO,
@@ -52,17 +51,12 @@ import {
   calculateMockSummary,
   calculateWeeklyStreak,
   daysBetweenISO,
-  formatDensityPct,
-  formatMinutesReadable,
   formatTRNumber,
   formatTurkishDate,
   formatTurkishShortDate,
   getActiveSeasonInfo,
   getBackupReminderStatus,
-  getDailyFreeTimeTagLabel,
-  getDayLoadSummary,
   getDayOfWeekKey,
-  getDensityVisualStyle,
   getExamPrepProgress,
   getExamTypeLabel,
   getSubjectTargetPace,
@@ -70,6 +64,7 @@ import {
   isMockExamTask,
   isPaceEligibleStudyLog,
   resolvePlannerTaskDateISO,
+  toIstanbulDateKey,
   toggleRestDayInAppData,
 } from '../utils/calculations';
 import { getSubjectIdentity } from '../utils/subjectStyles';
@@ -212,84 +207,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [data.mockExams]
   );
 
-  const todayLoad = useMemo(
-    () =>
-      getDayLoadSummary(data, todayISO, {
-        testLookup,
-        archivedSet,
-        todayISO,
-      }),
-    [data, todayISO, testLookup, archivedSet]
-  );
-
-  const todayAssignedQb = useMemo(() => {
-    const progress = data.questionBankProgress || {};
-    const lookup = testLookup;
-    let testCount = 0;
-    let remainingQuestions = 0;
-    const assignedItems: Array<{
-      testId: string;
-      meta: QuestionBankTestMeta;
-      estimatedMinutes: number;
-    }> = [];
-
-    for (const [testId, entry] of Object.entries(progress)) {
-      if (entry.s !== 'assigned' || entry.at !== todayISO) continue;
-      const meta = lookup.get(testId);
-      if (meta) {
-        if (archivedSet.has(meta.book.id)) continue;
-        testCount += 1;
-        remainingQuestions += meta.test.questionCount;
-        const pace = getSubjectTargetPace(meta.book.lesson, data.settings.paceTargets);
-        assignedItems.push({
-          testId,
-          meta,
-          estimatedMinutes: Math.max(5, Math.round(meta.test.questionCount * pace)),
-        });
-      } else {
-        const linkedTask = data.plannerTasks.find(
-          (t) => t.sourceTestId === testId && !t.completed
-        );
-        const qCount = linkedTask?.targetQuestions || 10;
-        const subj = linkedTask?.subject || 'Matematik';
-        const pace = getSubjectTargetPace(subj, data.settings.paceTargets);
-        testCount += 1;
-        remainingQuestions += linkedTask?.targetQuestions || 0;
-        assignedItems.push({
-          testId,
-          meta: {
-            book: {
-              id: 'linked-book',
-              name: subj,
-              lesson: subj,
-              grade: 7,
-              level: 'Orta',
-              units: [],
-              updatedAt: new Date().toISOString(),
-            },
-            unitName: '',
-            test: {
-              id: testId,
-              name: linkedTask?.title || 'Atanan Test',
-              questionCount: Math.max(1, qCount),
-            },
-          },
-          estimatedMinutes: linkedTask?.estimatedMinutes || Math.max(5, Math.round(qCount * pace)),
-        });
-      }
-    }
-    return { testCount, remainingQuestions, assignedItems };
-  }, [
-    data.questionBankProgress,
-    archivedSet,
-    data.plannerTasks,
-    data.settings.paceTargets,
-    testLookup,
-    todayISO,
-  ]);
-
   const [showAllSeasons, setShowAllSeasons] = useState(false);
-  const [newFocusText, setNewFocusText] = useState('');
   const [editingVision, setEditingVision] = useState(false);
   const [visionSchoolsInput, setVisionSchoolsInput] = useState(
     data.settings.visionBoard.targetSchools.join(', ')
@@ -523,72 +441,288 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }));
   };
 
-  const handleToggleFocus = (id: string) => {
-    const target = todayCheckIn.focusItems.find((f) => f.id === id);
-    const willComplete = target ? !target.completed : false;
-    onUpdateData((prev) => {
-      const current = prev.dailyCheckIns[todayISO] ?? {
-        date: todayISO,
-        energyLevel: 3,
-        focusItems: [],
-      };
-      return {
-        ...prev,
-        dailyCheckIns: {
-          ...prev.dailyCheckIns,
-          [todayISO]: {
-            ...current,
-            focusItems: current.focusItems.map((f) =>
-              f.id === id ? { ...f, completed: !f.completed } : f
-            ),
-          },
-        },
-      };
-    });
-    if (willComplete && target) {
-      const remaining = todayCheckIn.focusItems.filter((f) => f.id !== id && !f.completed).length;
-      if (remaining === 0 && todayCheckIn.focusItems.length > 0) {
-        onCelebrate?.('Günün tüm ana odakları tamamlandı!', 'Süper disiplin — kendine küçük bir mola verebilirsin.');
+  // Unified "Bugün Bana Atananlar" items (Europe/Istanbul date matching, zero duplicate lists,
+  // excluding 'solved_legacy' bulk marks; pending first with mocks prioritized, completed below)
+  interface DashboardAssignedItem {
+    key: string;
+    kind: 'mock_exam' | 'question_bank' | 'planner';
+    completed: boolean;
+    subject: Subject;
+    title: string;
+    sourceBookLine?: string;
+    examType?: MockExamType;
+    linkedExamId?: string;
+    isWrittenExamPrep?: boolean;
+    note?: string;
+    questionCount: number;
+    estimatedMinutes: number;
+    actualDurationMinutes?: number;
+    correct?: number;
+    wrong?: number;
+    blank?: number;
+    mockNet?: number;
+    mockSuccessPct?: number | null;
+    plannerTask?: PlannerTask;
+    qbItem?: {
+      testId: string;
+      meta: QuestionBankTestMeta;
+      estimatedMinutes: number;
+      entry?: QuestionBankProgressEntry;
+    };
+  }
+
+  const todayAssignedData = useMemo(() => {
+    const progressMap = data.questionBankProgress || {};
+    const studyLogs = data.studyLogs || [];
+    const seenSourceTestIds = new Set<string>();
+    const pendingItems: DashboardAssignedItem[] = [];
+    const completedItems: DashboardAssignedItem[] = [];
+
+    // 1) Collect Planner Tasks assigned to today OR completed today
+    for (const task of data.plannerTasks) {
+      const mockTask = isMockExamTask(task);
+      const linkedMock =
+        mockTask && task.linkedExamId ? mockExamById.get(task.linkedExamId) : undefined;
+      const linkedMockSummary = linkedMock ? calculateMockSummary(linkedMock) : null;
+      const qbMeta = task.sourceTestId ? testLookup.get(task.sourceTestId) || null : null;
+      const qbEntry = task.sourceTestId ? progressMap[task.sourceTestId] : undefined;
+
+      // Never include tasks linked to 'solved_legacy' or archived QB books
+      if (qbEntry?.s === 'solved_legacy') continue;
+      if (qbMeta && archivedSet.has(qbMeta.book.id)) continue;
+
+      const resolvedAssignedISO =
+        task.day !== 'pool' ? toIstanbulDateKey(resolvePlannerTaskDateISO(task, todayISO)) : null;
+      const completedDateISO = task.completed ? toIstanbulDateKey(task.completedAt) : null;
+
+      let includeAsPending = false;
+      let includeAsCompleted = false;
+
+      if (!task.completed) {
+        if (resolvedAssignedISO === todayISO) {
+          includeAsPending = true;
+        }
       } else {
-        onCelebrate?.('Harika! Odak maddesi tamamlandı.', target.text);
+        if (completedDateISO) {
+          includeAsCompleted = completedDateISO === todayISO;
+        } else if (resolvedAssignedISO === todayISO) {
+          includeAsCompleted = true;
+        }
+      }
+
+      if (!includeAsPending && !includeAsCompleted) continue;
+
+      if (task.sourceTestId) {
+        seenSourceTestIds.add(task.sourceTestId);
+      }
+
+      const matchedLog = studyLogs.find(
+        (l) =>
+          (task.sourceTestId && l.sourceTestId === task.sourceTestId) ||
+          l.sourceTaskId === task.id
+      );
+
+      const qCount =
+        linkedMockSummary?.totalQuestions ??
+        qbMeta?.test.questionCount ??
+        Math.max(0, Number(task.targetQuestions) || 0);
+
+      const pace = getSubjectTargetPace(
+        qbMeta?.book.lesson || task.subject,
+        data.settings.paceTargets
+      );
+      const estMins =
+        typeof task.estimatedMinutes === 'number' && task.estimatedMinutes > 0
+          ? Math.round(task.estimatedMinutes)
+          : qCount > 0
+            ? Math.max(5, Math.round(qCount * pace))
+            : 0;
+
+      const actualDur =
+        (typeof task.completedDurationMinutes === 'number' && task.completedDurationMinutes > 0
+          ? Math.round(task.completedDurationMinutes)
+          : undefined) ??
+        (typeof linkedMock?.durationMinutes === 'number' && linkedMock.durationMinutes > 0
+          ? Math.round(linkedMock.durationMinutes)
+          : undefined) ??
+        (typeof qbEntry?.dur === 'number' && qbEntry.dur > 0
+          ? Math.round(qbEntry.dur)
+          : undefined) ??
+        (matchedLog && matchedLog.durationMinutes > 0
+          ? Math.round(matchedLog.durationMinutes)
+          : undefined);
+
+      const correct =
+        task.completedCorrect ??
+        linkedMockSummary?.totalCorrect ??
+        (typeof qbEntry?.c === 'number' ? qbEntry.c : undefined) ??
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.correct : undefined);
+      const wrong =
+        task.completedWrong ??
+        linkedMockSummary?.totalWrong ??
+        (typeof qbEntry?.w === 'number' ? qbEntry.w : undefined) ??
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.wrong : undefined);
+      const blank =
+        task.completedBlank ??
+        linkedMockSummary?.totalBlank ??
+        (typeof qbEntry?.b === 'number' ? qbEntry.b : undefined) ??
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.blank : undefined);
+
+      const sourceBookLine = qbMeta
+        ? `${qbMeta.book.name}${qbMeta.unitName ? ` · ${qbMeta.unitName}` : ''}`
+        : undefined;
+
+      const item: DashboardAssignedItem = {
+        key: `pt-${task.id}`,
+        kind: mockTask ? 'mock_exam' : task.sourceTestId ? 'question_bank' : 'planner',
+        completed: includeAsCompleted,
+        subject: qbMeta?.book.lesson || task.subject,
+        title: qbMeta ? qbMeta.test.name : task.title,
+        sourceBookLine,
+        examType: mockTask ? task.examType || 'standard_lgs' : undefined,
+        linkedExamId: mockTask ? task.linkedExamId : undefined,
+        isWrittenExamPrep: task.isWrittenExamPrep,
+        note: task.note,
+        questionCount: qCount,
+        estimatedMinutes: estMins,
+        actualDurationMinutes: actualDur,
+        correct,
+        wrong,
+        blank,
+        mockNet: linkedMockSummary?.totalNet,
+        mockSuccessPct: linkedMockSummary?.successPct ?? null,
+        plannerTask: task,
+      };
+
+      if (includeAsCompleted) {
+        completedItems.push(item);
+      } else {
+        pendingItems.push(item);
       }
     }
-  };
 
-  // Student "Bugün" daily items (deduplicating QB tasks already rendered as rich test cards,
-  // and surfacing today's scheduled Mock Exam tasks first)
-  const todayPlanSummary = useMemo(() => {
-    const assignedTestIds = new Set(todayAssignedQb.assignedItems.map((i) => i.testId));
-    const filteredTodayTasks = data.plannerTasks.filter((task) => {
-      if (task.day === 'pool') return false;
-      const resolvedISO = resolvePlannerTaskDateISO(task, todayISO);
-      if (resolvedISO !== todayISO) return false;
-      if (task.sourceTestId && assignedTestIds.has(task.sourceTestId)) return false;
-      return true;
-    });
+    // 2) Collect Question Bank tests assigned for today OR solved today without an already-counted plannerTask
+    for (const [testId, entry] of Object.entries(progressMap)) {
+      if (seenSourceTestIds.has(testId)) continue;
+      if (entry.s === 'solved_legacy') continue;
 
-    const todayMockTasks = filteredTodayTasks
-      .filter((t) => isMockExamTask(t))
-      .sort((a, b) => Number(a.completed) - Number(b.completed));
-    const todayRegularTasks = filteredTodayTasks
-      .filter((t) => !isMockExamTask(t))
-      .sort((a, b) => Number(a.completed) - Number(b.completed));
-    const todayTasks = [...todayMockTasks, ...todayRegularTasks];
+      const isPendingToday =
+        (entry.s === 'assigned' || entry.s === 'in_progress') &&
+        toIstanbulDateKey(entry.at) === todayISO;
+      const isSolvedToday =
+        (entry.s === 'solved' || entry.s === 'review_needed') &&
+        toIstanbulDateKey(entry.cd) === todayISO;
 
-    const pendingTasks = todayTasks.filter((t) => !t.completed);
-    const completedTasks = todayTasks.filter((t) => t.completed);
+      if (!isPendingToday && !isSolvedToday) continue;
 
-    // Count QB tests solved today for completion progress
-    const solvedTodayQbCount = Object.values(data.questionBankProgress || {}).filter(
-      (entry) => entry.s === 'solved' && entry.at === todayISO
-    ).length;
+      const meta = testLookup.get(testId);
+      if (meta && archivedSet.has(meta.book.id)) continue;
 
-    const remainingCount = pendingTasks.length + todayAssignedQb.assignedItems.length;
-    const completedCount = completedTasks.length + solvedTodayQbCount;
-    const totalCount = remainingCount + completedCount;
+      seenSourceTestIds.add(testId);
+      const matchedLog = studyLogs.find((l) => l.sourceTestId === testId);
+      const subject: Subject = meta?.book.lesson || matchedLog?.subject || 'Matematik';
+      const qCount =
+        meta?.test.questionCount ||
+        (matchedLog && matchedLog.totalQuestions > 0 ? matchedLog.totalQuestions : 0) ||
+        (typeof entry.c === 'number' || typeof entry.w === 'number' || typeof entry.b === 'number'
+          ? Math.max(0, (entry.c || 0) + (entry.w || 0) + (entry.b || 0))
+          : 0);
+      const pace = getSubjectTargetPace(subject, data.settings.paceTargets);
+      const estMins = qCount > 0 ? Math.max(5, Math.round(qCount * pace)) : 0;
+
+      const fallbackMeta: QuestionBankTestMeta = meta || {
+        book: {
+          id: 'linked-book',
+          name: subject,
+          lesson: subject,
+          grade: 7,
+          level: 'Orta',
+          units: [],
+          updatedAt: new Date().toISOString(),
+        },
+        unitName: '',
+        test: {
+          id: testId,
+          name: matchedLog?.topic || 'Soru Bankası Testi',
+          questionCount: Math.max(1, qCount || 10),
+        },
+      };
+
+      const actualDur =
+        (typeof entry.dur === 'number' && entry.dur > 0 ? Math.round(entry.dur) : undefined) ??
+        (matchedLog && matchedLog.durationMinutes > 0
+          ? Math.round(matchedLog.durationMinutes)
+          : undefined);
+
+      const item: DashboardAssignedItem = {
+        key: `qb-${testId}`,
+        kind: 'question_bank',
+        completed: isSolvedToday,
+        subject,
+        title: fallbackMeta.test.name,
+        sourceBookLine: meta
+          ? `${meta.book.name}${meta.unitName ? ` · ${meta.unitName}` : ''}`
+          : undefined,
+        questionCount: qCount,
+        estimatedMinutes: estMins,
+        actualDurationMinutes: actualDur,
+        correct:
+          typeof entry.c === 'number'
+            ? entry.c
+            : matchedLog && matchedLog.totalQuestions > 0
+              ? matchedLog.correct
+              : undefined,
+        wrong:
+          typeof entry.w === 'number'
+            ? entry.w
+            : matchedLog && matchedLog.totalQuestions > 0
+              ? matchedLog.wrong
+              : undefined,
+        blank:
+          typeof entry.b === 'number'
+            ? entry.b
+            : matchedLog && matchedLog.totalQuestions > 0
+              ? matchedLog.blank
+              : undefined,
+        qbItem: {
+          testId,
+          meta: fallbackMeta,
+          estimatedMinutes: estMins || 15,
+          entry,
+        },
+      };
+
+      if (isSolvedToday) {
+        completedItems.push(item);
+      } else {
+        pendingItems.push(item);
+      }
+    }
+
+    // Sort pending: mock exams first, then question banks, then regular planner tasks
+    const kindOrder: Record<DashboardAssignedItem['kind'], number> = {
+      mock_exam: 0,
+      question_bank: 1,
+      planner: 2,
+    };
+    pendingItems.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind]);
+
+    const totalCount = pendingItems.length + completedItems.length;
+    const completedCount = completedItems.length;
+    const remainingCount = pendingItems.length;
+    const completionPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+    const totalQuestions = [...pendingItems, ...completedItems].reduce(
+      (sum, item) => sum + item.questionCount,
+      0
+    );
+    const totalEstimatedMinutes = [...pendingItems, ...completedItems].reduce(
+      (sum, item) => sum + (item.completed ? item.actualDurationMinutes ?? item.estimatedMinutes : item.estimatedMinutes),
+      0
+    );
 
     const todayReadingPages = data.readingLogs
-      .filter((r) => r.date === todayISO)
+      .filter((r) => toIstanbulDateKey(r.date) === todayISO)
       .reduce((sum, r) => sum + r.pages, 0);
     const dailyReadingTarget = Math.max(
       10,
@@ -597,14 +731,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const readingPct = Math.min(100, Math.round((todayReadingPages / dailyReadingTarget) * 100));
 
     return {
-      todayTasks,
-      todayMockTasks,
-      todayRegularTasks,
-      pendingTasks,
-      completedTasks,
-      remainingCount,
-      completedCount,
+      pendingItems,
+      completedItems,
       totalCount,
+      completedCount,
+      remainingCount,
+      completionPct,
+      totalQuestions,
+      totalEstimatedMinutes,
       todayReadingPages,
       dailyReadingTarget,
       readingPct,
@@ -612,9 +746,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [
     data.plannerTasks,
     data.questionBankProgress,
+    data.studyLogs,
     data.readingLogs,
+    data.settings.paceTargets,
     data.settings.weeklyGoals.readingPages,
-    todayAssignedQb.assignedItems,
+    mockExamById,
+    testLookup,
+    archivedSet,
     todayISO,
   ]);
 
@@ -622,13 +760,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     testId: string;
     meta: QuestionBankTestMeta;
     estimatedMinutes: number;
+    entry?: QuestionBankProgressEntry;
   }) => {
     const linkedTask = data.plannerTasks.find((t) => t.sourceTestId === item.testId);
+    const entry = item.entry || data.questionBankProgress?.[item.testId];
+    const isCompleted = entry?.s === 'solved' || entry?.s === 'review_needed' || Boolean(linkedTask?.completed);
     setStudentDetailTarget({
       taskId: linkedTask?.id,
       title: item.meta.test.name,
       subject: item.meta.book.lesson,
-      completed: false,
+      completed: isCompleted,
       sourceTestId: item.testId,
       questionCount: item.meta.test.questionCount,
       estimatedMinutes: linkedTask?.estimatedMinutes || item.estimatedMinutes,
@@ -638,6 +779,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       unitName: item.meta.unitName,
       testName: item.meta.test.name,
       testMeta: item.meta,
+      completedDurationMinutes:
+        linkedTask?.completedDurationMinutes ??
+        (typeof entry?.dur === 'number' && entry.dur > 0 ? Math.round(entry.dur) : undefined),
+      completedCorrect: linkedTask?.completedCorrect ?? entry?.c,
+      completedWrong: linkedTask?.completedWrong ?? entry?.w,
+      completedBlank: linkedTask?.completedBlank ?? entry?.b,
+      completedAt: linkedTask?.completedAt || entry?.cd,
     });
   };
 
@@ -708,6 +856,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   };
 
+  const handleOpenAssignedItem = (item: DashboardAssignedItem) => {
+    if (isCoach) {
+      if (item.completed && item.kind === 'mock_exam' && item.linkedExamId && onOpenMockExams) {
+        onOpenMockExams(item.linkedExamId);
+      } else {
+        onNavigate('planner');
+      }
+      return;
+    }
+    if (item.plannerTask) {
+      openStudentPlannerTaskDetail(item.plannerTask);
+    } else if (item.qbItem) {
+      openStudentQbDetail(item.qbItem);
+    }
+  };
+
   const toCompletionContext = (target: StudentTaskDetailTarget): TaskCompletionContext => ({
     taskId: target.taskId,
     taskTitle: target.title,
@@ -732,86 +896,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (!meta || meta.test.id !== testId) return;
     onUpdateData((prev) => syncSolveTestInAppData(prev, meta, entry));
     setSolveTarget(null);
-    const remainingAfter = todayPlanSummary.remainingCount - 1;
-    if (remainingAfter <= 0 && todayPlanSummary.totalCount > 0) {
+    const remainingAfter = todayAssignedData.remainingCount - 1;
+    if (remainingAfter <= 0 && todayAssignedData.totalCount > 0) {
       onCelebrate?.('Bugünün tüm test ve görevleri bitti!', `${meta.test.name} kaydedildi.`);
     } else {
       onCelebrate?.('Test tamamlandı!', `${meta.book.lesson} · ${meta.test.name}`);
-    }
-  };
-
-  const handleAddFocus = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newFocusText.trim();
-    if (!trimmed) return;
-    onUpdateData((prev) => {
-      const current = prev.dailyCheckIns[todayISO] ?? {
-        date: todayISO,
-        energyLevel: 3,
-        focusItems: [],
-      };
-      return {
-        ...prev,
-        dailyCheckIns: {
-          ...prev.dailyCheckIns,
-          [todayISO]: {
-            ...current,
-            focusItems: [
-              ...current.focusItems,
-              { id: `fi-${Date.now()}`, text: trimmed, completed: false },
-            ],
-          },
-        },
-      };
-    });
-    setNewFocusText('');
-  };
-
-  const handleRemoveFocus = (id: string) => {
-    const removedItem: DailyFocusItem | undefined = todayCheckIn.focusItems.find(
-      (f) => f.id === id
-    );
-    const removedIdx = todayCheckIn.focusItems.findIndex((f) => f.id === id);
-
-    onUpdateData((prev) => {
-      const current = prev.dailyCheckIns[todayISO];
-      if (!current) return prev;
-      return {
-        ...prev,
-        dailyCheckIns: {
-          ...prev.dailyCheckIns,
-          [todayISO]: {
-            ...current,
-            focusItems: current.focusItems.filter((f) => f.id !== id),
-          },
-        },
-      };
-    });
-
-    if (removedItem) {
-      triggerUndoToast('Günlük odak maddesi silindi.', () => {
-        onUpdateData((prev) => {
-          const current = prev.dailyCheckIns[todayISO] ?? {
-            date: todayISO,
-            energyLevel: 3,
-            focusItems: [],
-          };
-          if (current.focusItems.some((f) => f.id === removedItem.id)) return prev;
-          const nextItems = [...current.focusItems];
-          const insertAt = Math.min(Math.max(0, removedIdx), nextItems.length);
-          nextItems.splice(insertAt, 0, removedItem);
-          return {
-            ...prev,
-            dailyCheckIns: {
-              ...prev.dailyCheckIns,
-              [todayISO]: {
-                ...current,
-                focusItems: nextItems,
-              },
-            },
-          };
-        });
-      });
     }
   };
 
@@ -893,147 +982,140 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const targetPercentile = data.settings.visionBoard.targetPercentile || '%0,5';
   const cardOrder = data.settings.dashboardCardOrder ?? 'motivation-first';
 
-  const weeklyKpiAndSeasonSection = (
-    <div className="space-y-6">
-      {/* 4-Column Weekly KPI Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-sm text-muted">Son 7 Gün Çalışma</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-mono tabular-nums text-primary">
-              {weeklyMetrics.totalMinutes}
-            </span>
-            <span className="text-base text-secondary">dk</span>
-          </div>
-          <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
-            {weeklyMetrics.totalQuestions} soru · Hedef {data.settings.weeklyGoals.totalMinutes} dk
-          </div>
+  const weeklyKpiCards = (
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="bg-surface border border-subtle rounded-xl p-5">
+        <div className="text-sm text-muted">Son 7 Gün Çalışma</div>
+        <div className="mt-2 flex items-baseline gap-2">
+          <span className="text-3xl font-bold font-mono tabular-nums text-primary">
+            {weeklyMetrics.totalMinutes}
+          </span>
+          <span className="text-base text-secondary">dk</span>
         </div>
-
-        <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-sm text-muted">Ortalama Soru Hızı</div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-mono tabular-nums text-primary">
-              {weeklyMetrics.avgPace !== null ? formatTRNumber(weeklyMetrics.avgPace, 2) : '—'}
-            </span>
-            <span className="text-base text-secondary">dk / soru</span>
-          </div>
-          <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
-            {weeklyMetrics.avgPace !== null
-              ? `~${Math.round(weeklyMetrics.avgPace * 60)} sn / soru`
-              : 'Süreli soru kaydı bekleniyor'}
-          </div>
-        </div>
-
-        <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm text-muted">Haftalık Okuma</div>
-            <button
-              type="button"
-              onClick={openReadingArchive}
-              className="text-xs font-semibold font-mono tabular-nums text-accent hover:underline whitespace-nowrap"
-              title="Bitirilen kitaplar arşivini aç"
-            >
-              Biten: {completedBooksCount} kitap
-            </button>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-bold font-mono tabular-nums text-primary">
-              {weeklyMetrics.totalPages}
-            </span>
-            <span className="text-base text-secondary">sayfa</span>
-          </div>
-          <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
-            Haftalık hedef: {data.settings.weeklyGoals.readingPages} sayfa
-          </div>
-        </div>
-
-        <div className="bg-surface border border-subtle rounded-xl p-5">
-          <div className="text-sm text-muted">Öncelikli Hata Kök Nedeni</div>
-          <div className="mt-2 text-lg font-semibold text-primary truncate">
-            {weeklyMetrics.topCause}
-          </div>
-          <div className="mt-1.5 text-sm text-muted">
-            {weeklyMetrics.topCauseCount > 0
-              ? `Son 7 günde ${weeklyMetrics.topCauseCount} kayıtta işaretlendi`
-              : 'Yanlış analizi eklendikçe burada görünür'}
-          </div>
+        <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
+          {weeklyMetrics.totalQuestions} soru · Hedef {data.settings.weeklyGoals.totalMinutes} dk
         </div>
       </div>
 
-      {/* Active Season Progress Card (Focal Anchor) */}
-      {seasonInfo && (
-        <section className="bg-surface border border-subtle rounded-xl p-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="text-sm text-muted">
-                Aktif Yol Haritası Etabı · {formatTurkishDate(seasonInfo.season.startDate)} –{' '}
-                {formatTurkishDate(seasonInfo.season.endDate)}
-              </div>
-              <h2 className="text-2xl font-bold text-primary mt-1">
-                {seasonInfo.season.name}{' '}
-                <span className="font-normal text-secondary">
-                  ({seasonInfo.season.subtitle})
-                </span>
-              </h2>
-            </div>
-            <div className="flex items-center gap-4 shrink-0">
-              <div className="text-right">
-                <div className="text-xl font-bold font-mono tabular-nums text-accent">
-                  %{seasonInfo.progressPct}
-                </div>
-                <div className="text-sm text-muted font-mono tabular-nums">
-                  {seasonInfo.remainingDays} gün kaldı
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAllSeasons((v) => !v)}
-                className="px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
-              >
-                {showAllSeasons ? 'Yol Haritasını Gizle' : '5 Sezonu Gör'}
-              </button>
-            </div>
-          </div>
+      <div className="bg-surface border border-subtle rounded-xl p-5">
+        <div className="text-sm text-muted">Ortalama Soru Hızı</div>
+        <div className="mt-2 flex items-baseline gap-2">
+          <span className="text-3xl font-bold font-mono tabular-nums text-primary">
+            {weeklyMetrics.avgPace !== null ? formatTRNumber(weeklyMetrics.avgPace, 2) : '—'}
+          </span>
+          <span className="text-base text-secondary">dk / soru</span>
+        </div>
+        <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
+          {weeklyMetrics.avgPace !== null
+            ? `~${Math.round(weeklyMetrics.avgPace * 60)} sn / soru`
+            : 'Süreli soru kaydı bekleniyor'}
+        </div>
+      </div>
 
-          <div className="mt-4 h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
-            <div
-              className="h-full rounded-full bg-accent transition-all duration-300"
-              style={{ width: `${seasonInfo.progressPct}%` }}
-            />
-          </div>
+      <div className="bg-surface border border-subtle rounded-xl p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm text-muted">Haftalık Okuma</div>
+          <button
+            type="button"
+            onClick={openReadingArchive}
+            className="text-xs font-semibold font-mono tabular-nums text-accent hover:underline whitespace-nowrap"
+            title="Bitirilen kitaplar arşivini aç"
+          >
+            Biten: {completedBooksCount} kitap
+          </button>
+        </div>
+        <div className="mt-2 flex items-baseline gap-2">
+          <span className="text-3xl font-bold font-mono tabular-nums text-primary">
+            {weeklyMetrics.totalPages}
+          </span>
+          <span className="text-base text-secondary">sayfa</span>
+        </div>
+        <div className="mt-1.5 text-sm text-muted font-mono tabular-nums">
+          Haftalık hedef: {data.settings.weeklyGoals.readingPages} sayfa
+        </div>
+      </div>
 
-          {showAllSeasons && (
-            <div className="mt-5 pt-5 border-t border-subtle grid grid-cols-1 md:grid-cols-5 gap-3">
-              {data.settings.seasons.map((s) => {
-                const isCurrent = s.id === seasonInfo.season.id;
-                const isPast = todayISO > s.endDate;
-                return (
-                  <div
-                    key={s.id}
-                    className={`p-3 rounded-lg border ${
-                      isCurrent
-                        ? 'border-accent bg-accent-soft'
-                        : 'border-subtle bg-surface-muted/40'
-                    }`}
-                  >
-                    <div className="text-xs text-muted font-mono tabular-nums">
-                      {formatTurkishShortDate(s.startDate)} – {formatTurkishShortDate(s.endDate)}
-                    </div>
-                    <div className="text-base font-semibold text-primary mt-1">{s.name}</div>
-                    <div className="text-sm text-secondary mt-0.5">{s.subtitle}</div>
-                    <div className="text-sm mt-2 font-medium text-accent">
-                      {isCurrent ? 'Aktif Etap' : isPast ? 'Tamamlandı' : 'Planlandı'}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
+      <div className="bg-surface border border-subtle rounded-xl p-5">
+        <div className="text-sm text-muted">Öncelikli Hata Kök Nedeni</div>
+        <div className="mt-2 text-lg font-semibold text-primary truncate">
+          {weeklyMetrics.topCause}
+        </div>
+        <div className="mt-1.5 text-sm text-muted">
+          {weeklyMetrics.topCauseCount > 0
+            ? `Son 7 günde ${weeklyMetrics.topCauseCount} kayıtta işaretlendi`
+            : 'Yanlış analizi eklendikçe burada görünür'}
+        </div>
+      </div>
     </div>
   );
+
+  // Active Season Progress Card (Placed at the very bottom of Dashboard)
+  const seasonProgressCard = seasonInfo ? (
+    <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="text-sm text-muted">
+            Aktif Yol Haritası Etabı · {formatTurkishDate(seasonInfo.season.startDate)} –{' '}
+            {formatTurkishDate(seasonInfo.season.endDate)}
+          </div>
+          <h2 className="text-xl sm:text-2xl font-bold text-primary mt-1">
+            {seasonInfo.season.name}{' '}
+            <span className="font-normal text-secondary">({seasonInfo.season.subtitle})</span>
+          </h2>
+        </div>
+        <div className="flex items-center gap-4 shrink-0">
+          <div className="text-right">
+            <div className="text-xl font-bold font-mono tabular-nums text-accent">
+              %{seasonInfo.progressPct}
+            </div>
+            <div className="text-sm text-muted font-mono tabular-nums">
+              {seasonInfo.remainingDays} gün kaldı
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAllSeasons((v) => !v)}
+            className="min-h-[42px] px-3.5 py-2 text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+          >
+            {showAllSeasons ? 'Yol Haritasını Gizle' : '5 Sezonu Gör'}
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-4 h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
+        <div
+          className="h-full rounded-full bg-accent transition-all duration-300"
+          style={{ width: `${seasonInfo.progressPct}%` }}
+        />
+      </div>
+
+      {showAllSeasons && (
+        <div className="mt-5 pt-5 border-t border-subtle grid grid-cols-1 md:grid-cols-5 gap-3">
+          {data.settings.seasons.map((s) => {
+            const isCurrent = s.id === seasonInfo.season.id;
+            const isPast = todayISO > s.endDate;
+            return (
+              <div
+                key={s.id}
+                className={`p-3 rounded-lg border ${
+                  isCurrent ? 'border-accent bg-accent-soft' : 'border-subtle bg-surface-muted/40'
+                }`}
+              >
+                <div className="text-xs text-muted font-mono tabular-nums">
+                  {formatTurkishShortDate(s.startDate)} – {formatTurkishShortDate(s.endDate)}
+                </div>
+                <div className="text-base font-semibold text-primary mt-1">{s.name}</div>
+                <div className="text-sm text-secondary mt-0.5">{s.subtitle}</div>
+                <div className="text-sm mt-2 font-medium text-accent">
+                  {isCurrent ? 'Aktif Etap' : isPast ? 'Tamamlandı' : 'Planlandı'}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  ) : null;
 
   const avatarOption = personalization ? getAvatarOption(personalization.avatarId) : null;
   const AvatarIcon = avatarOption?.icon ?? null;
@@ -1132,671 +1214,482 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {/* Today's Free-Time & Percentage Density Strip (Visible in BOTH Student & Coach modes; read-only in Student mode) */}
-      {(() => {
-        const todayStyle = getDensityVisualStyle(todayLoad.densityLevel, data.settings.theme);
-        const completedMinRounded = Math.round(todayLoad.completedMinutes);
-        const pendingMinRounded = Math.round(todayLoad.pendingMinutes);
-        const todayTagLabel = todayLoad.overrideTag
-          ? getDailyFreeTimeTagLabel(todayLoad.overrideTag, false)
-          : '';
-        return (
-          <section
-            className="rounded-xl border p-4 space-y-2.5"
-            style={{
-              backgroundColor: todayStyle.bg,
-              borderColor: todayStyle.border,
-            }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-bold font-mono tabular-nums"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: todayStyle.border,
-                    color: todayStyle.text,
-                  }}
-                >
-                  <Gauge className="w-4 h-4 shrink-0" />
-                  <span>Bugün: {formatDensityPct(todayLoad.utilizationPct)}</span>
-                  <span>·</span>
-                  <span className="font-sans">{todayLoad.densityLabel}</span>
-                </span>
-                {todayLoad.isOverride && todayTagLabel && (
-                  <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-surface text-accent border border-subtle">
-                    {todayTagLabel}
-                  </span>
-                )}
-              </div>
+      {/* Compact Daily Energy & Mind Mode Strip */}
+      <div className="bg-surface border border-subtle rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+          <span className="text-sm font-semibold text-primary">Günlük Enerji Modu:</span>
+          <span className="text-sm font-medium text-secondary">
+            {todayCheckIn.energyLevel}/5 · {ENERGY_LABELS[todayCheckIn.energyLevel]}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {[1, 2, 3, 4, 5].map((lvl) => {
+            const active = todayCheckIn.energyLevel === lvl;
+            return (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => handleSetEnergy(lvl)}
+                title={ENERGY_LABELS[lvl]}
+                aria-label={`Enerji seviyesi ${lvl} - ${ENERGY_LABELS[lvl]}`}
+                className={`w-10 h-10 rounded-lg text-sm font-mono font-semibold tabular-nums border transition-colors ${
+                  active
+                    ? 'bg-accent text-accent-fg border-accent'
+                    : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
+                }`}
+              >
+                {lvl}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-mono tabular-nums">
-                <span className="text-primary font-semibold">
-                  Doluluk: {Math.round(todayLoad.totalPlannedMinutes)} dk /{' '}
-                  {todayLoad.freeTimeMinutes === 0
-                    ? '0 dk (Mola)'
-                    : formatMinutesReadable(todayLoad.freeTimeMinutes)}
-                </span>
-                {isCoach && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('planner')}
-                    className="font-sans text-xs font-semibold text-accent hover:underline whitespace-nowrap"
-                  >
-                    Planda Düzenle →
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Two-segment progress bar: completed (green) + pending (density accent) */}
-            <div className="flex h-2 w-full rounded-full bg-surface/85 overflow-hidden border border-subtle">
-              {todayLoad.completedPctOfFree > 0 && (
-                <div
-                  className="h-full transition-all duration-300"
-                  style={{
-                    width: `${todayLoad.completedPctOfFree}%`,
-                    backgroundColor: 'var(--success)',
-                  }}
-                />
-              )}
-              {todayLoad.pendingPctOfFree > 0 && (
-                <div
-                  className="h-full transition-all duration-300"
-                  style={{
-                    width: `${todayLoad.pendingPctOfFree}%`,
-                    backgroundColor: todayStyle.bar,
-                  }}
-                />
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-              <span className="font-medium" style={{ color: todayStyle.text }}>
-                {todayLoad.feedbackText}
+      {/* PRIMARY FOCAL CARD: Unified "Bugün Bana Atananlar" (Visible in BOTH Student & Coach modes; zero duplicate lists) */}
+      <section className="bg-surface border border-subtle rounded-2xl p-5 sm:p-6 space-y-4">
+        {/* Top Header Strip */}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Sparkles className="w-5 h-5 text-accent shrink-0" />
+              <h2 className="text-xl sm:text-2xl font-bold text-primary">
+                Bugün Bana Atananlar
+              </h2>
+              <span className="px-2.5 py-0.5 rounded-md bg-surface-muted text-secondary text-xs sm:text-sm font-medium whitespace-nowrap">
+                {formatTurkishShortDate(todayISO)} {todayDayKey}
               </span>
-              {(completedMinRounded > 0 || pendingMinRounded > 0 || todayLoad.breakMinutes > 0) && (
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono tabular-nums text-secondary">
-                  {completedMinRounded > 0 && (
-                    <span className="font-semibold" style={{ color: 'var(--success)' }}>
-                      ✓ {completedMinRounded} dk bitti
-                    </span>
-                  )}
-                  {pendingMinRounded > 0 && (
-                    <span>
-                      {completedMinRounded > 0 ? '+ ' : ''}
-                      {pendingMinRounded} dk bekliyor
-                    </span>
-                  )}
-                  {todayLoad.breakMinutes > 0 && (
-                    <span className="text-muted">(+{todayLoad.breakMinutes} dk ara)</span>
-                  )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-secondary font-mono tabular-nums">
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-bold"
+                style={
+                  todayAssignedData.totalCount > 0 &&
+                  todayAssignedData.completedCount === todayAssignedData.totalCount
+                    ? { backgroundColor: 'var(--success-soft)', color: 'var(--success)' }
+                    : { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                }
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {todayAssignedData.completedCount} / {todayAssignedData.totalCount} tamamlandı
+                </span>
+              </span>
+              {todayAssignedData.totalQuestions > 0 && (
+                <span>{todayAssignedData.totalQuestions} soru</span>
+              )}
+              {todayAssignedData.totalEstimatedMinutes > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-muted shrink-0" />
+                  ~{todayAssignedData.totalEstimatedMinutes} dk
                 </span>
               )}
             </div>
-          </section>
-        );
-      })()}
+          </div>
 
-      {/* STUDENT MODE TOP HERO: "Bugün Seni Bekleyenler" + "Günün Okuma Hedefi" */}
-      {!isCoach && (
-        <div className="space-y-4">
-          <section className="bg-surface border border-subtle rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-accent shrink-0" />
-                  <h2 className="text-xl font-bold text-primary">Bugünün Görev &amp; Test Akışı</h2>
-                </div>
-                <p className="text-sm text-muted mt-0.5">
-                  {todayPlanSummary.remainingCount > 0
-                    ? `Bugün için seni bekleyen ${todayPlanSummary.remainingCount} adım var — adım adım bitir!`
-                    : todayPlanSummary.completedCount > 0
-                    ? 'Bugünün tüm görev ve testlerini tamamladın — harika iş!'
-                    : 'Bugün için atanmış görev veya test görünmüyor.'}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {todayLoad.totalPlannedMinutes > 0 && (
-                  <div
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-muted text-secondary font-mono tabular-nums text-xs sm:text-sm font-semibold"
-                    title={
-                      todayLoad.breakMinutes > 0
-                        ? `${Math.round(todayLoad.studyMinutes)} dk çalışma + ${todayLoad.breakMinutes} dk ara`
-                        : `${Math.round(todayLoad.totalPlannedMinutes)} dk planlı çalışma`
-                    }
-                  >
-                    <Clock className="w-3.5 h-3.5 text-accent shrink-0" />
-                    <span>{Math.round(todayLoad.totalPlannedMinutes)} dk</span>
-                    {todayLoad.breakMinutes > 0 && (
-                      <span className="text-[11px] text-muted hidden sm:inline">
-                        ({Math.round(todayLoad.studyMinutes)} + {todayLoad.breakMinutes} ara)
-                      </span>
-                    )}
-                  </div>
-                )}
-                {todayPlanSummary.totalCount > 0 && (
-                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-accent-soft text-accent font-mono tabular-nums text-sm font-bold shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>
-                      {todayPlanSummary.completedCount}/{todayPlanSummary.totalCount} tamamlandı
-                    </span>
-                  </div>
-                )}
-              </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('planner')}
+            className="min-h-[40px] self-start inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-subtle bg-canvas text-xs sm:text-sm font-semibold text-accent hover:bg-surface-hover transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>Haftalık Plana Git</span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+          </button>
+        </div>
+
+        {/* Thin Completion Progress Bar */}
+        {todayAssignedData.totalCount > 0 && (
+          <div className="h-2 w-full rounded-full bg-surface-muted overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${todayAssignedData.completionPct}%`,
+                backgroundColor:
+                  todayAssignedData.completionPct >= 100 ? 'var(--success)' : 'var(--accent)',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Empty State vs Unified Task List */}
+        {todayAssignedData.totalCount === 0 ? (
+          <div className="py-7 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+              <CheckCircle2 className="w-6 h-6" />
             </div>
-
-            {todayAssignedQb.assignedItems.length === 0 && todayPlanSummary.todayTasks.length === 0 ? (
-              <div className="py-7 px-4 rounded-xl border border-dashed border-subtle bg-canvas text-center space-y-3">
-                <div className="mx-auto w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
-                  <CheckCircle2 className="w-6 h-6" />
-                </div>
-                <div className="space-y-1 max-w-md mx-auto">
-                  <div className="text-base font-bold text-primary">
-                    Bugün için planlı görev veya atanan test yok
-                  </div>
-                  <p className="text-sm text-secondary">
-                    İstersen Haftalık Planına göz atabilir, Soru Bankalarından bir test seçebilir ya da serbest çalışma kaydı girebilirsin.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <div className="space-y-1 max-w-md mx-auto">
+              <div className="text-base font-bold text-primary">
+                Bugün için atanmış görev bulunmuyor
+              </div>
+              <p className="text-sm text-secondary">
+                {isCoach
+                  ? 'Haftalık Plan üzerinden bugüne test, çalışma veya deneme görevi atayabilirsiniz.'
+                  : 'İstersen serbest çalışma ya da kitap okuması ekleyebilir, veya haftalık planına göz atabilirsin.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {isCoach ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('planner')}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Haftalık Plandan Görev Ata</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('study-log')}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>Serbest Çalışma / Okuma Ekle</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => onNavigate('planner')}
-                    className="min-h-[42px] px-4 py-2 rounded-xl border border-subtle bg-surface text-sm font-semibold text-primary hover:bg-surface-hover transition-colors"
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-subtle bg-surface text-sm font-semibold text-primary hover:bg-surface-hover transition-colors"
                   >
-                    Haftalık Plana Bak
+                    Haftalık Planı Gör
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenAssignedQuestionBanks
-                        ? onOpenAssignedQuestionBanks()
-                        : onNavigate('question-banks')
-                    }
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
-                  >
-                    Soru Bankalarına Git
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {/* Today's Scheduled Mock Exam Tasks (Always Surfaced First) */}
-                {todayPlanSummary.todayMockTasks.map((task) => {
-                  const linkedMock = task.linkedExamId
-                    ? mockExamById.get(task.linkedExamId)
-                    : undefined;
-                  const linkedMockSummary = linkedMock
-                    ? calculateMockSummary(linkedMock)
-                    : null;
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Pending (Uncompleted) Tasks Always On Top */}
+            {todayAssignedData.pendingItems.length > 0 && (
+              <div className="space-y-2.5">
+                {todayAssignedData.pendingItems.map((item) => {
+                  const isMock = item.kind === 'mock_exam';
+                  const subj = getSubjectIdentity(item.subject);
+                  const SubjIcon = subj.icon;
                   return (
                     <div
-                      key={`today-mock-${task.id}`}
+                      key={item.key}
                       role="button"
                       tabIndex={0}
-                      onClick={() => openStudentPlannerTaskDetail(task)}
+                      onClick={() => handleOpenAssignedItem(item)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          openStudentPlannerTaskDetail(task);
+                          handleOpenAssignedItem(item);
                         }
                       }}
-                      className={`rounded-xl border bg-canvas p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer hover:border-strong ${
-                        task.completed ? 'opacity-80 border-subtle' : 'border-subtle'
-                      }`}
+                      className="rounded-xl border border-subtle bg-canvas p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer hover:border-strong min-w-0"
                       style={{
                         borderLeftWidth: '4px',
-                        borderLeftColor: 'var(--info)',
+                        borderLeftColor: isMock ? 'var(--info)' : subj.accent,
                       }}
                     >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isMock ? (
+                            <>
+                              <span
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                                style={{
+                                  backgroundColor: 'var(--info-soft)',
+                                  color: 'var(--info)',
+                                  borderColor: 'var(--info)',
+                                }}
+                              >
+                                <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>Deneme Sınavı</span>
+                              </span>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border border-subtle bg-surface text-secondary">
+                                {getExamTypeLabel(item.examType)}
+                              </span>
+                            </>
+                          ) : (
                             <span
                               className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
                               style={{
-                                backgroundColor: 'var(--info-soft)',
-                                color: 'var(--info)',
-                                borderColor: 'var(--info)',
+                                backgroundColor: subj.bg,
+                                color: subj.text,
+                                borderColor: subj.border,
                               }}
                             >
-                              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
-                              <span>Deneme Sınavı</span>
+                              <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{item.subject}</span>
                             </span>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border border-subtle bg-surface text-secondary">
-                              {getExamTypeLabel(task.examType)}
+                          )}
+                          {item.isWrittenExamPrep && (
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold"
+                              style={{
+                                backgroundColor: 'var(--warning-soft)',
+                                color: 'var(--warning)',
+                              }}
+                            >
+                              Yazılı Hazırlık
                             </span>
-                          </div>
-                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
-                            {task.targetQuestions ? <span>{task.targetQuestions} soru</span> : null}
-                            {task.targetQuestions && task.estimatedMinutes ? <span>·</span> : null}
-                            {task.estimatedMinutes ? (
-                              <>
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>{task.estimatedMinutes} dk</span>
-                              </>
-                            ) : null}
-                          </span>
+                          )}
+                          {(item.questionCount > 0 || item.estimatedMinutes > 0) && (
+                            <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
+                              {item.questionCount > 0 && <span>{item.questionCount} soru</span>}
+                              {item.questionCount > 0 && item.estimatedMinutes > 0 && <span>·</span>}
+                              {item.estimatedMinutes > 0 && (
+                                <span className="inline-flex items-center gap-0.5">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  ~{item.estimatedMinutes} dk
+                                </span>
+                              )}
+                            </span>
+                          )}
                         </div>
 
-                        <div
-                          className={`text-base font-bold leading-snug break-words ${
-                            task.completed ? 'line-through text-muted' : 'text-primary'
-                          }`}
-                        >
-                          {task.title}
+                        <div className="text-base font-bold text-primary leading-snug break-words">
+                          {item.title}
                         </div>
 
-                        {task.completed && linkedMockSummary ? (
-                          <div
-                            className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums font-semibold"
-                            style={{
-                              backgroundColor: 'var(--success-soft)',
-                              color: 'var(--success)',
-                            }}
-                          >
-                            <span>Tamamlandı</span>
-                            <span>·</span>
-                            <span>{formatTRNumber(linkedMockSummary.totalNet, 2)} Net</span>
-                            <span>·</span>
-                            <span>%{linkedMockSummary.successPct}</span>
-                          </div>
-                        ) : task.note?.trim() ? (
+                        {item.sourceBookLine && (
+                          <div className="text-xs text-muted truncate">{item.sourceBookLine}</div>
+                        )}
+                        {item.note?.trim() && (
                           <p className="text-xs text-secondary line-clamp-2 break-words">
-                            Not: {task.note}
+                            Not: {item.note}
                           </p>
-                        ) : null}
+                        )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openStudentPlannerTaskDetail(task);
-                        }}
-                        className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
-                          task.completed
-                            ? 'border-subtle bg-surface text-secondary hover:bg-surface-hover'
-                            : 'bg-accent hover:bg-accent-hover text-accent-fg border-accent'
-                        }`}
-                      >
-                        {task.completed ? (
-                          <>
-                            <BarChart3 className="w-4 h-4 shrink-0" />
-                            <span>Tamamlandı · Analizde Gör</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-4 h-4 shrink-0" />
-                            <span>Sınavı Başlat</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {/* Assigned Question Bank tests for today */}
-                {todayAssignedQb.assignedItems.map((item) => {
-                  const { testId, meta, estimatedMinutes } = item;
-                  const subj = getSubjectIdentity(meta.book.lesson);
-                  const SubjIcon = subj.icon;
-                  return (
-                    <div
-                      key={`today-qb-${testId}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openStudentQbDetail(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openStudentQbDetail(item);
-                        }
-                      }}
-                      className="rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-colors cursor-pointer hover:border-strong"
-                      style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
-                            style={{
-                              backgroundColor: subj.bg,
-                              color: subj.text,
-                              borderColor: subj.border,
+                      <div className="shrink-0 flex items-center gap-2">
+                        {!isCoach ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenAssignedItem(item);
                             }}
+                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                           >
-                            <SubjIcon className="w-3.5 h-3.5 shrink-0" />
-                            <span>{meta.book.lesson}</span>
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
-                            <Clock className="w-3.5 h-3.5" />
-                            ~{estimatedMinutes} dk · {meta.test.questionCount} soru
-                          </span>
-                        </div>
-                        <div className="text-base font-bold text-primary leading-snug">
-                          {meta.test.name}
-                        </div>
-                        <div className="text-xs text-muted truncate">
-                          {meta.book.name}
-                          {meta.unitName ? ` · ${meta.unitName}` : ''}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openStudentQbDetail(item);
-                        }}
-                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
-                      >
-                        <Play className="w-4 h-4 shrink-0" />
-                        <span>Görevi Başlat</span>
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {/* Today's Regular Planner tasks */}
-                {todayPlanSummary.todayRegularTasks.map((task) => {
-                  const subj = getSubjectIdentity(task.subject);
-                  const SubjIcon = subj.icon;
-                  return (
-                    <div
-                      key={`today-pt-${task.id}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openStudentPlannerTaskDetail(task)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openStudentPlannerTaskDetail(task);
-                        }
-                      }}
-                      className={`rounded-xl border border-subtle bg-canvas p-4 flex flex-col justify-between gap-3 transition-all cursor-pointer hover:border-strong ${
-                        task.completed ? 'opacity-75' : ''
-                      }`}
-                      style={{ borderLeftWidth: '4px', borderLeftColor: subj.accent }}
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
-                            style={{
-                              backgroundColor: subj.bg,
-                              color: subj.text,
-                              borderColor: subj.border,
-                            }}
-                          >
-                            <SubjIcon className="w-3.5 h-3.5 shrink-0" />
-                            <span>{task.subject}</span>
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
-                            {task.estimatedMinutes ? (
-                              <>
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>{task.estimatedMinutes} dk</span>
-                              </>
-                            ) : null}
-                            {task.targetQuestions ? (
-                              <span>· {task.targetQuestions} soru</span>
-                            ) : null}
-                          </span>
-                        </div>
-                        <div
-                          className={`text-base font-bold leading-snug ${
-                            task.completed ? 'line-through text-muted' : 'text-primary'
-                          }`}
-                        >
-                          {task.title}
-                        </div>
-                        {task.isWrittenExamPrep && (
-                          <div className="text-xs font-semibold" style={{ color: 'var(--warning)' }}>
-                            Yazılı Hazırlık Görevi
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openStudentPlannerTaskDetail(task);
-                        }}
-                        className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-colors ${
-                          task.completed
-                            ? 'border-subtle bg-surface text-secondary hover:bg-surface-hover'
-                            : 'border-accent bg-accent-soft text-accent hover:bg-accent hover:text-accent-fg'
-                        }`}
-                      >
-                        {task.completed ? (
-                          <>
-                            <Check className="w-4 h-4 shrink-0" />
-                            <span>Tamamlandı · Özet</span>
-                          </>
-                        ) : (
-                          <>
                             <Play className="w-4 h-4 shrink-0" />
-                            <span>Görevi Başlat</span>
-                          </>
+                            <span>{isMock ? 'Sınavı Başlat' : 'Başlat'}</span>
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs font-semibold text-secondary whitespace-nowrap">
+                            Bekliyor
+                          </span>
                         )}
-                      </button>
+                      </div>
                     </div>
                   );
                 })}
               </div>
             )}
-          </section>
 
-          {/* Daily Reading Goal Compact Card */}
-          <section className="bg-surface border border-subtle rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5 min-w-0 flex-1">
-              <div className="w-11 h-11 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
-                <BookOpen className="w-5 h-5" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-bold text-primary">Günün Okuma Hedefi</h3>
-                  <span className="text-sm font-mono tabular-nums font-bold text-accent">
-                    {todayPlanSummary.todayReadingPages} / {todayPlanSummary.dailyReadingTarget} sayfa
+            {/* Completed Tasks Section (Below Pending) */}
+            {todayAssignedData.completedItems.length > 0 && (
+              <div
+                className={
+                  todayAssignedData.pendingItems.length > 0
+                    ? 'pt-3 border-t border-subtle space-y-2'
+                    : 'space-y-2'
+                }
+              >
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: 'var(--success)' }}
+                    />
+                    <span>Tamamlananlar ({todayAssignedData.completedItems.length})</span>
                   </span>
                 </div>
-                <div className="h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${todayPlanSummary.readingPct}%`,
-                      backgroundColor:
-                        todayPlanSummary.readingPct >= 100 ? 'var(--success)' : 'var(--accent)',
-                    }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-muted">
-                    {todayPlanSummary.readingPct >= 100
-                      ? 'Bugünün okuma hedefine ulaştın — zihnin paragraf hızına hazır!'
-                      : `Günlük hedefe ${Math.max(
-                          0,
-                          todayPlanSummary.dailyReadingTarget - todayPlanSummary.todayReadingPages
-                        )} sayfa kaldı.`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={openReadingArchive}
-                    className="text-xs font-semibold font-mono tabular-nums text-accent hover:underline whitespace-nowrap"
-                    title="Bitirilen kitaplar arşivini aç"
-                  >
-                    Biten: {completedBooksCount} kitap →
-                  </button>
+
+                <div className="space-y-2">
+                  {todayAssignedData.completedItems.map((item) => {
+                    const isMock = item.kind === 'mock_exam';
+                    const subj = getSubjectIdentity(item.subject);
+                    const SubjIcon = subj.icon;
+                    const hasDyb =
+                      typeof item.correct === 'number' ||
+                      typeof item.wrong === 'number' ||
+                      typeof item.blank === 'number';
+                    return (
+                      <div
+                        key={item.key}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleOpenAssignedItem(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleOpenAssignedItem(item);
+                          }
+                        }}
+                        className="rounded-xl border border-subtle bg-canvas/70 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors cursor-pointer hover:border-strong min-w-0"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <CheckCircle2
+                            className="w-5 h-5 shrink-0 mt-0.5"
+                            style={{ color: 'var(--success)' }}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isMock ? (
+                                <>
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border"
+                                    style={{
+                                      backgroundColor: 'var(--info-soft)',
+                                      color: 'var(--info)',
+                                      borderColor: 'var(--info)',
+                                    }}
+                                  >
+                                    <ClipboardCheck className="w-3 h-3 shrink-0" />
+                                    <span>Deneme Sınavı</span>
+                                  </span>
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border border-subtle bg-surface text-secondary">
+                                    {getExamTypeLabel(item.examType)}
+                                  </span>
+                                </>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold border"
+                                  style={{
+                                    backgroundColor: subj.bg,
+                                    color: subj.text,
+                                    borderColor: subj.border,
+                                  }}
+                                >
+                                  <SubjIcon className="w-3 h-3 shrink-0" />
+                                  <span>{item.subject}</span>
+                                </span>
+                              )}
+                              <span className="text-sm sm:text-base font-semibold text-secondary line-through break-words">
+                                {item.title}
+                              </span>
+                            </div>
+                            {item.sourceBookLine && (
+                              <div className="text-xs text-muted truncate">
+                                {item.sourceBookLine}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums shrink-0 pl-7 sm:pl-0">
+                          {item.actualDurationMinutes ? (
+                            <span className="px-2 py-1 rounded-md bg-surface border border-subtle text-secondary font-semibold">
+                              {item.actualDurationMinutes} dk
+                            </span>
+                          ) : item.estimatedMinutes > 0 ? (
+                            <span className="px-2 py-1 rounded-md bg-surface border border-subtle text-muted">
+                              ~{item.estimatedMinutes} dk
+                            </span>
+                          ) : null}
+
+                          {isMock && typeof item.mockNet === 'number' ? (
+                            <span
+                              className="px-2.5 py-1 rounded-md font-semibold"
+                              style={{
+                                backgroundColor: 'var(--success-soft)',
+                                color: 'var(--success)',
+                              }}
+                            >
+                              {formatTRNumber(item.mockNet, 2)} Net
+                              {item.mockSuccessPct !== null && item.mockSuccessPct !== undefined
+                                ? ` · %${item.mockSuccessPct}`
+                                : ''}
+                            </span>
+                          ) : hasDyb ? (
+                            <span
+                              className="px-2.5 py-1 rounded-md font-semibold"
+                              style={{
+                                backgroundColor: 'var(--success-soft)',
+                                color: 'var(--success)',
+                              }}
+                            >
+                              {item.correct ?? 0}D · {item.wrong ?? 0}Y · {item.blank ?? 0}B
+                            </span>
+                          ) : (
+                            <span
+                              className="px-2.5 py-1 rounded-md font-semibold"
+                              style={{
+                                backgroundColor: 'var(--success-soft)',
+                                color: 'var(--success)',
+                              }}
+                            >
+                              Tamamlandı
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* STUDENT MODE: Daily Reading Goal Compact Card */}
+      {!isCoach && (
+        <section className="bg-surface border border-subtle rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+            <div className="w-11 h-11 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+              <BookOpen className="w-5 h-5" />
             </div>
-            <button
-              type="button"
-              onClick={openReadingArchive}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-subtle bg-canvas text-sm font-semibold text-primary hover:bg-surface-hover transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4 text-accent" />
-              <span>Okuma Ekle</span>
-            </button>
-          </section>
-        </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-primary">Günün Okuma Hedefi</h3>
+                <span className="text-sm font-mono tabular-nums font-bold text-accent">
+                  {todayAssignedData.todayReadingPages} / {todayAssignedData.dailyReadingTarget}{' '}
+                  sayfa
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-surface-muted overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${todayAssignedData.readingPct}%`,
+                    backgroundColor:
+                      todayAssignedData.readingPct >= 100 ? 'var(--success)' : 'var(--accent)',
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted">
+                  {todayAssignedData.readingPct >= 100
+                    ? 'Bugünün okuma hedefine ulaştın — zihnin paragraf hızına hazır!'
+                    : `Günlük hedefe ${Math.max(
+                        0,
+                        todayAssignedData.dailyReadingTarget - todayAssignedData.todayReadingPages
+                      )} sayfa kaldı.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={openReadingArchive}
+                  className="text-xs font-semibold font-mono tabular-nums text-accent hover:underline whitespace-nowrap"
+                  title="Bitirilen kitaplar arşivini aç"
+                >
+                  Biten: {completedBooksCount} kitap →
+                </button>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openReadingArchive}
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-subtle bg-canvas text-sm font-semibold text-primary hover:bg-surface-hover transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 text-accent" />
+            <span>Okuma Ekle</span>
+          </button>
+        </section>
       )}
 
-      {/* COACH MODE: Weekly KPI Strip & Active Season directly visible */}
-      {isCoach && weeklyKpiAndSeasonSection}
+      {/* COACH MODE: Secondary 4-Column Weekly KPI Strip */}
+      {isCoach && weeklyKpiCards}
 
       {/* Main 2-Column Workspace Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Today's 3 Main Focuses + Energy Check-in */}
-          <section className="bg-surface border border-subtle rounded-xl p-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-bold text-primary">Bugünün 3 Ana Odağı</h3>
-                <p className="text-sm text-muted mt-0.5">
-                  Çok iş değil, günün en kritik 3 adımını netleştirmek sürdürülebilir başarı getirir.
-                </p>
-              </div>
-              <div className="text-sm font-mono tabular-nums text-muted shrink-0">
-                {todayCheckIn.focusItems.filter((f) => f.completed).length}/
-                {todayCheckIn.focusItems.length} tamamlandı
-              </div>
-            </div>
-
-            <div className="mt-4 divide-y divide-[var(--border-subtle)]">
-              {todayCheckIn.focusItems.length === 0 ? (
-                <p className="py-3 text-base text-muted">
-                  Bugün için henüz odak maddesi eklenmedi. Aşağıdan en fazla 3 ana hedef ekleyin.
-                </p>
-              ) : (
-                todayCheckIn.focusItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="py-3 flex items-center justify-between gap-3 group"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFocus(item.id)}
-                      className="flex items-center gap-3 text-left flex-1 min-w-0"
-                    >
-                      {item.completed ? (
-                        <CheckCircle2
-                          className="w-5 h-5 shrink-0"
-                          style={{ color: 'var(--success)' }}
-                        />
-                      ) : (
-                        <Circle className="w-5 h-5 shrink-0 text-muted" />
-                      )}
-                      <span
-                        className={`text-base ${
-                          item.completed ? 'line-through text-muted' : 'text-primary'
-                        }`}
-                      >
-                        {item.text}
-                      </span>
-                    </button>
-                    {isCoach && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFocus(item.id)}
-                        aria-label="Odak maddesini sil"
-                        className="p-1.5 rounded-md text-muted hover:text-primary hover:bg-surface-hover transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {todayCheckIn.focusItems.length < 5 && (
-              <form onSubmit={handleAddFocus} className="mt-4 flex gap-2">
-                <input
-                  type="text"
-                  value={newFocusText}
-                  onChange={(e) => setNewFocusText(e.target.value)}
-                  placeholder="Yeni günlük odak ekle (Örn: Matematik 15 soru hız kontrolü)..."
-                  className="flex-1 min-w-0 px-3.5 py-2.5 text-base rounded-lg border border-subtle bg-canvas text-primary placeholder:text-muted focus:outline-none focus:border-accent"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2.5 text-base font-medium rounded-lg bg-accent hover:bg-accent-hover text-accent-fg transition-colors whitespace-nowrap shrink-0"
-                >
-                  Ekle
-                </button>
-              </form>
-            )}
-
-            {/* Energy / Mood 1-5 Selector */}
-            <div className="mt-6 pt-5 border-t border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="text-base font-semibold text-primary">
-                  Günlük Enerji ve Zihin Modu
-                </div>
-                <div className="text-sm text-muted mt-0.5">
-                  Seçili mod:{' '}
-                  <span className="font-medium text-secondary">
-                    {todayCheckIn.energyLevel}/5 · {ENERGY_LABELS[todayCheckIn.energyLevel]}
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {[1, 2, 3, 4, 5].map((lvl) => {
-                  const active = todayCheckIn.energyLevel === lvl;
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => handleSetEnergy(lvl)}
-                      title={ENERGY_LABELS[lvl]}
-                      className={`w-10 h-10 rounded-lg text-base font-mono font-semibold tabular-nums border transition-colors ${
-                        active
-                          ? 'bg-accent text-accent-fg border-accent'
-                          : 'bg-canvas text-secondary border-subtle hover:bg-surface-hover'
-                      }`}
-                    >
-                      {lvl}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Compact Single-Line Question Bank Today Assigned Indicator */}
-            <div className="mt-5 pt-4 border-t border-subtle">
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenAssignedQuestionBanks
-                    ? onOpenAssignedQuestionBanks()
-                    : onNavigate('question-banks')
-                }
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-subtle bg-canvas hover:bg-surface-hover transition-colors flex flex-wrap items-center justify-between gap-2 text-left"
-              >
-                <div className="flex items-center gap-2 min-w-0 text-sm">
-                  <BookMarked className="w-4 h-4 text-accent shrink-0" />
-                  <span className="font-medium text-primary">
-                    Bugün Atanan Test:{' '}
-                    <strong className="font-mono tabular-nums text-accent">
-                      {todayAssignedQb.testCount}
-                    </strong>{' '}
-                    · Kalan{' '}
-                    <strong className="font-mono tabular-nums text-primary">
-                      {todayAssignedQb.remainingQuestions}
-                    </strong>{' '}
-                    soru
-                  </span>
-                </div>
-                <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-accent whitespace-nowrap shrink-0">
-                  <span>Bana Atananlar</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </span>
-              </button>
-            </div>
-          </section>
 
           {/* Compact "Bugün Tekrar Bekleyenler" Card (Shown whenever due/overdue wrong reviews exist) */}
           {dueWrongReviews.length > 0 && (
@@ -2595,7 +2488,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* STUDENT MODE COLLAPSIBLE: Heavy Weekly Analytics, Season Roadmap & Subject Breakdown */}
+      {/* STUDENT MODE COLLAPSIBLE: Weekly KPI & Subject Breakdown */}
       {!isCoach && (
         <section className="bg-surface border border-subtle rounded-2xl overflow-hidden">
           <button
@@ -2607,11 +2500,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <BarChart3 className="w-5 h-5 text-accent shrink-0" />
               <div className="min-w-0">
                 <div className="text-base font-bold text-primary">
-                  İstatistiklerim &amp; Sezon Detayı
+                  İstatistiklerim &amp; Haftalık Analiz
                 </div>
                 <div className="text-xs text-muted truncate">
                   Son 7 gün: {weeklyMetrics.totalMinutes} dk · {weeklyMetrics.totalQuestions} soru ·{' '}
-                  {seasonInfo ? `${seasonInfo.season.name} (%${seasonInfo.progressPct})` : 'Sezon özeti'}
+                  {weeklyMetrics.totalPages} sayfa okuma
                 </div>
               </div>
             </div>
@@ -2627,7 +2520,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {showStudentAnalytics && (
             <div className="p-4 sm:p-6 pt-2 border-t border-subtle space-y-6 bg-canvas/40">
-              {weeklyKpiAndSeasonSection}
+              {weeklyKpiCards}
               <SubjectBreakdownCard
                 data={data}
                 defaultRange="7d"
@@ -2638,6 +2531,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </section>
       )}
+
+      {/* BOTTOM SECTION: Active Season Progress / Completion Card */}
+      {seasonProgressCard}
 
       {/* Direct Question Bank Solve Modal (fallback) */}
       <QuestionBankSolveModal

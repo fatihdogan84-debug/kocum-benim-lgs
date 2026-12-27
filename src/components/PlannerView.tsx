@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   BarChart3,
   BookMarked,
   BookOpenCheck,
@@ -43,6 +45,7 @@ import {
   applyWeekFreeTimeOverrideInAppData,
   calculateMockSummary,
   clearDailyFreeTimeOverrideInAppData,
+  comparePlannerTasksForDisplay,
   computeInterTaskBreakMinutes,
   computeWeekDensitySummary,
   DAY_SHORT_LABELS,
@@ -68,9 +71,12 @@ import {
   getWeekStartISO,
   isDateMarkedRest,
   isMockExamTask,
+  moveIdInOrderedList,
+  reorderPendingTaskIdsInAppData,
   resolvePlannerTaskDateISO,
   setDailyFreeTimeOverrideInAppData,
   shiftYearMonth,
+  stepIdInOrderedList,
   TASK_BREAK_MINUTES,
   toggleRestDayInAppData,
 } from '../utils/calculations';
@@ -254,9 +260,15 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const [manualCompleteContext, setManualCompleteContext] =
     useState<TaskCompletionContext | null>(null);
 
-  // HTML5 Drag & Drop state (strictly Coach-only)
+  // HTML5 Drag & Drop state (intra-day reorder allowed for Student & Coach; cross-day & pool strictly Coach-only)
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [draggingFromGroup, setDraggingFromGroup] = useState<DayOfWeekKey | 'pool' | null>(null);
   const [dragOverDay, setDragOverDay] = useState<DayOfWeekKey | 'pool' | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{
+    group: DayOfWeekKey | 'pool';
+    targetTaskId: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   // Cached + hybrid Question Bank catalog for linked tasks & picker
   const [rawCatalogBooks, setRawCatalogBooks] = useState<QuestionBankBook[]>(() =>
@@ -304,7 +316,9 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   useEffect(() => {
     if (!isCoach) {
       setDraggingTaskId(null);
+      setDraggingFromGroup(null);
       setDragOverDay(null);
+      setDropIndicator(null);
       setPendingCompletedRemoveTask(null);
       setEditingFreeTimeDateISO(null);
     }
@@ -655,14 +669,25 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       }
     }
 
-    // Sort tasks inside each day: uncompleted mock exams first, then other uncompleted, then completed
+    // Sort tasks inside each day & pool: uncompleted ordered by sortOrder ascending (legacy fallback preserves mock-first / array order), completed below
+    const indexMap = new Map<string, number>();
+    data.plannerTasks.forEach((t, idx) => indexMap.set(t.id, idx));
+
     for (const d of DAYS_OF_WEEK) {
       byDay[d].sort((a, b) => {
+        const aHas = !a.completed && typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder);
+        const bHas = !b.completed && typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder);
+        if (aHas || bHas) {
+          return comparePlannerTasksForDisplay(a, b, indexMap);
+        }
         const doneDiff = Number(a.completed) - Number(b.completed);
         if (doneDiff !== 0) return doneDiff;
-        return Number(isMockExamTask(b)) - Number(isMockExamTask(a));
+        const mockDiff = Number(isMockExamTask(b)) - Number(isMockExamTask(a));
+        if (mockDiff !== 0) return mockDiff;
+        return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
       });
     }
+    pool.sort((a, b) => comparePlannerTasksForDisplay(a, b, indexMap));
     otherWeek.sort((a, b) => a.resolvedDateISO.localeCompare(b.resolvedDateISO));
 
     // Unplanned / extra study logs recorded in the viewed week (zero double-counting with planned tasks)
@@ -1146,7 +1171,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const handleMoveTaskDay = (
     id: string,
     nextDay: DayOfWeekKey | 'pool',
-    options?: { skipUndoToast?: boolean; explicitDateISO?: string }
+    options?: { skipUndoToast?: boolean; explicitDateISO?: string; insertOrderedIds?: string[] }
   ) => {
     if (!isCoach) return;
 
@@ -1227,44 +1252,70 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       const freshTask = prev.plannerTasks.find((t) => t.id === id);
       if (!freshTask || freshTask.completed) return prev;
 
+      let movedData: AppData;
       if (nextDay === 'pool' && freshTask.sourceTestId) {
-        return syncMoveAssignedTestToPoolInAppData(prev, freshTask.sourceTestId);
-      }
-
-      if (freshTask.sourceTestId && targetISO) {
-        return syncRescheduleAssignedTestInAppData(
+        movedData = syncMoveAssignedTestToPoolInAppData(prev, freshTask.sourceTestId);
+      } else if (freshTask.sourceTestId && targetISO) {
+        movedData = syncRescheduleAssignedTestInAppData(
           prev,
           freshTask.sourceTestId,
           targetISO,
           testLookup.get(freshTask.sourceTestId)
         );
-      }
-
-      return {
-        ...prev,
-        plannerTasks: prev.plannerTasks.map((t) => {
-          if (t.id !== id) return t;
-          if (nextDay === 'pool') {
-            const {
-              scheduledDate: _sd,
-              assignedDate: _ad,
-              weekStart: _ws,
-              ...rest
-            } = t;
+      } else {
+        movedData = {
+          ...prev,
+          plannerTasks: prev.plannerTasks.map((t) => {
+            if (t.id !== id) return t;
+            if (nextDay === 'pool') {
+              const {
+                scheduledDate: _sd,
+                assignedDate: _ad,
+                weekStart: _ws,
+                sortOrder: _so,
+                ...rest
+              } = t;
+              return {
+                ...rest,
+                day: 'pool',
+              };
+            }
+            const { sortOrder: _so, ...rest } = t;
             return {
               ...rest,
-              day: 'pool',
+              day: nextDay,
+              scheduledDate: targetISO,
+              assignedDate: targetISO,
+              weekStart: targetISO ? getWeekStartISO(targetISO) : undefined,
             };
-          }
-          return {
-            ...t,
-            day: nextDay,
-            scheduledDate: targetISO,
-            assignedDate: targetISO,
-            weekStart: targetISO ? getWeekStartISO(targetISO) : undefined,
-          };
-        }),
-      };
+          }),
+        };
+      }
+
+      if (options?.insertOrderedIds && options.insertOrderedIds.length > 0) {
+        return reorderPendingTaskIdsInAppData(movedData, options.insertOrderedIds);
+      }
+
+      // Append moved task cleanly at end of destination pending list if destination already uses sortOrder
+      const destPendingIds = (
+        nextDay === 'pool'
+          ? movedData.plannerTasks.filter((t) => !t.completed && t.day === 'pool')
+          : movedData.plannerTasks.filter(
+              (t) =>
+                !t.completed &&
+                t.day !== 'pool' &&
+                resolvePlannerTaskDateISO(t, todayISO) === targetISO
+            )
+      )
+        .filter((t) => t.id !== id)
+        .sort((a, b) => comparePlannerTasksForDisplay(a, b))
+        .map((t) => t.id);
+
+      if (destPendingIds.length > 0) {
+        return reorderPendingTaskIdsInAppData(movedData, [...destPendingIds, id]);
+      }
+
+      return movedData;
     });
 
     if (!options?.skipUndoToast) {
@@ -1452,24 +1503,161 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     onUpdateData((prev) => toggleRestDayInAppData(prev, dateISO, day, todayISO));
   };
 
-  // HTML5 Drag & Drop handlers (strictly Coach-only & uncompleted-only)
-  const handleCardDragStart = (e: React.DragEvent, task: PlannerTask) => {
-    if (!isCoach || task.completed) {
+  // Pending task ID helpers for intra-day & intra-pool reordering
+  const getGroupPendingIds = (group: DayOfWeekKey | 'pool'): string[] => {
+    const list = group === 'pool' ? poolTasks : tasksByDay[group] || [];
+    return list.filter((t) => !t.completed).map((t) => t.id);
+  };
+
+  const handleReorderGroupPending = (
+    group: DayOfWeekKey | 'pool',
+    nextOrderedIds: string[]
+  ) => {
+    if (group === 'pool' && !isCoach) return;
+    if (nextOrderedIds.length === 0) return;
+    onUpdateData((prev) => reorderPendingTaskIdsInAppData(prev, nextOrderedIds));
+  };
+
+  const handleStepTaskInGroup = (
+    group: DayOfWeekKey | 'pool',
+    taskId: string,
+    direction: 'up' | 'down'
+  ) => {
+    if (group === 'pool' && !isCoach) return;
+    const currentIds = getGroupPendingIds(group);
+    if (currentIds.length < 2) return;
+    const nextIds = stepIdInOrderedList(currentIds, taskId, direction);
+    handleReorderGroupPending(group, nextIds);
+  };
+
+  // HTML5 Drag & Drop handlers:
+  // - Same-day reorder: allowed for BOTH Student and Coach when day has >= 2 pending tasks
+  // - Cross-day move & Pool reorder: strictly Coach-only (PIN unlocked)
+  const handleCardDragStart = (
+    e: React.DragEvent,
+    task: PlannerTask,
+    sourceGroup: DayOfWeekKey | 'pool'
+  ) => {
+    if (task.completed) {
+      e.preventDefault();
+      return;
+    }
+    if (sourceGroup === 'pool' && !isCoach) {
+      e.preventDefault();
+      return;
+    }
+    if (!isCoach && getGroupPendingIds(sourceGroup).length < 2) {
       e.preventDefault();
       return;
     }
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', task.id);
     setDraggingTaskId(task.id);
+    setDraggingFromGroup(sourceGroup);
   };
 
   const handleCardDragEnd = () => {
     setDraggingTaskId(null);
+    setDraggingFromGroup(null);
     setDragOverDay(null);
+    setDropIndicator(null);
+  };
+
+  const handleTaskCardDragOver = (
+    e: React.DragEvent,
+    targetTask: PlannerTask,
+    targetGroup: DayOfWeekKey | 'pool'
+  ) => {
+    if (!draggingTaskId || !draggingFromGroup || targetTask.completed) return;
+    if (draggingTaskId === targetTask.id) return;
+
+    const isSameGroup = draggingFromGroup === targetGroup;
+    if (!isSameGroup && !isCoach) return;
+    if (targetGroup === 'pool' && !isCoach) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: 'before' | 'after' =
+      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    if (
+      dropIndicator?.group !== targetGroup ||
+      dropIndicator?.targetTaskId !== targetTask.id ||
+      dropIndicator?.position !== position
+    ) {
+      setDropIndicator({ group: targetGroup, targetTaskId: targetTask.id, position });
+    }
+    if (!isSameGroup && isCoach && dragOverDay !== targetGroup) {
+      setDragOverDay(targetGroup);
+    }
+  };
+
+  const handleTaskCardDrop = (
+    e: React.DragEvent,
+    targetTask: PlannerTask,
+    targetGroup: DayOfWeekKey | 'pool'
+  ) => {
+    if (!draggingFromGroup || targetTask.completed) return;
+    const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+    const sourceGroup = draggingFromGroup;
+    const isSameGroup = sourceGroup === targetGroup;
+
+    if (!isSameGroup && !isCoach) return;
+    if (targetGroup === 'pool' && !isCoach) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: 'before' | 'after' =
+      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    setDraggingTaskId(null);
+    setDraggingFromGroup(null);
+    setDragOverDay(null);
+    setDropIndicator(null);
+
+    if (!droppedId || droppedId === targetTask.id) return;
+
+    const targetPendingIds = getGroupPendingIds(targetGroup);
+    if (isSameGroup) {
+      const nextIds = moveIdInOrderedList(
+        targetPendingIds,
+        droppedId,
+        targetTask.id,
+        position
+      );
+      handleReorderGroupPending(targetGroup, nextIds);
+      return;
+    }
+
+    // Coach cross-day or pool drop onto a specific task position
+    const withoutDropped = targetPendingIds.filter((id) => id !== droppedId);
+    const targetIdx = withoutDropped.indexOf(targetTask.id);
+    const insertIdx =
+      targetIdx === -1
+        ? withoutDropped.length
+        : position === 'before'
+          ? targetIdx
+          : targetIdx + 1;
+    const nextDestIds = [...withoutDropped];
+    nextDestIds.splice(insertIdx, 0, droppedId);
+    handleMoveTaskDay(droppedId, targetGroup, { insertOrderedIds: nextDestIds });
   };
 
   const handleDayDragOver = (e: React.DragEvent, dayKey: DayOfWeekKey | 'pool') => {
-    if (!isCoach || !draggingTaskId) return;
+    if (!draggingTaskId) return;
+    if (!isCoach) {
+      // Student mode: allow drag-over inside same day column only (no cross-day move)
+      if (draggingFromGroup === dayKey && dayKey !== 'pool') {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverDay !== dayKey) {
@@ -1479,11 +1667,15 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
 
   const handleDayDrop = (e: React.DragEvent, targetDay: DayOfWeekKey | 'pool') => {
     e.preventDefault();
-    if (!isCoach) return;
     const droppedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+    const sourceGroup = draggingFromGroup;
     setDraggingTaskId(null);
+    setDraggingFromGroup(null);
     setDragOverDay(null);
+    setDropIndicator(null);
     if (!droppedId) return;
+    if (!isCoach) return;
+    if (sourceGroup === targetDay) return;
     handleMoveTaskDay(droppedId, targetDay);
   };
 
@@ -2460,8 +2652,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                             <div className="py-4 px-1 text-center text-[11px] text-muted">
                               {load?.isRest ? 'Dinlenme' : 'Görev yok'}
                             </div>
-                          ) : (
-                            dayTasks.map((task, taskIdx) => {
+                          ) : (() => {
+                            const pendingDayIds = dayTasks
+                              .filter((t) => !t.completed)
+                              .map((t) => t.id);
+                            const canReorderDay = pendingDayIds.length >= 2;
+
+                            return dayTasks.map((task, taskIdx) => {
                               const mockTask = isMockExamTask(task);
                               const linkedMock =
                                 mockTask && task.linkedExamId
@@ -2477,14 +2674,39 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                               const compactTitle = mockTask
                                 ? task.title
                                 : buildCompactPlannerCardTitle(task, meta);
-                              const canDrag = isCoach && !task.completed;
+                              const canDrag = !task.completed && (isCoach || canReorderDay);
+                              const pendingIdx = !task.completed
+                                ? pendingDayIds.indexOf(task.id)
+                                : -1;
+                              const canStepTask = !task.completed && canReorderDay;
                               const isDragging = draggingTaskId === task.id;
+                              const showDropBefore =
+                                !task.completed &&
+                                dropIndicator?.group === dayKey &&
+                                dropIndicator.targetTaskId === task.id &&
+                                dropIndicator.position === 'before' &&
+                                draggingTaskId !== task.id;
+                              const showDropAfter =
+                                !task.completed &&
+                                dropIndicator?.group === dayKey &&
+                                dropIndicator.targetTaskId === task.id &&
+                                dropIndicator.position === 'after' &&
+                                draggingTaskId !== task.id;
 
                               return (
                                 <React.Fragment key={task.id}>
+                                  {showDropBefore && (
+                                    <div
+                                      className="h-0.5 w-full rounded-full"
+                                      style={{ backgroundColor: 'var(--accent)' }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
                                   <div
                                     draggable={canDrag}
-                                    onDragStart={(e) => handleCardDragStart(e, task)}
+                                    onDragStart={(e) => handleCardDragStart(e, task, dayKey)}
+                                    onDragOver={(e) => handleTaskCardDragOver(e, task, dayKey)}
+                                    onDrop={(e) => handleTaskCardDrop(e, task, dayKey)}
                                     onDragEnd={handleCardDragEnd}
                                     onClick={() => openDetailModal(task)}
                                     title={
@@ -2608,6 +2830,38 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                       </div>
 
                                       <div className="flex items-center gap-0.5 shrink-0">
+                                        {canStepTask && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              draggable={false}
+                                              disabled={pendingIdx <= 0}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleStepTaskInGroup(dayKey, task.id, 'up');
+                                              }}
+                                              title="Yukarı taşı"
+                                              aria-label="Görevi yukarı taşı"
+                                              className="min-w-[36px] min-h-[36px] -my-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0"
+                                            >
+                                              <ArrowUp className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              draggable={false}
+                                              disabled={pendingIdx >= pendingDayIds.length - 1}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleStepTaskInGroup(dayKey, task.id, 'down');
+                                              }}
+                                              title="Aşağı taşı"
+                                              aria-label="Görevi aşağı taşı"
+                                              className="min-w-[36px] min-h-[36px] -my-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0"
+                                            >
+                                              <ArrowDown className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
+                                        )}
                                         {isCoach && (
                                           <button
                                             type="button"
@@ -2668,6 +2922,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                       </div>
                                     </div>
                                   </div>
+                                  {showDropAfter && (
+                                    <div
+                                      className="h-0.5 w-full rounded-full"
+                                      style={{ backgroundColor: 'var(--accent)' }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
 
                                   {taskIdx < dayTasks.length - 1 && (
                                     <div
@@ -2683,8 +2944,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                                   )}
                                 </React.Fragment>
                               );
-                            })
-                          )}
+                            });
+                          })()}
                         </div>
                       </div>
 
@@ -2747,114 +3008,188 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                 <p className="text-xs sm:text-sm text-muted">
                   Henüz belirli bir güne atanmamış tarihsiz görev yok.
                 </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {poolTasks.map((task) => {
-                    const mockTask = isMockExamTask(task);
-                    const linkedMock =
-                      mockTask && task.linkedExamId
-                        ? mockExamById.get(task.linkedExamId)
-                        : undefined;
-                    const linkedMockSummary = linkedMock
-                      ? calculateMockSummary(linkedMock)
-                      : null;
-                    const subj = getSubjectIdentity(task.subject);
-                    const canDrag = isCoach && !task.completed;
-                    return (
-                      <div
-                        key={task.id}
-                        draggable={canDrag}
-                        onDragStart={(e) => handleCardDragStart(e, task)}
-                        onDragEnd={handleCardDragEnd}
-                        onClick={() => openDetailModal(task)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openDetailModal(task);
-                          }
-                        }}
-                        className={`px-3 py-2 rounded-lg border border-subtle bg-canvas hover:border-strong cursor-pointer inline-flex flex-wrap items-center gap-2 text-xs max-w-full min-w-0 ${
-                          task.completed ? 'opacity-75' : ''
-                        }`}
-                        style={{
-                          borderLeftWidth: '4px',
-                          borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
-                        }}
-                        title={
-                          mockTask
-                            ? `Deneme Sınavı (${getExamTypeLabel(task.examType)}): ${task.title}`
-                            : task.title
-                        }
-                      >
-                        {canDrag && <GripVertical className="w-3.5 h-3.5 text-muted shrink-0" />}
-                        {mockTask ? (
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none shrink-0"
+              ) : (() => {
+                const pendingPoolIds = poolTasks.filter((t) => !t.completed).map((t) => t.id);
+                const canReorderPool = isCoach && pendingPoolIds.length >= 2;
+                return (
+                  <div className="flex flex-wrap gap-2">
+                    {poolTasks.map((task) => {
+                      const mockTask = isMockExamTask(task);
+                      const linkedMock =
+                        mockTask && task.linkedExamId
+                          ? mockExamById.get(task.linkedExamId)
+                          : undefined;
+                      const linkedMockSummary = linkedMock
+                        ? calculateMockSummary(linkedMock)
+                        : null;
+                      const subj = getSubjectIdentity(task.subject);
+                      const canDrag = isCoach && !task.completed;
+                      const pendingIdx = !task.completed ? pendingPoolIds.indexOf(task.id) : -1;
+                      const showDropBefore =
+                        isCoach &&
+                        !task.completed &&
+                        dropIndicator?.group === 'pool' &&
+                        dropIndicator.targetTaskId === task.id &&
+                        dropIndicator.position === 'before' &&
+                        draggingTaskId !== task.id;
+                      const showDropAfter =
+                        isCoach &&
+                        !task.completed &&
+                        dropIndicator?.group === 'pool' &&
+                        dropIndicator.targetTaskId === task.id &&
+                        dropIndicator.position === 'after' &&
+                        draggingTaskId !== task.id;
+
+                      return (
+                        <div key={task.id} className="inline-flex items-center gap-1.5 max-w-full">
+                          {showDropBefore && (
+                            <span
+                              className="w-0.5 self-stretch rounded-full shrink-0"
+                              style={{ backgroundColor: 'var(--accent)' }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div
+                            draggable={canDrag}
+                            onDragStart={(e) => handleCardDragStart(e, task, 'pool')}
+                            onDragOver={(e) => handleTaskCardDragOver(e, task, 'pool')}
+                            onDrop={(e) => handleTaskCardDrop(e, task, 'pool')}
+                            onDragEnd={handleCardDragEnd}
+                            onClick={() => openDetailModal(task)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openDetailModal(task);
+                              }
+                            }}
+                            className={`px-3 py-2 rounded-lg border border-subtle bg-canvas hover:border-strong cursor-pointer inline-flex flex-wrap items-center gap-2 text-xs max-w-full min-w-0 ${
+                              draggingTaskId === task.id ? 'opacity-40' : ''
+                            } ${task.completed ? 'opacity-75' : ''}`}
                             style={{
-                              backgroundColor: 'var(--info-soft)',
-                              color: 'var(--info)',
+                              borderLeftWidth: '4px',
+                              borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
                             }}
+                            title={
+                              mockTask
+                                ? `Deneme Sınavı (${getExamTypeLabel(task.examType)}): ${task.title}`
+                                : task.title
+                            }
                           >
-                            <ClipboardCheck className="w-3 h-3 shrink-0" />
-                            <span>Deneme · {getExamTypeLabel(task.examType)}</span>
-                          </span>
-                        ) : task.sourceTestId ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none bg-accent-soft text-accent shrink-0">
-                            <BookMarked className="w-3 h-3 shrink-0" />
-                            <span>Soru Bankası</span>
-                          </span>
-                        ) : null}
-                        <span
-                          className={`font-semibold truncate max-w-[220px] ${
-                            task.completed ? 'line-through text-muted' : 'text-primary'
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-                        {task.completed && mockTask && linkedMockSummary ? (
-                          <span
-                            className="font-mono text-[11px] font-semibold shrink-0"
-                            style={{ color: 'var(--success)' }}
-                          >
-                            {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
-                            {linkedMockSummary.successPct}
-                          </span>
-                        ) : (
-                          <>
-                            {task.targetQuestions ? (
-                              <span className="font-mono text-muted shrink-0">
-                                {task.targetQuestions}s
+                            {canDrag && (
+                              <GripVertical className="w-3.5 h-3.5 text-muted shrink-0 cursor-grab active:cursor-grabbing" />
+                            )}
+                            {mockTask ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none shrink-0"
+                                style={{
+                                  backgroundColor: 'var(--info-soft)',
+                                  color: 'var(--info)',
+                                }}
+                              >
+                                <ClipboardCheck className="w-3 h-3 shrink-0" />
+                                <span>Deneme · {getExamTypeLabel(task.examType)}</span>
+                              </span>
+                            ) : task.sourceTestId ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold leading-none bg-accent-soft text-accent shrink-0">
+                                <BookMarked className="w-3 h-3 shrink-0" />
+                                <span>Soru Bankası</span>
                               </span>
                             ) : null}
-                            {task.estimatedMinutes ? (
-                              <span className="font-mono text-muted shrink-0">
-                                {mockTask ? `${task.estimatedMinutes}dk` : `~${task.estimatedMinutes}dk`}
+                            <span
+                              className={`font-semibold truncate max-w-[220px] ${
+                                task.completed ? 'line-through text-muted' : 'text-primary'
+                              }`}
+                            >
+                              {task.title}
+                            </span>
+                            {task.completed && mockTask && linkedMockSummary ? (
+                              <span
+                                className="font-mono text-[11px] font-semibold shrink-0"
+                                style={{ color: 'var(--success)' }}
+                              >
+                                {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
+                                {linkedMockSummary.successPct}
                               </span>
-                            ) : null}
-                          </>
-                        )}
-                        {isCoach && (
-                          <button
-                            type="button"
-                            draggable={false}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRequestRemoveTask(task);
-                            }}
-                            title="Plandan Çıkar"
-                            aria-label="Plandan Çıkar"
-                            className="min-w-[34px] min-h-[34px] -mr-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                            ) : (
+                              <>
+                                {task.targetQuestions ? (
+                                  <span className="font-mono text-muted shrink-0">
+                                    {task.targetQuestions}s
+                                  </span>
+                                ) : null}
+                                {task.estimatedMinutes ? (
+                                  <span className="font-mono text-muted shrink-0">
+                                    {mockTask ? `${task.estimatedMinutes}dk` : `~${task.estimatedMinutes}dk`}
+                                  </span>
+                                ) : null}
+                              </>
+                            )}
+                            {canReorderPool && !task.completed && (
+                              <span
+                                className="inline-flex items-center gap-0.5 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  disabled={pendingIdx <= 0}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStepTaskInGroup('pool', task.id, 'up');
+                                  }}
+                                  title="Havuzda yukarı taşı"
+                                  aria-label="Havuzda yukarı taşı"
+                                  className="min-w-[36px] min-h-[36px] -my-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover disabled:opacity-30 disabled:pointer-events-none"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  disabled={pendingIdx >= pendingPoolIds.length - 1}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleStepTaskInGroup('pool', task.id, 'down');
+                                  }}
+                                  title="Havuzda aşağı taşı"
+                                  aria-label="Havuzda aşağı taşı"
+                                  className="min-w-[36px] min-h-[36px] -my-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover disabled:opacity-30 disabled:pointer-events-none"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </span>
+                            )}
+                            {isCoach && (
+                              <button
+                                type="button"
+                                draggable={false}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRequestRemoveTask(task);
+                                }}
+                                title="Plandan Çıkar"
+                                aria-label="Plandan Çıkar"
+                                className="min-w-[36px] min-h-[36px] -mr-1.5 -my-1.5 inline-flex items-center justify-center rounded-md text-muted hover:text-primary hover:bg-surface-hover shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          {showDropAfter && (
+                            <span
+                              className="w-0.5 self-stretch rounded-full shrink-0"
+                              style={{ backgroundColor: 'var(--accent)' }}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </section>
 
             {otherWeekTasks.length > 0 && (
@@ -3198,49 +3533,97 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   )}
                 </div>
               </div>
-            ) : (
-              <div className="space-y-2.5">
-                {activeDayTasks.map((task, taskIdx) => {
-                  const mockTask = isMockExamTask(task);
-                  const linkedMock =
-                    mockTask && task.linkedExamId
-                      ? mockExamById.get(task.linkedExamId)
-                      : undefined;
-                  const linkedMockSummary = linkedMock
-                    ? calculateMockSummary(linkedMock)
-                    : null;
-                  const subj = getSubjectIdentity(task.subject);
-                  const SubjIcon = subj.icon;
-                  return (
-                    <React.Fragment key={task.id}>
-                      <div
-                        className="p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        style={{
-                          borderLeftWidth: '4px',
-                          borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
-                        }}
-                      >
-                        <div className="flex items-start gap-3 flex-1 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTask(task.id)}
-                            aria-label={task.completed ? 'Tamamlandı' : 'Görevi başlat veya tamamla'}
-                            className="mt-0.5 shrink-0"
-                          >
-                            {task.completed ? (
-                              <CheckCircle2
-                                className="w-5 h-5"
-                                style={{ color: 'var(--success)' }}
-                              />
-                            ) : (
-                              <Circle className="w-5 h-5 text-muted hover:text-accent" />
+            ) : (() => {
+              const pendingActiveDayIds = activeDayTasks
+                .filter((t) => !t.completed)
+                .map((t) => t.id);
+              const canReorderActiveDay = pendingActiveDayIds.length >= 2;
+
+              return (
+                <div className="space-y-2.5">
+                  {activeDayTasks.map((task, taskIdx) => {
+                    const mockTask = isMockExamTask(task);
+                    const linkedMock =
+                      mockTask && task.linkedExamId
+                        ? mockExamById.get(task.linkedExamId)
+                        : undefined;
+                    const linkedMockSummary = linkedMock
+                      ? calculateMockSummary(linkedMock)
+                      : null;
+                    const subj = getSubjectIdentity(task.subject);
+                    const SubjIcon = subj.icon;
+                    const canReorderItem = !task.completed && canReorderActiveDay;
+                    const pendingIdx = !task.completed
+                      ? pendingActiveDayIds.indexOf(task.id)
+                      : -1;
+                    const showDropBefore =
+                      canReorderItem &&
+                      dropIndicator?.group === selectedDay &&
+                      dropIndicator.targetTaskId === task.id &&
+                      dropIndicator.position === 'before' &&
+                      draggingTaskId !== task.id;
+                    const showDropAfter =
+                      canReorderItem &&
+                      dropIndicator?.group === selectedDay &&
+                      dropIndicator.targetTaskId === task.id &&
+                      dropIndicator.position === 'after' &&
+                      draggingTaskId !== task.id;
+
+                    return (
+                      <React.Fragment key={task.id}>
+                        {showDropBefore && (
+                          <div
+                            className="h-0.5 w-full rounded-full"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <div
+                          draggable={canReorderItem}
+                          onDragStart={(e) => handleCardDragStart(e, task, selectedDay)}
+                          onDragOver={(e) => handleTaskCardDragOver(e, task, selectedDay)}
+                          onDrop={(e) => handleTaskCardDrop(e, task, selectedDay)}
+                          onDragEnd={handleCardDragEnd}
+                          className={`p-3.5 rounded-xl border border-subtle bg-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                            draggingTaskId === task.id ? 'opacity-45 scale-[0.99]' : ''
+                          }`}
+                          style={{
+                            borderLeftWidth: '4px',
+                            borderLeftColor: mockTask ? 'var(--info)' : subj.accent,
+                          }}
+                        >
+                          <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                            {canReorderItem && (
+                              <span
+                                className="hidden sm:inline-flex items-center justify-center pt-0.5 text-muted/70 hover:text-secondary cursor-grab active:cursor-grabbing shrink-0"
+                                title="Sürükleyerek sırala"
+                                aria-hidden="true"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </span>
                             )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDetailModal(task)}
-                            className="min-w-0 flex-1 text-left"
-                          >
+                            <button
+                              type="button"
+                              draggable={false}
+                              onClick={() => handleToggleTask(task.id)}
+                              aria-label={task.completed ? 'Tamamlandı' : 'Görevi başlat veya tamamla'}
+                              className="mt-0.5 shrink-0"
+                            >
+                              {task.completed ? (
+                                <CheckCircle2
+                                  className="w-5 h-5"
+                                  style={{ color: 'var(--success)' }}
+                                />
+                              ) : (
+                                <Circle className="w-5 h-5 text-muted hover:text-accent" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              draggable={false}
+                              onClick={() => openDetailModal(task)}
+                              className="min-w-0 flex-1 text-left"
+                            >
                             <div
                               className={`text-base font-medium break-words ${
                                 task.completed ? 'line-through text-muted' : 'text-primary'
@@ -3381,6 +3764,42 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                          {canReorderItem && (
+                            <div
+                              className="inline-flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                draggable={false}
+                                disabled={pendingIdx <= 0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleStepTaskInGroup(selectedDay, task.id, 'up');
+                                }}
+                                aria-label="Görevi yukarı taşı"
+                                title="Yukarı taşı"
+                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                              >
+                                <ArrowUp className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                draggable={false}
+                                disabled={pendingIdx >= pendingActiveDayIds.length - 1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleStepTaskInGroup(selectedDay, task.id, 'down');
+                                }}
+                                aria-label="Görevi aşağı taşı"
+                                title="Aşağı taşı"
+                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                              >
+                                <ArrowDown className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+
                           {mockTask && task.completed && task.linkedExamId && onOpenMockExams && (
                             <button
                               type="button"
@@ -3445,6 +3864,13 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                           )}
                         </div>
                       </div>
+                      {showDropAfter && (
+                        <div
+                          className="h-0.5 w-full rounded-full"
+                          style={{ backgroundColor: 'var(--accent)' }}
+                          aria-hidden="true"
+                        />
+                      )}
 
                       {taskIdx < activeDayTasks.length - 1 && (
                         <div
@@ -3462,7 +3888,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   );
                 })}
               </div>
-            )}
+              );
+            })()}
           </section>
 
           {/* Right: Weekly Task Pool + Full Week Load Overview (4 cols) */}
@@ -3512,125 +3939,217 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     </button>
                   )}
                 </div>
-              ) : (
-                <div className="divide-y divide-[var(--border-subtle)] mt-2">
-                  {poolTasks.map((task) => {
-                    const mockTask = isMockExamTask(task);
-                    const linkedMock =
-                      mockTask && task.linkedExamId
-                        ? mockExamById.get(task.linkedExamId)
-                        : undefined;
-                    const linkedMockSummary = linkedMock
-                      ? calculateMockSummary(linkedMock)
-                      : null;
-                    const subj = getSubjectIdentity(task.subject);
-                    const SubjIcon = subj.icon;
-                    return (
-                      <div key={task.id} className="py-3 space-y-2">
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(task)}
-                          className={`text-base font-medium text-left hover:text-accent transition-colors break-words ${
-                            task.completed ? 'line-through text-muted' : 'text-primary'
+              ) : (() => {
+                const pendingPoolIds = poolTasks.filter((t) => !t.completed).map((t) => t.id);
+                const canReorderPool = isCoach && pendingPoolIds.length >= 2;
+                return (
+                  <div className="divide-y divide-[var(--border-subtle)] mt-2">
+                    {poolTasks.map((task) => {
+                      const mockTask = isMockExamTask(task);
+                      const linkedMock =
+                        mockTask && task.linkedExamId
+                          ? mockExamById.get(task.linkedExamId)
+                          : undefined;
+                      const linkedMockSummary = linkedMock
+                        ? calculateMockSummary(linkedMock)
+                        : null;
+                      const subj = getSubjectIdentity(task.subject);
+                      const SubjIcon = subj.icon;
+                      const canDragPoolItem = isCoach && !task.completed && canReorderPool;
+                      const pendingIdx = !task.completed ? pendingPoolIds.indexOf(task.id) : -1;
+                      const showDropBefore =
+                        canDragPoolItem &&
+                        dropIndicator?.group === 'pool' &&
+                        dropIndicator.targetTaskId === task.id &&
+                        dropIndicator.position === 'before' &&
+                        draggingTaskId !== task.id;
+                      const showDropAfter =
+                        canDragPoolItem &&
+                        dropIndicator?.group === 'pool' &&
+                        dropIndicator.targetTaskId === task.id &&
+                        dropIndicator.position === 'after' &&
+                        draggingTaskId !== task.id;
+
+                      return (
+                        <div
+                          key={task.id}
+                          draggable={canDragPoolItem}
+                          onDragStart={(e) => handleCardDragStart(e, task, 'pool')}
+                          onDragOver={(e) => handleTaskCardDragOver(e, task, 'pool')}
+                          onDrop={(e) => handleTaskCardDrop(e, task, 'pool')}
+                          onDragEnd={handleCardDragEnd}
+                          className={`py-3 space-y-2 transition-opacity ${
+                            draggingTaskId === task.id ? 'opacity-45' : ''
                           }`}
                         >
-                          {task.title}
-                        </button>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {mockTask ? (
-                              <>
+                          {showDropBefore && (
+                            <div
+                              className="h-0.5 w-full rounded-full mb-1.5"
+                              style={{ backgroundColor: 'var(--accent)' }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div className="flex items-start gap-2">
+                            {canDragPoolItem && (
+                              <span
+                                className="hidden sm:inline-flex pt-1 text-muted/70 hover:text-secondary cursor-grab active:cursor-grabbing shrink-0"
+                                title="Sürükleyerek sırala"
+                                aria-hidden="true"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              draggable={false}
+                              onClick={() => openDetailModal(task)}
+                              className={`text-base font-medium text-left hover:text-accent transition-colors break-words flex-1 min-w-0 ${
+                                task.completed ? 'line-through text-muted' : 'text-primary'
+                              }`}
+                            >
+                              {task.title}
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              {mockTask ? (
+                                <>
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
+                                    style={{
+                                      backgroundColor: 'var(--info-soft)',
+                                      color: 'var(--info)',
+                                      borderColor: 'var(--info)',
+                                    }}
+                                  >
+                                    <ClipboardCheck className="w-3 h-3 shrink-0" />
+                                    <span>Deneme Sınavı</span>
+                                  </span>
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold text-xs border border-subtle bg-canvas text-secondary">
+                                    {getExamTypeLabel(task.examType)}
+                                  </span>
+                                </>
+                              ) : (
                                 <span
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
                                   style={{
-                                    backgroundColor: 'var(--info-soft)',
-                                    color: 'var(--info)',
-                                    borderColor: 'var(--info)',
+                                    backgroundColor: subj.bg,
+                                    color: subj.text,
+                                    borderColor: subj.border,
                                   }}
                                 >
-                                  <ClipboardCheck className="w-3 h-3 shrink-0" />
-                                  <span>Deneme Sınavı</span>
+                                  <SubjIcon className="w-3 h-3 shrink-0" />
+                                  <span>{task.subject}</span>
                                 </span>
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-md font-semibold text-xs border border-subtle bg-canvas text-secondary">
-                                  {getExamTypeLabel(task.examType)}
+                              )}
+                              {task.sourceTestId && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                                  <BookMarked className="w-3 h-3 shrink-0" />
+                                  <span>Soru Bankası</span>
                                 </span>
-                              </>
-                            ) : (
-                              <span
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-xs border"
-                                style={{
-                                  backgroundColor: subj.bg,
-                                  color: subj.text,
-                                  borderColor: subj.border,
-                                }}
-                              >
-                                <SubjIcon className="w-3 h-3 shrink-0" />
-                                <span>{task.subject}</span>
-                              </span>
-                            )}
-                            {task.sourceTestId && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
-                                <BookMarked className="w-3 h-3 shrink-0" />
-                                <span>Soru Bankası</span>
-                              </span>
-                            )}
-                            {task.completed && mockTask && linkedMockSummary ? (
-                              <span
-                                className="text-xs font-mono font-semibold"
-                                style={{ color: 'var(--success)' }}
-                              >
-                                · {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
-                                {linkedMockSummary.successPct}
-                              </span>
-                            ) : (
-                              <>
-                                {task.targetQuestions ? (
-                                  <span className="text-xs font-mono tabular-nums text-muted">
-                                    · {task.targetQuestions} soru
-                                  </span>
-                                ) : null}
-                                {task.estimatedMinutes ? (
-                                  <span className="text-xs font-mono tabular-nums text-muted">
-                                    · {task.estimatedMinutes} dk
-                                  </span>
-                                ) : null}
-                              </>
-                            )}
-                            {task.isWrittenExamPrep && (
-                              <span
-                                className="text-xs font-semibold"
-                                style={{ color: 'var(--warning)' }}
-                              >
-                                · Yazılı Hazırlık
-                              </span>
+                              )}
+                              {task.completed && mockTask && linkedMockSummary ? (
+                                <span
+                                  className="text-xs font-mono font-semibold"
+                                  style={{ color: 'var(--success)' }}
+                                >
+                                  · {formatTRNumber(linkedMockSummary.totalNet, 2)} Net · %
+                                  {linkedMockSummary.successPct}
+                                </span>
+                              ) : (
+                                <>
+                                  {task.targetQuestions ? (
+                                    <span className="text-xs font-mono tabular-nums text-muted">
+                                      · {task.targetQuestions} soru
+                                    </span>
+                                  ) : null}
+                                  {task.estimatedMinutes ? (
+                                    <span className="text-xs font-mono tabular-nums text-muted">
+                                      · {task.estimatedMinutes} dk
+                                    </span>
+                                  ) : null}
+                                </>
+                              )}
+                              {task.isWrittenExamPrep && (
+                                <span
+                                  className="text-xs font-semibold"
+                                  style={{ color: 'var(--warning)' }}
+                                >
+                                  · Yazılı Hazırlık
+                                </span>
+                              )}
+                            </div>
+                            {isCoach && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                {canReorderPool && !task.completed && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      draggable={false}
+                                      disabled={pendingIdx <= 0}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleStepTaskInGroup('pool', task.id, 'up');
+                                      }}
+                                      title="Havuzda yukarı taşı"
+                                      aria-label="Havuzda yukarı taşı"
+                                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      draggable={false}
+                                      disabled={pendingIdx >= pendingPoolIds.length - 1}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleStepTaskInGroup('pool', task.id, 'down');
+                                      }}
+                                      title="Havuzda aşağı taşı"
+                                      aria-label="Havuzda aşağı taşı"
+                                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  onClick={() => openDetailModal(task)}
+                                  className="min-h-[38px] px-2.5 py-1 text-xs font-semibold rounded-md border border-subtle bg-canvas text-secondary hover:text-primary"
+                                >
+                                  Güne Ata / Taşı
+                                </button>
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRequestRemoveTask(task);
+                                  }}
+                                  title="Plandan Çıkar"
+                                  aria-label="Plandan Çıkar"
+                                  className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center p-1 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
                             )}
                           </div>
-                          {isCoach && (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openDetailModal(task)}
-                                className="min-h-[40px] px-2.5 py-1 text-xs font-semibold rounded-md border border-subtle bg-canvas text-secondary hover:text-primary"
-                              >
-                                Güne Ata / Taşı
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRequestRemoveTask(task)}
-                                title="Plandan Çıkar"
-                                aria-label="Plandan Çıkar"
-                                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1 rounded-md text-muted hover:text-primary hover:bg-surface-hover"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
+                          {showDropAfter && (
+                            <div
+                              className="h-0.5 w-full rounded-full mt-1.5"
+                              style={{ backgroundColor: 'var(--accent)' }}
+                              aria-hidden="true"
+                            />
                           )}
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </section>
 
             {/* Compact 7-day load summary (dynamic free-time percentage density + 10-min breaks) */}

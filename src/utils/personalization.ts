@@ -139,11 +139,40 @@ export const CUSTOM_THEME_PRESETS: CustomThemePreset[] = [
   },
 ];
 
+export type TimerVisualStyle = 'minimal' | 'ring' | 'flip' | 'pie' | 'bar';
+export type TimerVisualSize = 'sm' | 'md' | 'lg' | 'xl';
+
+export interface TimerDisplayPrefs {
+  timerStyle: TimerVisualStyle;
+  timerSize: TimerVisualSize;
+  timerHideSeconds: boolean;
+}
+
+export const UI_PREFS_UPDATED_EVENT = 'kocum-ui-prefs-updated';
+
+const VALID_TIMER_STYLES = new Set<TimerVisualStyle>(['minimal', 'ring', 'flip', 'pie', 'bar']);
+const VALID_TIMER_SIZES = new Set<TimerVisualSize>(['sm', 'md', 'lg', 'xl']);
+
+export function sanitizeTimerStyle(val: unknown): TimerVisualStyle {
+  return typeof val === 'string' && VALID_TIMER_STYLES.has(val as TimerVisualStyle)
+    ? (val as TimerVisualStyle)
+    : 'minimal';
+}
+
+export function sanitizeTimerSize(val: unknown): TimerVisualSize {
+  return typeof val === 'string' && VALID_TIMER_SIZES.has(val as TimerVisualSize)
+    ? (val as TimerVisualSize)
+    : 'md';
+}
+
 export interface DeviceUiPrefs {
   sidebarCollapsed: boolean;
   plannerDesktopView: PlannerDesktopViewMode;
   customThemeEnabled: boolean;
   customTheme: CustomThemeConfig;
+  timerStyle: TimerVisualStyle;
+  timerSize: TimerVisualSize;
+  timerHideSeconds: boolean;
 }
 
 export const DEFAULT_DEVICE_UI_PREFS: DeviceUiPrefs = {
@@ -151,6 +180,9 @@ export const DEFAULT_DEVICE_UI_PREFS: DeviceUiPrefs = {
   plannerDesktopView: 'board',
   customThemeEnabled: false,
   customTheme: { ...DEFAULT_CUSTOM_THEME },
+  timerStyle: 'minimal',
+  timerSize: 'md',
+  timerHideSeconds: false,
 };
 
 export function normalizeHexColor(value: unknown, fallback: string): string {
@@ -196,7 +228,21 @@ export function loadDeviceUiPrefs(): DeviceUiPrefs {
         ? parsed.customThemeEnabled
         : false;
     const customTheme = sanitizeCustomThemeConfig(parsed.customTheme);
-    return { sidebarCollapsed, plannerDesktopView, customThemeEnabled, customTheme };
+    const timerStyle = sanitizeTimerStyle(parsed.timerStyle);
+    const timerSize = sanitizeTimerSize(parsed.timerSize);
+    const timerHideSeconds =
+      typeof parsed.timerHideSeconds === 'boolean'
+        ? parsed.timerHideSeconds
+        : DEFAULT_DEVICE_UI_PREFS.timerHideSeconds;
+    return {
+      sidebarCollapsed,
+      plannerDesktopView,
+      customThemeEnabled,
+      customTheme,
+      timerStyle,
+      timerSize,
+      timerHideSeconds,
+    };
   } catch {
     return { ...DEFAULT_DEVICE_UI_PREFS, customTheme: { ...DEFAULT_CUSTOM_THEME } };
   }
@@ -226,8 +272,20 @@ export function saveDeviceUiPrefs(patch: Partial<DeviceUiPrefs>): void {
       ...(patch.customTheme
         ? { customTheme: sanitizeCustomThemeConfig(patch.customTheme) }
         : {}),
+      ...(patch.timerStyle !== undefined
+        ? { timerStyle: sanitizeTimerStyle(patch.timerStyle) }
+        : {}),
+      ...(patch.timerSize !== undefined
+        ? { timerSize: sanitizeTimerSize(patch.timerSize) }
+        : {}),
+      ...(typeof patch.timerHideSeconds === 'boolean'
+        ? { timerHideSeconds: patch.timerHideSeconds }
+        : {}),
     };
     window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(next));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(UI_PREFS_UPDATED_EVENT, { detail: loadDeviceUiPrefs() }));
+    }
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }

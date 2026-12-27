@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { StudyType, Subject } from '../types';
@@ -20,6 +21,12 @@ import {
   TaskCompletionModal,
   TaskCompletionPayload,
 } from './TaskCompletionModal';
+import {
+  FocusTimerDisplay,
+  formatCalmTimerText,
+  TimerAppearanceControls,
+  useTimerDisplayPrefs,
+} from './FocusTimerDisplay';
 
 export type FocusTimerViewMode = 'closed' | 'fullscreen' | 'minimized';
 
@@ -58,6 +65,38 @@ interface FocusTimerOverlayProps {
 
 const SAFE_EXIT_THRESHOLD_SECONDS = 10;
 
+async function tryEnterBrowserFullscreen(): Promise<void> {
+  try {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    if (!document.fullscreenElement) {
+      if (typeof el.requestFullscreen === 'function') {
+        await el.requestFullscreen();
+      } else if (typeof el.webkitRequestFullscreen === 'function') {
+        await el.webkitRequestFullscreen();
+      }
+    }
+  } catch {
+    // Graceful fallback (e.g. iOS Safari / iframe restrictions): fixed overlay still provides full-screen view
+  }
+}
+
+async function tryExitBrowserFullscreen(): Promise<void> {
+  try {
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      await document.exitFullscreen();
+    } else if (typeof doc.webkitExitFullscreen === 'function') {
+      await doc.webkitExitFullscreen();
+    }
+  } catch {
+    // Ignore exit errors gracefully
+  }
+}
+
 export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   timer,
   onToggleRunning,
@@ -71,23 +110,60 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   onCompleteTaskWithResult,
   onFinishMockExamTask,
 }) => {
+  const [timerPrefs, updateTimerPrefs] = useTimerDisplayPrefs();
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
   const [shortTimerPrompt, setShortTimerPrompt] = useState(false);
   const [completionModalOpen, setCompletionModalOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [zenFullscreen, setZenFullscreen] = useState(false);
   const wasRunningBeforePromptRef = useRef(false);
+  const appearancePopoverRef = useRef<HTMLDivElement | null>(null);
 
   const hasTaskContext = Boolean(timer.taskContext);
   const isMockExamTaskContext = timer.taskContext?.taskKind === 'mock_exam';
 
-  // Clear local dialogs whenever the overlay fully closes
+  // Clear local dialogs & exit native fullscreen whenever the overlay closes or minimizes
   useEffect(() => {
+    if (timer.viewMode !== 'fullscreen') {
+      setAppearanceOpen(false);
+      if (zenFullscreen) {
+        setZenFullscreen(false);
+        void tryExitBrowserFullscreen();
+      }
+    }
     if (timer.viewMode === 'closed') {
       setExitPromptOpen(false);
       setShortTimerPrompt(false);
       setCompletionModalOpen(false);
       wasRunningBeforePromptRef.current = false;
     }
-  }, [timer.viewMode]);
+  }, [timer.viewMode, zenFullscreen]);
+
+  // Sync if user exits native browser fullscreen via browser UI / ESC
+  useEffect(() => {
+    const handleFsChange = () => {
+      if (!document.fullscreenElement && zenFullscreen) {
+        setZenFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, [zenFullscreen]);
+
+  // Close Görünüm popover on outside click
+  useEffect(() => {
+    if (!appearanceOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        appearancePopoverRef.current &&
+        !appearancePopoverRef.current.contains(e.target as Node)
+      ) {
+        setAppearanceOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [appearanceOpen]);
 
   // Lock background scroll ONLY while in full-screen view; restore strictly on minimize/close
   useEffect(() => {
@@ -99,12 +175,28 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
     };
   }, [timer.viewMode]);
 
+  const handleToggleZenFullscreen = () => {
+    setAppearanceOpen(false);
+    if (zenFullscreen) {
+      setZenFullscreen(false);
+      void tryExitBrowserFullscreen();
+    } else {
+      setZenFullscreen(true);
+      void tryEnterBrowserFullscreen();
+    }
+  };
+
   const handleRequestSafeExit = () => {
+    setAppearanceOpen(false);
     // Fast exit for quick tests or unstarted timers (< 10 sn): close & reset immediately
     if (timer.seconds < SAFE_EXIT_THRESHOLD_SECONDS) {
       setExitPromptOpen(false);
       setShortTimerPrompt(false);
       setCompletionModalOpen(false);
+      if (zenFullscreen) {
+        setZenFullscreen(false);
+        void tryExitBrowserFullscreen();
+      }
       onDiscardAndClose();
       return;
     }
@@ -128,6 +220,11 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
     setExitPromptOpen(false);
     setShortTimerPrompt(false);
     setCompletionModalOpen(false);
+    setAppearanceOpen(false);
+    if (zenFullscreen) {
+      setZenFullscreen(false);
+      void tryExitBrowserFullscreen();
+    }
     wasRunningBeforePromptRef.current = false;
     onDiscardAndClose();
   };
@@ -139,6 +236,11 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
     }
     setExitPromptOpen(false);
     setShortTimerPrompt(false);
+    setAppearanceOpen(false);
+    if (zenFullscreen) {
+      setZenFullscreen(false);
+      void tryExitBrowserFullscreen();
+    }
     setCompletionModalOpen(true);
   };
 
@@ -148,12 +250,17 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   };
 
   const handleSaveAndFinishDirect = () => {
+    setAppearanceOpen(false);
     if (isMockExamTaskContext && timer.taskContext && onFinishMockExamTask) {
       // Mock exam task: DO NOT open single D/Y modal; open pre-filled Deneme Ekle form
       const mins = Math.max(1, Math.round(timer.seconds / 60));
       setExitPromptOpen(false);
       setShortTimerPrompt(false);
       setCompletionModalOpen(false);
+      if (zenFullscreen) {
+        setZenFullscreen(false);
+        void tryExitBrowserFullscreen();
+      }
       onFinishMockExamTask(timer.taskContext, mins);
       return;
     }
@@ -178,6 +285,10 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
     const mins = Math.max(1, Math.round(timer.seconds / 60));
     setExitPromptOpen(false);
     setShortTimerPrompt(false);
+    if (zenFullscreen) {
+      setZenFullscreen(false);
+      void tryExitBrowserFullscreen();
+    }
     onSaveAndFinish(mins);
   };
 
@@ -187,6 +298,10 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
       setExitPromptOpen(false);
       setShortTimerPrompt(false);
       setCompletionModalOpen(false);
+      if (zenFullscreen) {
+        setZenFullscreen(false);
+        void tryExitBrowserFullscreen();
+      }
       onFinishMockExamTask(timer.taskContext, mins);
       return;
     }
@@ -197,19 +312,28 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
     const mins = Math.max(1, Math.round(timer.seconds / 60));
     setExitPromptOpen(false);
     setShortTimerPrompt(false);
+    if (zenFullscreen) {
+      setZenFullscreen(false);
+      void tryExitBrowserFullscreen();
+    }
     onSaveAndFinish(mins);
   };
 
-  // Keyboard Escape handler for safe exit on desktop
+  // Keyboard Escape handler: closes popover -> exits Zen Fullscreen -> safe exit
   useEffect(() => {
     if (timer.viewMode !== 'fullscreen' && !exitPromptOpen && !completionModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
-      if (completionModalOpen) {
+      if (appearanceOpen) {
+        setAppearanceOpen(false);
+      } else if (completionModalOpen) {
         handleResumeFromCompletionModal();
       } else if (exitPromptOpen) {
         handleContinueFromExitPrompt();
+      } else if (zenFullscreen) {
+        setZenFullscreen(false);
+        void tryExitBrowserFullscreen();
       } else {
         handleRequestSafeExit();
       }
@@ -221,20 +345,22 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
   if (timer.viewMode === 'closed') return null;
 
   const formattedTime = formatFocusTimer(timer.seconds);
-  const hasHours = timer.seconds >= 3600;
-  const statusLabel = timer.running
-    ? 'Çalışıyor'
-    : timer.seconds > 0
-      ? 'Duraklatıldı'
-      : 'Hazır';
+  const calmMinimizedText = formatCalmTimerText(timer.seconds, timerPrefs.timerHideSeconds);
   const statusDotColor = timer.running
-    ? 'var(--success)'
+    ? 'var(--accent)'
     : timer.seconds > 0
       ? 'var(--warning)'
       : 'var(--text-muted)';
   const subjIdentity = getSubjectIdentity(timer.subject);
   const SubjIcon = subjIdentity.icon;
   const finishButtonLabel = hasTaskContext ? 'Durdur ve Bitir' : 'Kaydet ve Bitir';
+  const targetSeconds =
+    timer.taskContext?.estimatedMinutes && timer.taskContext.estimatedMinutes > 0
+      ? timer.taskContext.estimatedMinutes * 60
+      : null;
+  const phaseLabel = isMockExamTaskContext ? 'Sınav' : 'Odak';
+  const activeTaskTitle =
+    timer.taskContext?.testName || timer.topic.trim() || timer.subject;
 
   // Minimized floating bar (allows navigating all tabs freely while timer lives in corner)
   if (timer.viewMode === 'minimized') {
@@ -299,13 +425,11 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
               title="Tam ekran sayaca dön"
             >
               <span
-                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  timer.running ? 'animate-pulse' : ''
-                }`}
+                className="w-2.5 h-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: statusDotColor }}
               />
               <span className="font-mono tabular-nums font-bold text-lg sm:text-xl text-primary shrink-0">
-                {formattedTime}
+                {calmMinimizedText}
               </span>
               <span className="text-xs text-muted truncate hidden xs:inline">
                 · {timer.taskContext?.testName || timer.subject}
@@ -362,7 +486,7 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
     );
   }
 
-  // Full-Screen Focus Mode Overlay
+  // Full-Screen Focus Mode Overlay (Standard & Distraction-Free Zen Fullscreen)
   return (
     <div
       role="dialog"
@@ -370,143 +494,240 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
       aria-label="Odak Modu Kronometresi"
       className="fixed inset-0 z-50 bg-canvas text-primary flex flex-col overflow-y-auto"
     >
-      {/* Always-visible Sticky Top Bar (Never trapped / locked) */}
-      <header className="sticky top-0 z-10 w-full shrink-0 border-b border-subtle bg-surface/95 backdrop-blur-sm pt-[env(safe-area-inset-top)]">
-        <div className="max-w-5xl mx-auto px-3 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={handleRequestSafeExit}
-            className="min-h-[44px] inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl border border-subtle bg-canvas text-sm sm:text-base font-semibold text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>Geri Dön</span>
-          </button>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setExitPromptOpen(false);
-                setShortTimerPrompt(false);
-                onMinimize();
-              }}
-              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-            >
-              <Minimize2 className="w-4 h-4 shrink-0" />
-              <span>Küçült</span>
-            </button>
+      {/* Top Bar: Standard full bar OR minimal quiet corner controls in Zen Fullscreen */}
+      {!zenFullscreen ? (
+        <header className="sticky top-0 z-20 w-full shrink-0 border-b border-subtle bg-surface/95 backdrop-blur-sm pt-[env(safe-area-inset-top)]">
+          <div className="max-w-5xl mx-auto px-3 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={handleRequestSafeExit}
-              aria-label="Sayacı kapat"
-              title="Kapat (Esc)"
-              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm font-semibold text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
             >
-              <X className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>Geri Dön</span>
             </button>
-          </div>
-        </div>
-      </header>
 
-      {/* Center Stage: Context + Giant Tabular Timer + Smart Exit / Short Timer Cards */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative" ref={appearancePopoverRef}>
+              <button
+                type="button"
+                onClick={() => setAppearanceOpen((prev) => !prev)}
+                aria-expanded={appearanceOpen}
+                aria-label="Sayaç görünüm ayarları"
+                className={`min-h-[42px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  appearanceOpen
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span>Görünüm</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleZenFullscreen}
+                title="Dikkat dağıtmayan tam ekran odak"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+              >
+                <Maximize2 className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Tam Ekran</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setExitPromptOpen(false);
+                  setShortTimerPrompt(false);
+                  setAppearanceOpen(false);
+                  onMinimize();
+                }}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-subtle bg-canvas text-xs sm:text-sm font-semibold text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+              >
+                <Minimize2 className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Küçült</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRequestSafeExit}
+                aria-label="Sayacı kapat"
+                title="Kapat (Esc)"
+                className="min-w-[42px] min-h-[42px] inline-flex items-center justify-center rounded-xl border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              {appearanceOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Sayaç görünümü"
+                  className="absolute right-0 top-[calc(100%+0.5rem)] z-30 w-[min(92vw,340px)] max-h-[76vh] overflow-y-auto rounded-2xl border border-strong bg-surface shadow-2xl p-4"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-subtle">
+                    <div>
+                      <div className="text-sm font-bold text-primary">Sayaç Görünümü</div>
+                      <div className="text-[11px] text-muted">
+                        Anlık uygulanır · Yalnızca bu cihazda saklanır
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAppearanceOpen(false)}
+                      aria-label="Görünüm penceresini kapat"
+                      className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <TimerAppearanceControls
+                    prefs={timerPrefs}
+                    onChange={updateTimerPrefs}
+                    layout="popover"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+      ) : (
+        <div
+          className="w-full shrink-0 pt-[calc(0.75rem+env(safe-area-inset-top))] px-4 sm:px-6 flex items-center justify-end relative z-20"
+          ref={appearancePopoverRef}
+        >
+          <button
+            type="button"
+            onClick={() => setAppearanceOpen((prev) => !prev)}
+            aria-expanded={appearanceOpen}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-subtle bg-surface/80 text-xs font-medium text-muted hover:text-primary hover:bg-surface transition-colors"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>Görünüm</span>
+          </button>
+
+          {appearanceOpen && (
+            <div
+              role="dialog"
+              aria-label="Sayaç görünümü"
+              className="absolute right-4 sm:right-6 top-[calc(100%+0.5rem)] z-30 w-[min(92vw,340px)] max-h-[76vh] overflow-y-auto rounded-2xl border border-strong bg-surface shadow-2xl p-4"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-subtle">
+                <div className="text-sm font-bold text-primary">Sayaç Görünümü</div>
+                <button
+                  type="button"
+                  onClick={() => setAppearanceOpen(false)}
+                  aria-label="Kapat"
+                  className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:text-primary hover:bg-surface-hover"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <TimerAppearanceControls
+                prefs={timerPrefs}
+                onChange={updateTimerPrefs}
+                layout="popover"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Center Stage: Context + Calm FocusTimerDisplay + Smart Exit / Short Timer Cards */}
       <div className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col items-center justify-center gap-5 sm:gap-7">
         {/* Study / Active Task Context Header */}
-        <div className="text-center space-y-2 max-w-2xl">
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {isMockExamTaskContext ? (
-              <>
+        {zenFullscreen ? (
+          <div className="text-center space-y-1 max-w-2xl px-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-muted">
+              {isMockExamTaskContext ? getExamTypeLabel(timer.taskContext?.examType || 'standard_lgs') : timer.subject}
+            </div>
+            <h2 className="text-lg sm:text-2xl font-bold text-primary break-words">
+              {activeTaskTitle}
+            </h2>
+          </div>
+        ) : (
+          <div className="text-center space-y-2 max-w-2xl">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {isMockExamTaskContext ? (
+                <>
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold border"
+                    style={{
+                      backgroundColor: 'var(--info-soft)',
+                      color: 'var(--info)',
+                      borderColor: 'var(--info)',
+                    }}
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Deneme Sınavı</span>
+                  </span>
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold bg-accent-soft text-accent border border-accent/25">
+                    {getExamTypeLabel(timer.taskContext?.examType || 'standard_lgs')}
+                  </span>
+                </>
+              ) : (
                 <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold border"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold border"
                   style={{
-                    backgroundColor: 'var(--info-soft)',
-                    color: 'var(--info)',
-                    borderColor: 'var(--info)',
+                    backgroundColor: subjIdentity.bg,
+                    color: subjIdentity.text,
+                    borderColor: subjIdentity.border,
                   }}
                 >
-                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>Deneme Sınavı</span>
+                  <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{timer.subject}</span>
                 </span>
-                <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold bg-accent-soft text-accent border border-accent/25">
-                  {getExamTypeLabel(timer.taskContext?.examType || 'standard_lgs')}
+              )}
+
+              {timer.taskContext?.sourceTestId && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
+                  <BookMarked className="w-3.5 h-3.5 shrink-0" />
+                  <span>Soru Bankası</span>
                 </span>
-              </>
-            ) : (
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs sm:text-sm font-semibold border"
-                style={{
-                  backgroundColor: subjIdentity.bg,
-                  color: subjIdentity.text,
-                  borderColor: subjIdentity.border,
-                }}
-              >
-                <SubjIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>{timer.subject}</span>
-              </span>
+              )}
+
+              {timer.taskContext?.questionCount && timer.taskContext.questionCount > 0 ? (
+                <span className="px-2.5 py-1 rounded-lg text-xs sm:text-sm font-mono font-bold bg-surface border border-subtle text-primary">
+                  {timer.taskContext.questionCount} soru
+                </span>
+              ) : !isMockExamTaskContext ? (
+                <span className="text-xs sm:text-sm font-medium text-muted">
+                  Odak Süresi · {timer.studyType}
+                </span>
+              ) : null}
+
+              {timer.taskContext?.estimatedMinutes && timer.taskContext.estimatedMinutes > 0 && (
+                <span className="text-xs font-mono text-muted">
+                  {isMockExamTaskContext
+                    ? `Süre ${timer.taskContext.estimatedMinutes} dk`
+                    : `Hedef ~${timer.taskContext.estimatedMinutes} dk`}
+                </span>
+              )}
+            </div>
+
+            {(timer.taskContext?.testName || timer.topic.trim()) && (
+              <h2 className="text-lg sm:text-2xl font-bold text-primary break-words">
+                {timer.taskContext?.testName || timer.topic.trim()}
+              </h2>
             )}
 
-            {timer.taskContext?.sourceTestId && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-accent-soft text-accent border border-accent/25">
-                <BookMarked className="w-3.5 h-3.5 shrink-0" />
-                <span>Soru Bankası</span>
-              </span>
-            )}
-
-            {timer.taskContext?.questionCount && timer.taskContext.questionCount > 0 ? (
-              <span className="px-2.5 py-1 rounded-lg text-xs sm:text-sm font-mono font-bold bg-surface border border-subtle text-primary">
-                {timer.taskContext.questionCount} soru
-              </span>
-            ) : !isMockExamTaskContext ? (
-              <span className="text-xs sm:text-sm font-medium text-muted">
-                Odak Süresi · {timer.studyType}
-              </span>
-            ) : null}
-
-            {timer.taskContext?.estimatedMinutes && timer.taskContext.estimatedMinutes > 0 && (
-              <span className="text-xs font-mono text-muted">
-                {isMockExamTaskContext
-                  ? `Süre ${timer.taskContext.estimatedMinutes} dk`
-                  : `Hedef ~${timer.taskContext.estimatedMinutes} dk`}
-              </span>
+            {timer.taskContext?.bookName && (
+              <p className="text-xs sm:text-sm text-secondary break-words">
+                {timer.taskContext.bookName}
+                {timer.taskContext.unitName ? ` · ${timer.taskContext.unitName}` : ''}
+              </p>
             )}
           </div>
+        )}
 
-          {(timer.taskContext?.testName || timer.topic.trim()) && (
-            <h2 className="text-lg sm:text-2xl font-bold text-primary break-words">
-              {timer.taskContext?.testName || timer.topic.trim()}
-            </h2>
-          )}
-
-          {timer.taskContext?.bookName && (
-            <p className="text-xs sm:text-sm text-secondary break-words">
-              {timer.taskContext.bookName}
-              {timer.taskContext.unitName ? ` · ${timer.taskContext.unitName}` : ''}
-            </p>
-          )}
-        </div>
-
-        {/* Giant High-Contrast Tabular Digits (Zero Horizontal Overflow on < 768px) */}
-        <div className="w-full flex flex-col items-center justify-center select-none space-y-4">
-          <div
-            className={`font-bold font-mono tabular-nums tracking-tight leading-none text-primary text-center max-w-full ${
-              hasHours
-                ? 'text-[clamp(3rem,13vw,8.5rem)]'
-                : 'text-[clamp(4.25rem,20vw,10.5rem)]'
-            }`}
-          >
-            {formattedTime}
-          </div>
-
-          {/* Crisp Status Indicator */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface border border-subtle text-sm sm:text-base font-semibold text-secondary">
-            <span
-              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                timer.running ? 'animate-pulse' : ''
-              }`}
-              style={{ backgroundColor: statusDotColor }}
-            />
-            <span>{statusLabel}</span>
-          </div>
-        </div>
+        {/* Calm Reusable FocusTimerDisplay (5 Styles × 4 Sizes × Optional Hide Seconds) */}
+        <FocusTimerDisplay
+          seconds={timer.seconds}
+          running={timer.running}
+          targetSeconds={targetSeconds}
+          phaseLabel={phaseLabel}
+          style={timerPrefs.timerStyle}
+          size={timerPrefs.timerSize}
+          hideSeconds={timerPrefs.timerHideSeconds}
+        />
 
         {/* Smart Exit Prompt (Shown ONLY when elapsed >= 10 seconds) */}
         {exitPromptOpen && (
@@ -580,6 +801,10 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
                 type="button"
                 onClick={() => {
                   setShortTimerPrompt(false);
+                  if (zenFullscreen) {
+                    setZenFullscreen(false);
+                    void tryExitBrowserFullscreen();
+                  }
                   onSaveAndFinish(1);
                 }}
                 className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-xl bg-accent text-accent-fg"
@@ -599,60 +824,98 @@ export const FocusTimerOverlay: React.FC<FocusTimerOverlayProps> = ({
       </div>
 
       {/* Bottom Controls Dock */}
-      <footer className="shrink-0 w-full max-w-2xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(1.75rem+env(safe-area-inset-bottom))] space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setExitPromptOpen(false);
-              setShortTimerPrompt(false);
-              onToggleRunning();
-            }}
-            className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold rounded-xl border border-strong bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-          >
-            {timer.running ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
-            <span>{timer.running ? 'Duraklat' : timer.seconds > 0 ? 'Devam Et' : 'Başlat'}</span>
-          </button>
+      {zenFullscreen ? (
+        <footer className="shrink-0 w-full max-w-xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(2rem+env(safe-area-inset-bottom))]">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setExitPromptOpen(false);
+                setShortTimerPrompt(false);
+                onToggleRunning();
+              }}
+              className="min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm sm:text-base font-semibold rounded-xl border border-strong bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              {timer.running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              <span>{timer.running ? 'Duraklat' : timer.seconds > 0 ? 'Devam Et' : 'Başlat'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setExitPromptOpen(false);
-              setShortTimerPrompt(false);
-              onReset();
-            }}
-            className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-medium rounded-xl border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>Sıfırla</span>
-          </button>
+            <button
+              type="button"
+              disabled={!hasTaskContext && timer.seconds === 0}
+              onClick={handleSaveAndFinishDirect}
+              className="min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm sm:text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-45 transition-colors whitespace-nowrap"
+            >
+              <Check className="w-4 h-4" />
+              <span>Bitir</span>
+            </button>
 
-          <button
-            type="button"
-            disabled={!hasTaskContext && timer.seconds === 0}
-            onClick={handleSaveAndFinishDirect}
-            className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-45 transition-colors whitespace-nowrap"
-          >
-            <Check className="w-5 h-5" />
-            <span>{finishButtonLabel}</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handleToggleZenFullscreen}
+              className="min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-xl border border-subtle bg-transparent text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              <Minimize2 className="w-4 h-4" />
+              <span>Tam Ekrandan Çık</span>
+            </button>
+          </div>
+        </footer>
+      ) : (
+        <footer className="shrink-0 w-full max-w-2xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(1.75rem+env(safe-area-inset-bottom))] space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setExitPromptOpen(false);
+                setShortTimerPrompt(false);
+                onToggleRunning();
+              }}
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold rounded-xl border border-strong bg-surface text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              {timer.running ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+              <span>{timer.running ? 'Duraklat' : timer.seconds > 0 ? 'Devam Et' : 'Başlat'}</span>
+            </button>
 
-        {/* Distinct Secondary Exit Button (Visually separated from primary Save button) */}
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-          <button
-            type="button"
-            onClick={handleRequestSafeExit}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-xl border border-subtle bg-transparent text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Kaydetmeden Çık</span>
-          </button>
-          <span className="hidden sm:inline text-xs text-muted">
-            İpucu: Masaüstünde <kbd className="px-1.5 py-0.5 rounded border border-subtle bg-surface font-mono text-[11px]">Esc</kbd> ile güvenli çıkış yapabilirsin
-          </span>
-        </div>
-      </footer>
+            <button
+              type="button"
+              onClick={() => {
+                setExitPromptOpen(false);
+                setShortTimerPrompt(false);
+                onReset();
+              }}
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-medium rounded-xl border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Sıfırla</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!hasTaskContext && timer.seconds === 0}
+              onClick={handleSaveAndFinishDirect}
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold rounded-xl bg-accent hover:bg-accent-hover text-accent-fg disabled:opacity-45 transition-colors whitespace-nowrap"
+            >
+              <Check className="w-5 h-5" />
+              <span>{finishButtonLabel}</span>
+            </button>
+          </div>
+
+          {/* Distinct Secondary Exit Button (Visually separated from primary Save button) */}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={handleRequestSafeExit}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-xl border border-subtle bg-transparent text-secondary hover:text-primary hover:bg-surface-hover transition-colors whitespace-nowrap"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Kaydetmeden Çık</span>
+            </button>
+            <span className="hidden sm:inline text-xs text-muted">
+              İpucu: Masaüstünde <kbd className="px-1.5 py-0.5 rounded border border-subtle bg-surface font-mono text-[11px]">Esc</kbd> ile güvenli çıkış yapabilirsin
+            </span>
+          </div>
+        </footer>
+      )}
 
       {/* Task Completion Modal (Mandatory D/Y entry when stopping a task timer) */}
       {hasTaskContext && onCompleteTaskWithResult && (

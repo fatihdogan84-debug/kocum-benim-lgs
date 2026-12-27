@@ -159,6 +159,7 @@ export interface PlannerTask {
   completedWrong?: number;
   completedBlank?: number;
   completedAt?: string; // YYYY-MM-DD
+  sortOrder?: number; // Optional intra-day / intra-pool pending task display order (0, 1, 2, ...)
   createdAt?: string; // Optional ISO date/timestamp for legacy week fallback
   createdBy: UserRole;
   updatedAt?: string;

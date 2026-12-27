@@ -26,6 +26,7 @@ import {
   Shuffle,
   Smartphone,
   Sparkles,
+  Timer,
   Trash2,
   Upload,
   Volume2,
@@ -47,6 +48,11 @@ import {
   sanitizeNickname,
   THEME_CATALOG,
 } from '../utils/personalization';
+import {
+  FocusTimerDisplay,
+  TimerAppearanceControls,
+  useTimerDisplayPrefs,
+} from './FocusTimerDisplay';
 import {
   DAY_SHORT_LABELS,
   DAYS_OF_WEEK,
@@ -142,6 +148,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   showIosSafariHint = false,
 }) => {
   const isCoach = data.role === 'coach';
+  const [timerPrefs, updateTimerPrefs] = useTimerDisplayPrefs();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -1297,6 +1304,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             })}
           </div>
         </div>
+      </section>
+
+      {/* 1A-2. Calm Focus Timer Appearance Card (Device-local only, ZERO Firestore writes, unlocked for Student) */}
+      <section className="bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Timer className="w-5 h-5 text-accent shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-primary">Sayaç Görünümü</h2>
+              <p className="text-xs sm:text-sm text-muted">
+                Odak ve sınav kronometresinin stilini, boyutunu ve saniye görünümünü ayarla · Sakin, dikkat dağıtmayan tasarım
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-surface-muted text-secondary shrink-0">
+            Sadece Bu Cihaz
+          </span>
+        </div>
+
+        {/* Live calm preview using active theme tokens */}
+        <div className="rounded-xl border border-subtle bg-canvas px-4 py-5 flex flex-col items-center justify-center">
+          <FocusTimerDisplay
+            seconds={1440}
+            running={false}
+            targetSeconds={1800}
+            phaseLabel="Odak"
+            style={timerPrefs.timerStyle}
+            size={timerPrefs.timerSize}
+            hideSeconds={timerPrefs.timerHideSeconds}
+          />
+        </div>
+
+        <TimerAppearanceControls
+          prefs={timerPrefs}
+          onChange={updateTimerPrefs}
+          layout="settings"
+        />
       </section>
 
       {/* 1B. Personal Style Card (Device-local only, ZERO Firestore writes, always unlocked for Student) */}

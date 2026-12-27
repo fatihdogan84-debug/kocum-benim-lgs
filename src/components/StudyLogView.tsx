@@ -14,10 +14,12 @@ import {
   Filter,
   Info,
   LogOut,
+  Maximize2,
   Play,
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
@@ -52,6 +54,11 @@ import {
 } from '../utils/calculations';
 import { aiService } from '../services/aiService';
 import { SubjectBreakdownCard } from './SubjectBreakdownCard';
+import {
+  FocusTimerDisplay,
+  TimerAppearanceControls,
+  useTimerDisplayPrefs,
+} from './FocusTimerDisplay';
 import {
   WrongReviewItemRow,
   WrongReviewQuickModal,
@@ -128,6 +135,8 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
   const lastHandledArchiveNonceRef = useRef<number>(0);
 
   // Inline stopwatch card local prompt states
+  const [timerPrefs, updateTimerPrefs] = useTimerDisplayPrefs();
+  const [timerAppearanceOpen, setTimerAppearanceOpen] = useState(false);
   const [shortTimerPrompt, setShortTimerPrompt] = useState(false);
   const [inlineDiscardPrompt, setInlineDiscardPrompt] = useState(false);
   const lastHandledTransferNonceRef = useRef<number>(0);
@@ -1479,37 +1488,75 @@ export const StudyLogView: React.FC<StudyLogViewProps> = ({
           </form>
 
           {/* Built-in Stopwatch Card */}
-          <aside className="lg:col-span-4 bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-5">
-            <div>
-              <div className="text-sm text-muted">Dahili Süre Ölçer &amp; Tam Ekran Odak</div>
-              <h2 className="text-lg font-bold text-primary mt-0.5">Çalışma Kronometresi</h2>
-              <p className="text-sm text-secondary mt-1 leading-relaxed">
-                Başlat dediğinde tam ekran Odak Modu açılır; dilediğinde küçültüp diğer sekmelere
-                geçebilir veya kaydetmeden çıkabilirsin.
-              </p>
+          <aside className="lg:col-span-4 bg-surface border border-subtle rounded-xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm text-muted">Dahili Süre Ölçer &amp; Tam Ekran Odak</div>
+                <h2 className="text-lg font-bold text-primary mt-0.5">Çalışma Kronometresi</h2>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTimerAppearanceOpen((prev) => !prev)}
+                  aria-expanded={timerAppearanceOpen}
+                  title="Sayaç görünümünü özelleştir"
+                  className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                    timerAppearanceOpen
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>Görünüm</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartFocusTimer}
+                  title="Tam ekran odak modunu aç"
+                  aria-label="Tam ekran odak modunu aç"
+                  className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-subtle bg-canvas text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            <div className="py-6 px-3 text-center rounded-xl bg-canvas border border-subtle space-y-2.5">
-              <div className="text-5xl sm:text-6xl font-bold font-mono tabular-nums tracking-tight leading-none text-primary">
-                {formatFocusTimer(timerSeconds)}
-              </div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface border border-subtle text-xs sm:text-sm font-semibold text-secondary">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    timerRunning ? 'animate-pulse' : ''
-                  }`}
-                  style={{
-                    backgroundColor: timerRunning
-                      ? 'var(--success)'
-                      : timerSeconds > 0
-                        ? 'var(--warning)'
-                        : 'var(--text-muted)',
-                  }}
+            <p className="text-sm text-secondary leading-relaxed">
+              Başlat dediğinde tam ekran Odak Modu açılır; dilediğinde küçültüp diğer sekmelere
+              geçebilir veya kaydetmeden çıkabilirsin.
+            </p>
+
+            {timerAppearanceOpen && (
+              <div className="p-3.5 rounded-xl bg-canvas border border-strong space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-primary">Sayaç Görünümü</span>
+                  <button
+                    type="button"
+                    onClick={() => setTimerAppearanceOpen(false)}
+                    aria-label="Görünüm ayarlarını kapat"
+                    className="p-1 rounded-md text-muted hover:text-primary"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <TimerAppearanceControls
+                  prefs={timerPrefs}
+                  onChange={updateTimerPrefs}
+                  layout="popover"
                 />
-                <span>
-                  {timerRunning ? 'Çalışıyor' : timerSeconds > 0 ? 'Duraklatıldı' : 'Hazır'}
-                </span>
               </div>
+            )}
+
+            <div className="py-5 px-3 text-center rounded-xl bg-canvas border border-subtle">
+              <FocusTimerDisplay
+                seconds={timerSeconds}
+                running={timerRunning}
+                phaseLabel="Odak"
+                style={timerPrefs.timerStyle}
+                size={timerPrefs.timerSize}
+                hideSeconds={timerPrefs.timerHideSeconds}
+                compact
+              />
             </div>
 
             <div className="flex items-center gap-2">

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   BarChart3,
   BookOpen,
   Calendar,
@@ -18,6 +20,7 @@ import {
   Edit3,
   Flame,
   Gauge,
+  GripVertical,
   Layers,
   Lightbulb,
   MessageSquarePlus,
@@ -63,7 +66,10 @@ import {
   getTodayISO,
   isMockExamTask,
   isPaceEligibleStudyLog,
+  moveIdInOrderedList,
+  reorderPendingTaskIdsInAppData,
   resolvePlannerTaskDateISO,
+  stepIdInOrderedList,
   toIstanbulDateKey,
   toggleRestDayInAppData,
 } from '../utils/calculations';
@@ -166,6 +172,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [manualCompleteContext, setManualCompleteContext] =
     useState<TaskCompletionContext | null>(null);
   const [showStudentAnalytics, setShowStudentAnalytics] = useState(false);
+  const [dragTodayTaskId, setDragTodayTaskId] = useState<string | null>(null);
+  const [todayDropIndicator, setTodayDropIndicator] = useState<{
+    targetId: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -699,13 +710,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     }
 
-    // Sort pending: mock exams first, then question banks, then regular planner tasks
+    // Sort pending: explicit sortOrder ascending first, then legacy kindOrder / array order
     const kindOrder: Record<DashboardAssignedItem['kind'], number> = {
       mock_exam: 0,
       question_bank: 1,
       planner: 2,
     };
-    pendingItems.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind]);
+    const indexMap = new Map<string, number>();
+    data.plannerTasks.forEach((t, idx) => indexMap.set(t.id, idx));
+
+    pendingItems.sort((a, b) => {
+      const aSort = a.plannerTask?.sortOrder;
+      const bSort = b.plannerTask?.sortOrder;
+      const aHas = typeof aSort === 'number' && Number.isFinite(aSort);
+      const bHas = typeof bSort === 'number' && Number.isFinite(bSort);
+      if (aHas && bHas && aSort !== bSort) return (aSort as number) - (bSort as number);
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      const kindDiff = kindOrder[a.kind] - kindOrder[b.kind];
+      if (kindDiff !== 0) return kindDiff;
+      if (a.plannerTask && b.plannerTask) {
+        return (indexMap.get(a.plannerTask.id) ?? 0) - (indexMap.get(b.plannerTask.id) ?? 0);
+      }
+      return 0;
+    });
 
     const totalCount = pendingItems.length + completedItems.length;
     const completedCount = completedItems.length;
@@ -1360,125 +1387,268 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         ) : (
           <div className="space-y-4">
             {/* Pending (Uncompleted) Tasks Always On Top */}
-            {todayAssignedData.pendingItems.length > 0 && (
-              <div className="space-y-2.5">
-                {todayAssignedData.pendingItems.map((item) => {
-                  const isMock = item.kind === 'mock_exam';
-                  const subj = getSubjectIdentity(item.subject);
-                  const SubjIcon = subj.icon;
-                  return (
-                    <div
-                      key={item.key}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleOpenAssignedItem(item)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleOpenAssignedItem(item);
-                        }
-                      }}
-                      className="rounded-xl border border-subtle bg-canvas p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer hover:border-strong min-w-0"
-                      style={{
-                        borderLeftWidth: '4px',
-                        borderLeftColor: isMock ? 'var(--info)' : subj.accent,
-                      }}
-                    >
-                      <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {isMock ? (
-                            <>
-                              <span
-                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
-                                style={{
-                                  backgroundColor: 'var(--info-soft)',
-                                  color: 'var(--info)',
-                                  borderColor: 'var(--info)',
-                                }}
-                              >
-                                <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
-                                <span>Deneme Sınavı</span>
-                              </span>
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border border-subtle bg-surface text-secondary">
-                                {getExamTypeLabel(item.examType)}
-                              </span>
-                            </>
-                          ) : (
-                            <span
-                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
-                              style={{
-                                backgroundColor: subj.bg,
-                                color: subj.text,
-                                borderColor: subj.border,
-                              }}
-                            >
-                              <SubjIcon className="w-3.5 h-3.5 shrink-0" />
-                              <span>{item.subject}</span>
-                            </span>
-                          )}
-                          {item.isWrittenExamPrep && (
-                            <span
-                              className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold"
-                              style={{
-                                backgroundColor: 'var(--warning-soft)',
-                                color: 'var(--warning)',
-                              }}
-                            >
-                              Yazılı Hazırlık
-                            </span>
-                          )}
-                          {(item.questionCount > 0 || item.estimatedMinutes > 0) && (
-                            <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
-                              {item.questionCount > 0 && <span>{item.questionCount} soru</span>}
-                              {item.questionCount > 0 && item.estimatedMinutes > 0 && <span>·</span>}
-                              {item.estimatedMinutes > 0 && (
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Clock className="w-3 h-3 shrink-0" />
-                                  ~{item.estimatedMinutes} dk
-                                </span>
-                              )}
-                            </span>
-                          )}
-                        </div>
+            {todayAssignedData.pendingItems.length > 0 && (() => {
+              const reorderableIds = todayAssignedData.pendingItems
+                .filter((it) => Boolean(it.plannerTask))
+                .map((it) => it.plannerTask!.id);
+              const canReorderList = reorderableIds.length >= 2;
 
-                        <div className="text-base font-bold text-primary leading-snug break-words">
-                          {item.title}
-                        </div>
+              const commitTodayOrder = (nextIds: string[]) => {
+                onUpdateData((prev) => reorderPendingTaskIdsInAppData(prev, nextIds));
+              };
 
-                        {item.sourceBookLine && (
-                          <div className="text-xs text-muted truncate">{item.sourceBookLine}</div>
+              return (
+                <div className="space-y-2.5">
+                  {todayAssignedData.pendingItems.map((item) => {
+                    const isMock = item.kind === 'mock_exam';
+                    const subj = getSubjectIdentity(item.subject);
+                    const SubjIcon = subj.icon;
+                    const taskId = item.plannerTask?.id || null;
+                    const reorderIdx = taskId ? reorderableIds.indexOf(taskId) : -1;
+                    const canReorderItem = canReorderList && Boolean(taskId);
+                    const isDragging = Boolean(taskId && dragTodayTaskId === taskId);
+                    const showDropBefore =
+                      Boolean(taskId) &&
+                      todayDropIndicator?.targetId === taskId &&
+                      todayDropIndicator.position === 'before' &&
+                      dragTodayTaskId !== taskId;
+                    const showDropAfter =
+                      Boolean(taskId) &&
+                      todayDropIndicator?.targetId === taskId &&
+                      todayDropIndicator.position === 'after' &&
+                      dragTodayTaskId !== taskId;
+
+                    return (
+                      <div key={item.key} className="relative">
+                        {showDropBefore && (
+                          <div
+                            className="h-0.5 w-full rounded-full mb-1.5"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                            aria-hidden="true"
+                          />
                         )}
-                        {item.note?.trim() && (
-                          <p className="text-xs text-secondary line-clamp-2 break-words">
-                            Not: {item.note}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="shrink-0 flex items-center gap-2">
-                        {!isCoach ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          draggable={canReorderItem}
+                          onDragStart={(e) => {
+                            if (!canReorderItem || !taskId) {
+                              e.preventDefault();
+                              return;
+                            }
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', taskId);
+                            setDragTodayTaskId(taskId);
+                          }}
+                          onDragOver={(e) => {
+                            if (!canReorderItem || !taskId || !dragTodayTaskId) return;
+                            if (dragTodayTaskId === taskId) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const position: 'before' | 'after' =
+                              e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                            if (
+                              todayDropIndicator?.targetId !== taskId ||
+                              todayDropIndicator?.position !== position
+                            ) {
+                              setTodayDropIndicator({ targetId: taskId, position });
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!canReorderItem || !taskId) return;
+                            e.preventDefault();
+                            const dragged =
+                              e.dataTransfer.getData('text/plain') || dragTodayTaskId;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const position: 'before' | 'after' =
+                              e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                            setDragTodayTaskId(null);
+                            setTodayDropIndicator(null);
+                            if (!dragged || dragged === taskId) return;
+                            const nextIds = moveIdInOrderedList(
+                              reorderableIds,
+                              dragged,
+                              taskId,
+                              position
+                            );
+                            commitTodayOrder(nextIds);
+                          }}
+                          onDragEnd={() => {
+                            setDragTodayTaskId(null);
+                            setTodayDropIndicator(null);
+                          }}
+                          onClick={() => handleOpenAssignedItem(item)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
                               handleOpenAssignedItem(item);
-                            }}
-                            className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-                          >
-                            <Play className="w-4 h-4 shrink-0" />
-                            <span>{isMock ? 'Sınavı Başlat' : 'Başlat'}</span>
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs font-semibold text-secondary whitespace-nowrap">
-                            Bekliyor
-                          </span>
+                            }
+                          }}
+                          className={`rounded-xl border border-subtle bg-canvas p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all cursor-pointer hover:border-strong min-w-0 ${
+                            isDragging ? 'opacity-45 scale-[0.99]' : ''
+                          }`}
+                          style={{
+                            borderLeftWidth: '4px',
+                            borderLeftColor: isMock ? 'var(--info)' : subj.accent,
+                          }}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            {canReorderItem && (
+                              <span
+                                className="hidden sm:inline-flex items-center justify-center pt-1 text-muted/70 hover:text-secondary cursor-grab active:cursor-grabbing shrink-0"
+                                title="Sürükleyerek sırala"
+                                aria-hidden="true"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </span>
+                            )}
+                            <div className="space-y-1.5 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isMock ? (
+                                  <>
+                                    <span
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                                      style={{
+                                        backgroundColor: 'var(--info-soft)',
+                                        color: 'var(--info)',
+                                        borderColor: 'var(--info)',
+                                      }}
+                                    >
+                                      <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Deneme Sınavı</span>
+                                    </span>
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border border-subtle bg-surface text-secondary">
+                                      {getExamTypeLabel(item.examType)}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold border"
+                                    style={{
+                                      backgroundColor: subj.bg,
+                                      color: subj.text,
+                                      borderColor: subj.border,
+                                    }}
+                                  >
+                                    <SubjIcon className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{item.subject}</span>
+                                  </span>
+                                )}
+                                {item.isWrittenExamPrep && (
+                                  <span
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold"
+                                    style={{
+                                      backgroundColor: 'var(--warning-soft)',
+                                      color: 'var(--warning)',
+                                    }}
+                                  >
+                                    Yazılı Hazırlık
+                                  </span>
+                                )}
+                                {(item.questionCount > 0 || item.estimatedMinutes > 0) && (
+                                  <span className="inline-flex items-center gap-1 text-xs font-mono tabular-nums text-muted">
+                                    {item.questionCount > 0 && <span>{item.questionCount} soru</span>}
+                                    {item.questionCount > 0 && item.estimatedMinutes > 0 && <span>·</span>}
+                                    {item.estimatedMinutes > 0 && (
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Clock className="w-3 h-3 shrink-0" />
+                                        ~{item.estimatedMinutes} dk
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="text-base font-bold text-primary leading-snug break-words">
+                                {item.title}
+                              </div>
+
+                              {item.sourceBookLine && (
+                                <div className="text-xs text-muted truncate">{item.sourceBookLine}</div>
+                              )}
+                              {item.note?.trim() && (
+                                <p className="text-xs text-secondary line-clamp-2 break-words">
+                                  Not: {item.note}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 flex items-center justify-between sm:justify-end gap-2">
+                            {canReorderItem && taskId && (
+                              <div
+                                className="inline-flex items-center gap-1 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  disabled={reorderIdx <= 0}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    commitTodayOrder(
+                                      stepIdInOrderedList(reorderableIds, taskId, 'up')
+                                    );
+                                  }}
+                                  aria-label="Görevi yukarı taşı"
+                                  title="Yukarı taşı"
+                                  className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                                >
+                                  <ArrowUp className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  draggable={false}
+                                  disabled={reorderIdx >= reorderableIds.length - 1}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    commitTodayOrder(
+                                      stepIdInOrderedList(reorderableIds, taskId, 'down')
+                                    );
+                                  }}
+                                  aria-label="Görevi aşağı taşı"
+                                  title="Aşağı taşı"
+                                  className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-subtle bg-surface text-secondary hover:text-primary hover:bg-surface-hover disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                                >
+                                  <ArrowDown className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+
+                            {!isCoach ? (
+                              <button
+                                type="button"
+                                draggable={false}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenAssignedItem(item);
+                                }}
+                                className="flex-1 sm:flex-none min-h-[44px] px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                              >
+                                <Play className="w-4 h-4 shrink-0" />
+                                <span>{isMock ? 'Sınavı Başlat' : 'Başlat'}</span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-subtle bg-surface text-xs font-semibold text-secondary whitespace-nowrap">
+                                Bekliyor
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {showDropAfter && (
+                          <div
+                            className="h-0.5 w-full rounded-full mt-1.5"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                            aria-hidden="true"
+                          />
                         )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {/* Completed Tasks Section (Below Pending) */}
             {todayAssignedData.completedItems.length > 0 && (

@@ -3004,5 +3004,114 @@ export function computeTieredExamPriority(
   };
 }
 
+/**
+ * Shared backward-compatible comparator for displaying PlannerTasks within a day or pool.
+ * Rule:
+ *   1) Uncompleted (!completed) tasks always appear above completed tasks.
+ *   2) Among uncompleted tasks, explicit numeric `sortOrder` ascending takes precedence.
+ *   3) Legacy tasks without `sortOrder` fall back to original array order (preserving prior layout).
+ */
+export function comparePlannerTasksForDisplay(
+  a: PlannerTask,
+  b: PlannerTask,
+  indexMap?: Map<string, number>
+): number {
+  const doneDiff = Number(a.completed) - Number(b.completed);
+  if (doneDiff !== 0) return doneDiff;
+
+  if (!a.completed && !b.completed) {
+    const aHas = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder);
+    const bHas = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder);
+    if (aHas && bHas && a.sortOrder !== b.sortOrder) {
+      return (a.sortOrder as number) - (b.sortOrder as number);
+    }
+    if (aHas !== bHas) {
+      return aHas ? -1 : 1;
+    }
+  }
+
+  if (indexMap) {
+    const ia = indexMap.get(a.id) ?? 0;
+    const ib = indexMap.get(b.id) ?? 0;
+    if (ia !== ib) return ia - ib;
+  }
+  return 0;
+}
+
+export function moveIdInOrderedList(
+  ids: string[],
+  draggedId: string,
+  targetId: string,
+  position: 'before' | 'after'
+): string[] {
+  if (!draggedId || !targetId || draggedId === targetId) return ids;
+  const fromIdx = ids.indexOf(draggedId);
+  const targetIdx = ids.indexOf(targetId);
+  if (fromIdx === -1 || targetIdx === -1) return ids;
+
+  const without = ids.filter((id) => id !== draggedId);
+  const nextTargetIdx = without.indexOf(targetId);
+  if (nextTargetIdx === -1) return ids;
+
+  const insertAt = position === 'before' ? nextTargetIdx : nextTargetIdx + 1;
+  const next = [...without];
+  next.splice(insertAt, 0, draggedId);
+  return next;
+}
+
+export function stepIdInOrderedList(
+  ids: string[],
+  taskId: string,
+  direction: 'up' | 'down'
+): string[] {
+  const idx = ids.indexOf(taskId);
+  if (idx === -1) return ids;
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= ids.length) return ids;
+  const next = [...ids];
+  const temp = next[idx];
+  next[idx] = next[swapIdx];
+  next[swapIdx] = temp;
+  return next;
+}
+
+/**
+ * Pure updater that assigns clean integer sortOrder (0, 1, 2, ...) to the specified
+ * pending task IDs within a single day or pool. Completed tasks, other days,
+ * sourceTestId, linkedExamId, and day load calculations remain completely untouched.
+ */
+export function reorderPendingTaskIdsInAppData(
+  prev: AppData,
+  orderedPendingTaskIds: string[]
+): AppData {
+  if (orderedPendingTaskIds.length === 0) return prev;
+  const orderMap = new Map<string, number>();
+  orderedPendingTaskIds.forEach((id, idx) => {
+    orderMap.set(id, idx);
+  });
+
+  let changed = false;
+  const nowIso = new Date().toISOString();
+  const nextTasks = prev.plannerTasks.map((task) => {
+    if (task.completed) return task;
+    const nextOrder = orderMap.get(task.id);
+    if (nextOrder === undefined) return task;
+    if (task.sortOrder === nextOrder) return task;
+    changed = true;
+    return {
+      ...task,
+      sortOrder: nextOrder,
+      updatedAt: nowIso,
+    };
+  });
+
+  if (!changed) return prev;
+  return {
+    ...prev,
+    plannerTasks: nextTasks,
+  };
+}
+
+
 
 

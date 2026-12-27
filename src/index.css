@@ -340,6 +340,22 @@ h4,
   border-color: var(--accent);
 }
 
+/* Calm micro-transition for Flip Clock digit updates (never loops or blinks) */
+@keyframes calm-flip-digit {
+  0% {
+    opacity: 0.72;
+    transform: translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-calm-flip {
+  animation: calm-flip-digit 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Smooth reduced-motion compliant transitions */
 @media (prefers-reduced-motion: reduce) {
   *,

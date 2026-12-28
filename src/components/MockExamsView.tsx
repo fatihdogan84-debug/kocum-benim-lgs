@@ -38,7 +38,10 @@ import {
   Subject,
 } from '../types';
 import {
+  AGIS_DEFAULT_BRANCH_QUESTIONS,
+  AGIS_DEFAULT_TOTAL_QUESTIONS,
   calculateBranchNet,
+  calculateExamScore,
   calculateMockSummary,
   createWrongReviewRecord,
   ERROR_ROOT_CAUSES,
@@ -83,7 +86,7 @@ interface MockExamsViewProps {
 
 type ChartExamTypeFilter = 'standard_lgs' | 'branch_custom' | 'all';
 type HistoryExamTypeFilter = 'all' | 'standard_lgs' | 'branch_custom';
-type ChartMetricMode = 'net' | 'successPct';
+type ChartMetricMode = 'net' | 'successPct' | 'score';
 
 interface MockProgressionPoint {
   id: string;
@@ -96,6 +99,10 @@ interface MockProgressionPoint {
   net: number;
   questionCount: number;
   successPct: number | null;
+  score: number | null;
+  isScaledPartial: boolean;
+  branchContribution: number | null;
+  branchMaxContribution: number | null;
   durationMinutes: number | null;
   paceMinPerQ: number | null;
 }
@@ -107,6 +114,17 @@ function createStandardLgsBranchRows(): MockBranchResult[] {
     correct: 0,
     wrong: 0,
     blank: STANDARD_LGS_BRANCH_QUESTIONS[branch],
+    durationMinutes: undefined,
+  }));
+}
+
+function createAgisDefaultBranchRows(): MockBranchResult[] {
+  return MOCK_BRANCHES.map((branch) => ({
+    branch,
+    questionCount: AGIS_DEFAULT_BRANCH_QUESTIONS[branch],
+    correct: 0,
+    wrong: 0,
+    blank: AGIS_DEFAULT_BRANCH_QUESTIONS[branch],
     durationMinutes: undefined,
   }));
 }
@@ -243,21 +261,25 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
       setVerbalDurationDraft(String(STANDARD_LGS_VERBAL_MINUTES));
       setNumericalDurationDraft(String(STANDARD_LGS_NUMERICAL_MINUTES));
     } else {
-      setBranches(
-        MOCK_BRANCHES.map((branch) => ({
-          branch,
-          questionCount: 0,
-          correct: 0,
-          wrong: 0,
-          blank: 0,
-          durationMinutes: undefined,
-        }))
-      );
-      setCustomTotalQuestionsDraft(
-        prefillRequest.plannedQuestions && prefillRequest.plannedQuestions > 0
-          ? String(prefillRequest.plannedQuestions)
-          : ''
-      );
+      const useAgisDefault =
+        !prefillRequest.plannedQuestions ||
+        prefillRequest.plannedQuestions === AGIS_DEFAULT_TOTAL_QUESTIONS;
+      if (useAgisDefault) {
+        setBranches(createAgisDefaultBranchRows());
+        setCustomTotalQuestionsDraft('');
+      } else {
+        setBranches(
+          MOCK_BRANCHES.map((branch) => ({
+            branch,
+            questionCount: 0,
+            correct: 0,
+            wrong: 0,
+            blank: 0,
+            durationMinutes: undefined,
+          }))
+        );
+        setCustomTotalQuestionsDraft(String(prefillRequest.plannedQuestions));
+      }
       setDurationDraft(
         prefillRequest.durationMinutes && prefillRequest.durationMinutes > 0
           ? String(prefillRequest.durationMinutes)
@@ -326,6 +348,28 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
     setNumericalDurationDraft('');
     setDurationDraft('');
     setCustomTotalQuestionsDraft('');
+    // Default new AGİS / Özel exams to 12/12/12/6/6/6 (54 questions), never overwriting saved counts in edit mode
+    if (!editingMockId) {
+      setBranches((prev) =>
+        MOCK_BRANCHES.map((branch) => {
+          const existing = prev.find((r) => r.branch === branch);
+          const q = AGIS_DEFAULT_BRANCH_QUESTIONS[branch];
+          const correct = Math.min(q, existing?.correct ?? 0);
+          const wrong = Math.min(Math.max(0, q - correct), existing?.wrong ?? 0);
+          const blank = autoComputeBlank
+            ? Math.max(0, q - correct - wrong)
+            : existing?.blank ?? Math.max(0, q - correct - wrong);
+          return {
+            branch,
+            questionCount: q,
+            correct,
+            wrong,
+            blank,
+            durationMinutes: existing?.durationMinutes,
+          };
+        })
+      );
+    }
   };
 
   const handleZeroAllBranchQuestions = () => {
@@ -523,9 +567,9 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
   const formVerbalParsed = parseOptionalPositiveInt(verbalDurationDraft);
   const formNumericalParsed = parseOptionalPositiveInt(numericalDurationDraft);
 
-  // Live preview of form totals via unified `calculateMockSummary`
-  const formSummary = useMemo(() => {
-    const previewExam: MockExam = {
+  // Live preview of form totals via unified `calculateMockSummary` and `calculateExamScore`
+  const formPreviewExam = useMemo<MockExam>(
+    () => ({
       id: 'preview',
       name: name || 'Önizleme',
       date,
@@ -537,20 +581,23 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
       branches,
       errorCauseCounts,
       applyThreeWrongPenalty,
-    };
-    return calculateMockSummary(previewExam);
-  }, [
-    name,
-    date,
-    examType,
-    formEffectiveTotalQuestions,
-    formDurationParsed,
-    formVerbalParsed,
-    formNumericalParsed,
-    branches,
-    errorCauseCounts,
-    applyThreeWrongPenalty,
-  ]);
+    }),
+    [
+      name,
+      date,
+      examType,
+      formEffectiveTotalQuestions,
+      formDurationParsed,
+      formVerbalParsed,
+      formNumericalParsed,
+      branches,
+      errorCauseCounts,
+      applyThreeWrongPenalty,
+    ]
+  );
+
+  const formSummary = useMemo(() => calculateMockSummary(formPreviewExam), [formPreviewExam]);
+  const formScore = useMemo(() => calculateExamScore(formPreviewExam), [formPreviewExam]);
 
   // Filtered exams feeding the progression chart & linked top KPI summary
   const chartFilteredMocks = useMemo(() => {
@@ -579,20 +626,23 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
     return counts;
   }, [chartFilteredMocks]);
 
-  // 1. Net & Success (%) Progression Line Chart Data (active across all 3 tabs + optional subject breakdown)
+  // 1. Net, Success (%), & LGS Score Progression Line Chart Data
   const netProgressionData = useMemo<MockProgressionPoint[]>(() => {
     const points: MockProgressionPoint[] = [];
     const useBranchSlice = selectedChartBranch !== 'ALL';
 
     for (const exam of chartFilteredMocks) {
       const summary = calculateMockSummary(exam);
+      const examScore = calculateExamScore(exam);
       const resolvedType = getExamType(exam);
 
       if (!useBranchSlice) {
         const val =
-          chartMetric === 'successPct'
-            ? summary.successPct ?? 0
-            : summary.totalNet;
+          chartMetric === 'score'
+            ? (examScore.totalScore ?? Number.NaN)
+            : chartMetric === 'successPct'
+              ? summary.successPct ?? 0
+              : summary.totalNet;
         if (!Number.isFinite(val)) continue;
         points.push({
           id: exam.id,
@@ -604,6 +654,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
           net: summary.totalNet,
           questionCount: summary.totalQuestions,
           successPct: summary.successPct,
+          score: examScore.totalScore,
+          isScaledPartial: examScore.isScaledPartial,
+          branchContribution: null,
+          branchMaxContribution: null,
           durationMinutes: summary.durationMinutes,
           paceMinPerQ: summary.avgPaceMinPerQ,
         });
@@ -615,6 +669,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
         if (qCount <= 0) continue;
         const bNet = calculateBranchNet(b, summary.applyThreeWrongPenalty);
         const bPct = Math.round((bNet / qCount) * 1000) / 10;
+        const contrib = examScore.subjectContributions[selectedChartBranch];
         // ONLY use explicit per-subject durationMinutes (never divide total exam duration)
         const bDur =
           typeof b.durationMinutes === 'number' && b.durationMinutes > 0
@@ -622,7 +677,12 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
             : null;
         const bPace =
           bDur !== null ? Math.round((bDur / qCount) * 100) / 100 : null;
-        const val = chartMetric === 'successPct' ? bPct : bNet;
+        const val =
+          chartMetric === 'score'
+            ? (contrib ? contrib.netContribution : Number.NaN)
+            : chartMetric === 'successPct'
+              ? bPct
+              : bNet;
         if (!Number.isFinite(val)) continue;
         points.push({
           id: exam.id,
@@ -635,6 +695,10 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
           net: bNet,
           questionCount: qCount,
           successPct: bPct,
+          score: examScore.totalScore,
+          isScaledPartial: examScore.isScaledPartial,
+          branchContribution: contrib ? contrib.netContribution : null,
+          branchMaxContribution: contrib ? contrib.maxContribution : null,
           durationMinutes: bDur,
           paceMinPerQ: bPace,
         });
@@ -655,6 +719,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
     if (chartMetric === 'successPct') {
       return [0, 100];
     }
+    if (chartMetric === 'score' && selectedChartBranch === 'ALL') {
+      if (netProgressionData.length === 0) return [100, 500];
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+      for (const pt of netProgressionData) {
+        if (pt.value < minVal) minVal = pt.value;
+        if (pt.value > maxVal) maxVal = pt.value;
+      }
+      if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return [100, 500];
+      const span = Math.max(20, maxVal - minVal);
+      const pad = Math.max(15, Math.ceil(span * 0.2));
+      const lower = Math.max(100, Math.floor((minVal - pad) / 10) * 10);
+      const upper = Math.min(500, Math.ceil((maxVal + pad) / 10) * 10);
+      return upper > lower ? [lower, upper] : [Math.max(100, lower - 20), Math.min(500, upper + 20)];
+    }
     if (netProgressionData.length === 0) {
       return [0, STANDARD_LGS_TOTAL_QUESTIONS];
     }
@@ -673,7 +752,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
     const rawUpper = Math.ceil(maxVal + pad);
     const upper = rawUpper > lower ? rawUpper : lower + 5;
     return [lower, upper];
-  }, [chartMetric, netProgressionData]);
+  }, [chartMetric, selectedChartBranch, netProgressionData]);
 
   // Dynamic KPI & Reference Line stats strictly bound to the active chart filter
   const chartSummaryStats = useMemo(() => {
@@ -695,6 +774,9 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
         timedCount: 0,
         avgNet: null as number | null,
         avgSuccessPct: null as number | null,
+        avgScore: null as number | null,
+        avgBranchContribution: null as number | null,
+        bestScorePoint: null as MockProgressionPoint | null,
         avgMetricValue: null as number | null,
         avgPaceMinPerQ: null as number | null,
         bestPoint: null as MockProgressionPoint | null,
@@ -706,16 +788,32 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
     let netSum = 0;
     let pctSum = 0;
     let pctCount = 0;
+    let scoreSum = 0;
+    let scoreCount = 0;
+    let contribSum = 0;
+    let contribCount = 0;
     let timedMinutes = 0;
     let timedQuestions = 0;
     let timedCount = 0;
     let bestPoint = netProgressionData[0];
+    let bestScorePoint: MockProgressionPoint | null = null;
 
     for (const pt of netProgressionData) {
       netSum += pt.net;
       if (pt.successPct !== null) {
         pctSum += pt.successPct;
         pctCount += 1;
+      }
+      if (pt.score !== null) {
+        scoreSum += pt.score;
+        scoreCount += 1;
+        if (!bestScorePoint || (bestScorePoint.score ?? -Infinity) < pt.score) {
+          bestScorePoint = pt;
+        }
+      }
+      if (pt.branchContribution !== null) {
+        contribSum += pt.branchContribution;
+        contribCount += 1;
       }
       if (pt.durationMinutes !== null && pt.durationMinutes > 0 && pt.questionCount > 0) {
         timedMinutes += pt.durationMinutes;
@@ -730,7 +828,18 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
     const avgNet = Math.round((netSum / netProgressionData.length) * 100) / 100;
     const avgSuccessPct =
       pctCount > 0 ? Math.round((pctSum / pctCount) * 10) / 10 : null;
-    const avgMetricValue = chartMetric === 'successPct' ? avgSuccessPct : avgNet;
+    const avgScore =
+      scoreCount > 0 ? Math.round((scoreSum / scoreCount) * 100) / 100 : null;
+    const avgBranchContribution =
+      contribCount > 0 ? Math.round((contribSum / contribCount) * 100) / 100 : null;
+    const avgMetricValue =
+      chartMetric === 'score'
+        ? selectedChartBranch === 'ALL'
+          ? avgScore
+          : avgBranchContribution
+        : chartMetric === 'successPct'
+          ? avgSuccessPct
+          : avgNet;
     const avgPaceMinPerQ =
       timedQuestions > 0 && timedMinutes > 0
         ? Math.round((timedMinutes / timedQuestions) * 100) / 100
@@ -752,6 +861,9 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
       timedCount,
       avgNet,
       avgSuccessPct,
+      avgScore,
+      avgBranchContribution,
+      bestScorePoint,
       avgMetricValue,
       avgPaceMinPerQ,
       bestPoint,
@@ -1217,7 +1329,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                       : 'bg-surface border-subtle text-secondary hover:text-primary'
                   }`}
                 >
-                  AGİS / Özel
+                  {editingMockId ? 'AGİS / Özel' : 'AGİS / Özel (54s)'}
                 </button>
                 {examType === 'branch_custom' && (
                   <button
@@ -1404,35 +1516,61 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-subtle flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-mono tabular-nums text-secondary">
-              <span>
-                Canlı Özet:{' '}
-                <strong className="text-accent">
-                  {formatTRNumber(formSummary.totalNet, 2)} Net
-                </strong>
-              </span>
-              <span>
-                · {formatTRNumber(formSummary.totalNet, 2)} / {formSummary.totalQuestions} soru
-              </span>
-              {formSummary.successPct !== null && (
-                <span className="font-semibold text-primary">
-                  · %{formatTRNumber(formSummary.successPct, 1)} başarı
+            <div className="pt-2 border-t border-subtle space-y-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm font-mono tabular-nums text-secondary">
+                <span>
+                  Canlı Özet:{' '}
+                  <strong className="text-accent">
+                    {formatTRNumber(formSummary.totalNet, 2)} Net
+                  </strong>
                 </span>
-              )}
-              <span>
-                ·{' '}
-                {formSummary.avgPaceMinPerQ !== null && formSummary.durationMinutes !== null ? (
-                  <>
-                    Tahmini ortalama hız:{' '}
-                    <strong className="text-primary">
-                      {formatTRNumber(formSummary.avgPaceMinPerQ, 2)} dk/soru
-                    </strong>{' '}
-                    ({formSummary.durationMinutes} dk)
-                  </>
-                ) : (
-                  <span className="text-muted">Süre girilmedi</span>
+                <span>
+                  · {formatTRNumber(formSummary.totalNet, 2)} / {formSummary.totalQuestions} soru
+                </span>
+                {formSummary.successPct !== null && (
+                  <span className="font-semibold text-primary">
+                    · %{formatTRNumber(formSummary.successPct, 1)} başarı
+                  </span>
                 )}
-              </span>
+                <span className="inline-flex flex-wrap items-center gap-1.5 font-semibold text-primary">
+                  · Tahmini Puan:{' '}
+                  <strong className="text-accent">
+                    {formScore.totalScore !== null
+                      ? `${formatTRNumber(formScore.totalScore, 2)} / 500`
+                      : '—'}
+                  </strong>
+                  {formScore.isScaledPartial && (
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[11px] font-medium whitespace-nowrap"
+                      style={{
+                        backgroundColor: 'var(--info-soft)',
+                        color: 'var(--info)',
+                      }}
+                    >
+                      Ölçekli · {formScore.totalQuestions} soru
+                    </span>
+                  )}
+                </span>
+                <span>
+                  ·{' '}
+                  {formSummary.avgPaceMinPerQ !== null && formSummary.durationMinutes !== null ? (
+                    <>
+                      Tahmini ortalama hız:{' '}
+                      <strong className="text-primary">
+                        {formatTRNumber(formSummary.avgPaceMinPerQ, 2)} dk/soru
+                      </strong>{' '}
+                      ({formSummary.durationMinutes} dk)
+                    </>
+                  ) : (
+                    <span className="text-muted">Süre girilmedi</span>
+                  )}
+                </span>
+              </div>
+              <p className="text-xs text-muted leading-relaxed">
+                MEB yapısal katsayılarıyla (TR/MAT/FEN: 4, diğerleri: 1) 200 taban + 300 ağırlıklı
+                net üzerinden hesaplanır. Gerçek LGS puanı standart sapmaya göre küçük farklılık
+                gösterebilir.
+              </p>
             </div>
           </div>
 
@@ -1449,7 +1587,8 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                   {showBranchDurations && (
                     <th className="py-2 px-2 font-semibold text-right">Süre (dk)</th>
                   )}
-                  <th className="py-2 pl-2 font-semibold text-right">Net / %</th>
+                  <th className="py-2 px-2 font-semibold text-right">Net / %</th>
+                  <th className="py-2 pl-2 font-semibold text-right">Puan Katkısı</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -1459,6 +1598,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                   const warn = formBranchWarnings[b.branch];
                   const bNet = excluded ? 0 : calculateBranchNet(b, applyThreeWrongPenalty);
                   const bPct = !excluded && q > 0 ? Math.round((bNet / q) * 1000) / 10 : null;
+                  const contrib = formScore.subjectContributions[b.branch];
 
                   return (
                     <tr key={b.branch} className={excluded ? 'opacity-55' : ''}>
@@ -1542,7 +1682,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                           />
                         </td>
                       )}
-                      <td className="py-2.5 pl-2 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                         {excluded ? (
                           <span className="text-xs text-muted">—</span>
                         ) : (
@@ -1555,6 +1695,21 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                                 %{formatTRNumber(bPct, 1)}
                               </div>
                             )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right font-mono tabular-nums whitespace-nowrap">
+                        {excluded || !contrib ? (
+                          <span className="text-xs text-muted">—</span>
+                        ) : (
+                          <div>
+                            <div className="font-semibold text-primary">
+                              {contrib.netContribution >= 0 ? '+' : ''}
+                              {formatTRNumber(contrib.netContribution, 2)}
+                            </div>
+                            <div className="text-[11px] text-muted">
+                              / {formatTRNumber(contrib.maxContribution, 2)}
+                            </div>
                           </div>
                         )}
                       </td>
@@ -1573,6 +1728,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
               const warn = formBranchWarnings[b.branch];
               const bNet = excluded ? 0 : calculateBranchNet(b, applyThreeWrongPenalty);
               const bPct = !excluded && q > 0 ? Math.round((bNet / q) * 1000) / 10 : null;
+              const contrib = formScore.subjectContributions[b.branch];
 
               return (
                 <div
@@ -1581,21 +1737,30 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                     excluded ? 'opacity-60' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <div className="font-semibold text-sm text-primary">
                       {b.branch}
                       {excluded && (
                         <span className="ml-1.5 text-xs font-normal text-muted">(Hariç)</span>
                       )}
                     </div>
-                    <div className="font-mono text-xs tabular-nums">
+                    <div className="font-mono text-xs tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       {excluded ? (
                         <span className="text-muted">0 soru</span>
                       ) : (
-                        <span className="font-semibold text-accent">
-                          {formatTRNumber(bNet, 2)} Net
-                          {bPct !== null ? ` · %${formatTRNumber(bPct, 1)}` : ''}
-                        </span>
+                        <>
+                          <span className="font-semibold text-accent">
+                            {formatTRNumber(bNet, 2)} Net
+                            {bPct !== null ? ` · %${formatTRNumber(bPct, 1)}` : ''}
+                          </span>
+                          {contrib && (
+                            <span className="text-secondary">
+                              · {contrib.netContribution >= 0 ? '+' : ''}
+                              {formatTRNumber(contrib.netContribution, 2)} /{' '}
+                              {formatTRNumber(contrib.maxContribution, 2)} p
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1822,24 +1987,50 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
             />
           </div>
 
-          <div className="flex flex-wrap justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                resetForm();
-                onClearPrefill?.();
-                setShowAddForm(false);
-              }}
-              className="px-4 py-2 min-h-[44px] text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
-            >
-              Vazgeç
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 min-h-[44px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
-            >
-              {editingMockId ? 'Değişiklikleri Kaydet' : 'Denemeyi Kaydet'}
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-subtle">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm font-mono tabular-nums text-secondary">
+              <span>
+                Toplam Net:{' '}
+                <strong className="text-primary">
+                  {formatTRNumber(formSummary.totalNet, 2)}
+                </strong>
+              </span>
+              {formSummary.successPct !== null && (
+                <span>
+                  · Başarı:{' '}
+                  <strong className="text-primary">
+                    %{formatTRNumber(formSummary.successPct, 1)}
+                  </strong>
+                </span>
+              )}
+              <span>
+                · Tahmini Puan:{' '}
+                <strong className="text-accent">
+                  {formScore.totalScore !== null
+                    ? `${formatTRNumber(formScore.totalScore, 2)} / 500`
+                    : '—'}
+                </strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  onClearPrefill?.();
+                  setShowAddForm(false);
+                }}
+                className="px-4 py-2 min-h-[44px] text-sm font-medium rounded-lg border border-subtle text-secondary hover:bg-surface-hover"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 min-h-[44px] text-sm font-semibold rounded-lg bg-accent hover:bg-accent-hover text-accent-fg"
+              >
+                {editingMockId ? 'Değişiklikleri Kaydet' : 'Denemeyi Kaydet'}
+              </button>
+            </div>
           </div>
         </form>
       )}
@@ -1861,7 +2052,42 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
               </span>
             )}
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="col-span-2 lg:col-span-1 rounded-xl bg-surface border border-subtle p-4">
+              <div className="text-xs text-muted font-medium">
+                {selectedChartBranch === 'ALL'
+                  ? 'Ortalama Puan'
+                  : `Ort. Katkı (${selectedChartBranch})`}
+              </div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-accent mt-1">
+                {selectedChartBranch === 'ALL'
+                  ? chartSummaryStats.avgScore !== null
+                    ? formatTRNumber(chartSummaryStats.avgScore, 2)
+                    : '—'
+                  : chartSummaryStats.avgBranchContribution !== null
+                    ? `${chartSummaryStats.avgBranchContribution >= 0 ? '+' : ''}${formatTRNumber(
+                        chartSummaryStats.avgBranchContribution,
+                        2
+                      )}`
+                    : '—'}
+                {selectedChartBranch === 'ALL' && chartSummaryStats.avgScore !== null && (
+                  <span className="text-xs font-medium text-muted ml-1">/ 500</span>
+                )}
+              </div>
+              <div className="text-xs text-muted mt-0.5 font-mono tabular-nums truncate">
+                {chartSummaryStats.count === 0
+                  ? 'Karşılaştırma için kayıt gerekli'
+                  : selectedChartBranch === 'ALL'
+                    ? chartSummaryStats.bestScorePoint?.score !== null &&
+                      chartSummaryStats.bestScorePoint?.score !== undefined
+                      ? `En yüksek: ${formatTRNumber(chartSummaryStats.bestScorePoint.score, 2)}`
+                      : '—'
+                    : chartSummaryStats.avgScore !== null
+                      ? `Genel Ort. Puan: ${formatTRNumber(chartSummaryStats.avgScore, 2)}`
+                      : '—'}
+              </div>
+            </div>
+
             <div className="rounded-xl bg-surface border border-subtle p-4">
               <div className="text-xs text-muted font-medium">Deneme Sayısı</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
@@ -1878,7 +2104,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
               <div className="text-xs text-muted font-medium">
                 {chartMetric === 'successPct' ? 'Ortalama Başarı (%)' : 'Ortalama Net'}
               </div>
-              <div className="text-2xl font-bold font-mono tabular-nums text-accent mt-1">
+              <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
                 {chartMetric === 'successPct'
                   ? chartSummaryStats.avgSuccessPct !== null
                     ? `%${formatTRNumber(chartSummaryStats.avgSuccessPct, 1)}`
@@ -1887,7 +2113,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                     ? formatTRNumber(chartSummaryStats.avgNet, 2)
                     : '—'}
               </div>
-              <div className="text-xs text-muted mt-0.5 font-mono tabular-nums">
+              <div className="text-xs text-muted mt-0.5 font-mono tabular-nums truncate">
                 {chartSummaryStats.count === 0
                   ? 'Karşılaştırma için kayıt gerekli'
                   : chartMetric === 'successPct'
@@ -1904,11 +2130,22 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
               <div className="text-xs text-muted font-medium">En Yüksek Sonuç</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-primary mt-1">
                 {chartSummaryStats.bestPoint
-                  ? chartMetric === 'successPct'
-                    ? chartSummaryStats.bestPoint.successPct !== null
-                      ? `%${formatTRNumber(chartSummaryStats.bestPoint.successPct, 1)}`
-                      : '—'
-                    : formatTRNumber(chartSummaryStats.bestPoint.net, 2)
+                  ? chartMetric === 'score'
+                    ? selectedChartBranch === 'ALL'
+                      ? chartSummaryStats.bestPoint.score !== null
+                        ? formatTRNumber(chartSummaryStats.bestPoint.score, 2)
+                        : '—'
+                      : chartSummaryStats.bestPoint.branchContribution !== null
+                        ? `${chartSummaryStats.bestPoint.branchContribution >= 0 ? '+' : ''}${formatTRNumber(
+                            chartSummaryStats.bestPoint.branchContribution,
+                            2
+                          )}`
+                        : '—'
+                    : chartMetric === 'successPct'
+                      ? chartSummaryStats.bestPoint.successPct !== null
+                        ? `%${formatTRNumber(chartSummaryStats.bestPoint.successPct, 1)}`
+                        : '—'
+                      : formatTRNumber(chartSummaryStats.bestPoint.net, 2)
                   : '—'}
               </div>
               <div className="text-xs text-muted mt-0.5 truncate">
@@ -1944,15 +2181,19 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                         2
                       )}`
                   : chartSummaryStats.latestPoint
-                    ? chartMetric === 'successPct' &&
-                      chartSummaryStats.latestPoint.successPct !== null
-                      ? `%${formatTRNumber(chartSummaryStats.latestPoint.successPct, 1)}`
-                      : formatTRNumber(chartSummaryStats.latestPoint.net, 2)
+                    ? chartMetric === 'score'
+                      ? formatTRNumber(chartSummaryStats.latestPoint.value, 2)
+                      : chartMetric === 'successPct' &&
+                          chartSummaryStats.latestPoint.successPct !== null
+                        ? `%${formatTRNumber(chartSummaryStats.latestPoint.successPct, 1)}`
+                        : formatTRNumber(chartSummaryStats.latestPoint.net, 2)
                     : '—'}
               </div>
               <div className="text-xs text-muted mt-0.5 truncate">
                 {chartSummaryStats.lastDelta !== null && chartSummaryStats.latestPoint
-                  ? `Son: ${formatTRNumber(chartSummaryStats.latestPoint.net, 2)} / ${chartSummaryStats.latestPoint.questionCount}s`
+                  ? chartMetric === 'score' && chartSummaryStats.latestPoint.score !== null
+                    ? `Son: ${formatTRNumber(chartSummaryStats.latestPoint.score, 2)} Puan`
+                    : `Son: ${formatTRNumber(chartSummaryStats.latestPoint.net, 2)} / ${chartSummaryStats.latestPoint.questionCount}s`
                   : chartSummaryStats.latestPoint
                     ? 'Değişim için 2. kayıt gerekli'
                     : 'Henüz sonuç yok'}
@@ -1964,25 +2205,32 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
 
       {/* Interactive Recharts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Chart 1: Mock Net & Success (%) Progression with Standart LGS / Branş-Özel Isolation */}
+        {/* Chart 1: Mock Net, Success (%), & LGS Score Progression */}
         <section className="lg:col-span-7 bg-surface border border-subtle rounded-xl p-4 sm:p-6 space-y-4">
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-lg font-bold text-primary">
-                  Deneme Net Gelişimi
+                  Deneme Gelişimi
                 </h2>
                 <p className="text-xs sm:text-sm text-muted mt-0.5">
-                  Standart LGS ve AGİS / Özel denemeleri ayrı ölçeklerde izleyin
+                  Standart LGS ve AGİS / Özel denemeleri Net, Başarı (%) ve 500 LGS Puanı üzerinden izleyin
                 </p>
               </div>
               {chartSummaryStats.avgMetricValue !== null && (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-canvas border border-subtle text-xs font-mono tabular-nums text-secondary self-start shrink-0">
                   <span>Ort:</span>
                   <strong className="text-accent">
-                    {chartMetric === 'successPct'
-                      ? `%${formatTRNumber(chartSummaryStats.avgMetricValue, 1)}`
-                      : `${formatTRNumber(chartSummaryStats.avgMetricValue, 2)} Net`}
+                    {chartMetric === 'score'
+                      ? selectedChartBranch === 'ALL'
+                        ? `${formatTRNumber(chartSummaryStats.avgMetricValue, 2)} Puan`
+                        : `${chartSummaryStats.avgMetricValue >= 0 ? '+' : ''}${formatTRNumber(
+                            chartSummaryStats.avgMetricValue,
+                            2
+                          )} Katkı`
+                      : chartMetric === 'successPct'
+                        ? `%${formatTRNumber(chartSummaryStats.avgMetricValue, 1)}`
+                        : `${formatTRNumber(chartSummaryStats.avgMetricValue, 2)} Net`}
                   </strong>
                 </div>
               )}
@@ -2043,7 +2291,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
               <div
                 role="group"
                 aria-label="Grafik metriği"
-                className="inline-flex items-center gap-1 p-1 rounded-xl bg-canvas border border-subtle"
+                className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-canvas border border-subtle max-w-full"
               >
                 <button
                   type="button"
@@ -2068,6 +2316,18 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                   }`}
                 >
                   Başarı (%)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={chartMetric === 'score'}
+                  onClick={() => setChartMetric('score')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                    chartMetric === 'score'
+                      ? 'bg-accent text-accent-fg shadow-xs'
+                      : 'text-secondary hover:text-primary hover:bg-surface-hover'
+                  }`}
+                >
+                  Puan
                 </button>
               </div>
             </div>
@@ -2216,9 +2476,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                           strokeOpacity={0.75}
                           label={{
                             value:
-                              chartMetric === 'successPct'
-                                ? `Ort %${formatTRNumber(chartSummaryStats.avgMetricValue, 1)}`
-                                : `Ort ${formatTRNumber(chartSummaryStats.avgMetricValue, 2)}`,
+                              chartMetric === 'score'
+                                ? selectedChartBranch === 'ALL'
+                                  ? `Ort ${formatTRNumber(chartSummaryStats.avgMetricValue, 2)} Puan`
+                                  : `Ort ${formatTRNumber(chartSummaryStats.avgMetricValue, 2)}`
+                                : chartMetric === 'successPct'
+                                  ? `Ort %${formatTRNumber(chartSummaryStats.avgMetricValue, 1)}`
+                                  : `Ort ${formatTRNumber(chartSummaryStats.avgMetricValue, 2)}`,
                             position: 'insideTopRight',
                             fill: 'var(--text-muted)',
                             fontSize: 11,
@@ -2236,7 +2500,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                           : null;
                         const BranchIcon = branchIdentity?.icon ?? null;
                         return (
-                          <div className="rounded-lg border border-subtle bg-surface px-3 py-2.5 shadow-md text-xs space-y-1 max-w-[270px]">
+                          <div className="rounded-lg border border-subtle bg-surface px-3 py-2.5 shadow-md text-xs space-y-1 max-w-[280px]">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-primary">{pt.examName}</span>
                               <span
@@ -2287,6 +2551,31 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                                   : '—'}
                               </strong>
                             </div>
+                            <div className="font-mono text-primary">
+                              Puan:{' '}
+                              <strong className="text-accent">
+                                {pt.score !== null
+                                  ? `${formatTRNumber(pt.score, 2)} / 500`
+                                  : '—'}
+                              </strong>
+                              {pt.isScaledPartial && (
+                                <span className="text-[11px] text-muted ml-1">
+                                  (Ölçekli)
+                                </span>
+                              )}
+                            </div>
+                            {pt.branchName &&
+                              pt.branchContribution !== null &&
+                              pt.branchMaxContribution !== null && (
+                                <div className="font-mono text-secondary">
+                                  Katkı Puanı:{' '}
+                                  <strong className="text-primary">
+                                    {pt.branchContribution >= 0 ? '+' : ''}
+                                    {formatTRNumber(pt.branchContribution, 2)}
+                                  </strong>{' '}
+                                  / {formatTRNumber(pt.branchMaxContribution, 2)}
+                                </div>
+                              )}
                             {pt.branchName ? (
                               pt.durationMinutes !== null && (
                                 <div className="font-mono text-secondary">
@@ -2315,9 +2604,13 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                       type="monotone"
                       dataKey="value"
                       name={
-                        chartMetric === 'successPct'
-                          ? `${chartSummaryStats.scopeLabel} Başarı (%)`
-                          : `${chartSummaryStats.scopeLabel} Net`
+                        chartMetric === 'score'
+                          ? selectedChartBranch === 'ALL'
+                            ? `${chartSummaryStats.scopeLabel} Puan`
+                            : `${chartSummaryStats.scopeLabel} Katkı Puanı`
+                          : chartMetric === 'successPct'
+                            ? `${chartSummaryStats.scopeLabel} Başarı (%)`
+                            : `${chartSummaryStats.scopeLabel} Net`
                       }
                       stroke={
                         selectedChartBranch === 'ALL'
@@ -2375,16 +2668,25 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                     <div className="flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>
-                        Farklı soru sayılarındaki denemeleri kıyaslarken Başarı (%) görünümü önerilir.
+                        Farklı soru sayılarındaki denemeleri kıyaslarken Puan veya Başarı (%) görünümü önerilir.
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setChartMetric('successPct')}
-                      className="min-h-[34px] px-2.5 py-1 rounded-md font-semibold underline underline-offset-2 hover:opacity-80 whitespace-nowrap"
-                    >
-                      Başarı (%)'ye geç
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setChartMetric('score')}
+                        className="min-h-[34px] px-2.5 py-1 rounded-md font-semibold underline underline-offset-2 hover:opacity-80 whitespace-nowrap"
+                      >
+                        Puan'a geç
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChartMetric('successPct')}
+                        className="min-h-[34px] px-2.5 py-1 rounded-md font-semibold underline underline-offset-2 hover:opacity-80 whitespace-nowrap"
+                      >
+                        Başarı (%)'ye geç
+                      </button>
+                    </div>
                   </div>
                 )
               )}
@@ -2751,6 +3053,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
           <div className="divide-y divide-[var(--border-subtle)]">
             {historyFilteredMocks.map((exam) => {
               const summary = calculateMockSummary(exam);
+              const examScore = calculateExamScore(exam);
               const resolvedType = getExamType(exam);
               const isStandard = resolvedType === 'standard_lgs';
               const isHighlighted = highlightedExamId === exam.id;
@@ -2826,21 +3129,39 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                       <div className="text-right font-mono tabular-nums">
-                        <div className="flex flex-wrap items-baseline justify-end gap-1.5">
+                        <div className="flex flex-wrap items-baseline justify-end gap-x-2 gap-y-0.5">
                           <span className="text-xl font-bold text-accent">
-                            {formatTRNumber(summary.totalNet, 2)} Net
+                            {examScore.totalScore !== null
+                              ? `${formatTRNumber(examScore.totalScore, 2)} Puan`
+                              : '— Puan'}
                           </span>
-                          <span className="text-xs sm:text-sm font-semibold text-primary">
-                            ({formatTRNumber(summary.totalNet, 2)} / {summary.totalQuestions}{' '}
-                            soru
+                          <span className="text-sm sm:text-base font-bold text-primary">
+                            · {formatTRNumber(summary.totalNet, 2)} Net
+                          </span>
+                          <span className="text-xs sm:text-sm font-medium text-secondary">
+                            ({summary.totalQuestions}s
                             {summary.successPct !== null
                               ? ` · %${formatTRNumber(summary.successPct, 1)}`
                               : ''}
                             )
                           </span>
                         </div>
-                        <div className="text-xs sm:text-sm text-muted">
-                          {summary.totalCorrect}D / {summary.totalWrong}Y / {summary.totalBlank}B
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs sm:text-sm text-muted mt-0.5">
+                          <span>
+                            {summary.totalCorrect}D / {summary.totalWrong}Y / {summary.totalBlank}B
+                          </span>
+                          {examScore.isScaledPartial && (
+                            <span
+                              title="54 soruluk tam AGİS dağılımından farklı soru sayısıyla 500 tam puan ölçeğine uyarlanmıştır"
+                              className="px-1.5 py-0.5 rounded text-[11px] font-medium whitespace-nowrap"
+                              style={{
+                                backgroundColor: 'var(--info-soft)',
+                                color: 'var(--info)',
+                              }}
+                            >
+                              Ölçekli · {examScore.totalQuestions} soru
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -2904,6 +3225,7 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                             ? Math.round(b.durationMinutes)
                             : null;
                         const bPace = bDur !== null && denom > 0 ? bDur / denom : null;
+                        const contrib = examScore.subjectContributions[b.branch];
 
                         return (
                           <div
@@ -2926,7 +3248,17 @@ export const MockExamsView: React.FC<MockExamsViewProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs font-mono tabular-nums text-muted">
+                            {contrib && (
+                              <div className="text-[11px] font-mono tabular-nums text-secondary mt-0.5">
+                                Katkı:{' '}
+                                <strong className="text-primary">
+                                  {contrib.netContribution >= 0 ? '+' : ''}
+                                  {formatTRNumber(contrib.netContribution, 2)}
+                                </strong>{' '}
+                                / {formatTRNumber(contrib.maxContribution, 2)}
+                              </div>
+                            )}
+                            <div className="text-xs font-mono tabular-nums text-muted mt-0.5">
                               {b.correct}D {b.wrong}Y {b.blank}B
                               {bDur !== null ? ` · ${bDur} dk` : ''}
                               {bPace !== null ? ` (${formatTRNumber(bPace, 2)} dk/s)` : ''}

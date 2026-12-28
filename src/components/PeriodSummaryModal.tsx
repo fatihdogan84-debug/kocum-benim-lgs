@@ -13,6 +13,7 @@ import {
 import { AppData, ErrorRootCause, QuestionBankBook } from '../types';
 import {
   addDaysISO,
+  calculateExamScore,
   calculateMockSummary,
   calculateSubjectBreakdown,
   calculateWeeklyStreak,
@@ -301,6 +302,7 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
 
     const mockRows = mockExams.map((exam, idx) => {
       const mSum = calculateMockSummary(exam);
+      const examScore = calculateExamScore(exam);
       const prevSum = idx > 0 ? calculateMockSummary(mockExams[idx - 1]) : null;
       const deltaNet =
         prevSum !== null
@@ -309,6 +311,7 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       return {
         exam,
         summary: mSum,
+        examScore,
         deltaNet,
       };
     });
@@ -326,6 +329,13 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       allMockSuccessPcts.length > 0
         ? allMockSuccessPcts.reduce((s, v) => s + v, 0) / allMockSuccessPcts.length
         : null;
+    const allMockScores = mockRows
+      .map((r) => r.examScore.totalScore)
+      .filter((v): v is number => v !== null);
+    const avgMockScore =
+      allMockScores.length > 0
+        ? Math.round((allMockScores.reduce((s, v) => s + v, 0) / allMockScores.length) * 100) / 100
+        : null;
 
     return {
       totalMinutes,
@@ -340,6 +350,7 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
       customMockCount: customMockRows.length,
       avgStdNet,
       avgMockSuccessPct,
+      avgMockScore,
       topCauses,
       observations,
       activeDaysCount: activeDates.size,
@@ -491,7 +502,13 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
 
     if (summary.mockRows.length > 0) {
       lines.push('');
-      lines.push(`DENEME NET TRENDİ`);
+      lines.push(
+        `DENEME NET VE PUAN TRENDİ${
+          summary.avgMockScore !== null
+            ? ` (Ort. Puan: ${formatTRNumber(summary.avgMockScore, 2)} / 500)`
+            : ''
+        }`
+      );
       for (const row of summary.mockRows) {
         const deltaStr =
           row.deltaNet !== null
@@ -500,6 +517,14 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
         const pctStr =
           row.summary.successPct !== null
             ? ` · %${formatTRNumber(row.summary.successPct, 1)}`
+            : '';
+        const scoreStr =
+          row.examScore.totalScore !== null
+            ? ` · ${formatTRNumber(row.examScore.totalScore, 2)} Puan${
+                row.examScore.isScaledPartial
+                  ? ` (Ölçekli · ${row.examScore.totalQuestions}s)`
+                  : ''
+              }`
             : '';
         const paceStr =
           row.summary.durationMinutes !== null
@@ -514,7 +539,7 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
           `- ${row.exam.name} [${examTypeLabel}] (${formatTurkishDate(row.exam.date)}): ${formatTRNumber(
             row.summary.totalNet,
             2
-          )} / ${row.summary.totalQuestions} soru${pctStr}${deltaStr} · ${paceStr}`
+          )} / ${row.summary.totalQuestions} soru${pctStr}${scoreStr}${deltaStr} · ${paceStr}`
         );
       }
     }
@@ -1341,10 +1366,10 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
               )}
             </section>
 
-            {/* Mock Exam Net Trend */}
+            {/* Mock Exam Net & Score Trend */}
             <section className="bg-surface border border-subtle rounded-xl p-5 space-y-3 print-section">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-primary">Deneme Net Trendi</h3>
+                <h3 className="text-base font-bold text-primary">Deneme Net &amp; Puan Trendi</h3>
                 <span className="text-xs font-mono text-muted">
                   {summary.mockRows.length} deneme
                   {summary.mockRows.length > 0 &&
@@ -1353,8 +1378,13 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
               </div>
               {summary.mockRows.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
-                  {summary.avgStdNet !== null && (
+                  {summary.avgMockScore !== null && (
                     <span className="px-2.5 py-1 rounded-md bg-accent-soft text-accent font-semibold">
+                      Ort. Puan: {formatTRNumber(summary.avgMockScore, 2)} / 500
+                    </span>
+                  )}
+                  {summary.avgStdNet !== null && (
+                    <span className="px-2.5 py-1 rounded-md bg-canvas border border-subtle text-primary font-semibold">
                       Ort. Standart LGS Net: {formatTRNumber(summary.avgStdNet, 2)}
                     </span>
                   )}
@@ -1371,15 +1401,15 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {summary.mockRows.map(({ exam, summary: mSum, deltaNet }) => {
+                  {summary.mockRows.map(({ exam, summary: mSum, examScore, deltaNet }) => {
                     const resolvedType = getExamType(exam);
                     const isStd = resolvedType === 'standard_lgs';
                     return (
                     <div
                       key={exam.id}
-                      className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-primary truncate">{exam.name}</span>
                           <span
@@ -1412,26 +1442,41 @@ export const PeriodSummaryModal: React.FC<PeriodSummaryModalProps> = ({
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-base font-bold text-accent">
-                          {formatTRNumber(mSum.totalNet, 2)} Net
-                          {mSum.successPct !== null && (
-                            <span className="text-xs font-semibold text-primary ml-1.5">
-                              (%{formatTRNumber(mSum.successPct, 1)})
+                        <div className="flex flex-wrap items-baseline justify-end gap-x-2 gap-y-0.5">
+                          <span className="text-base font-bold text-accent">
+                            {examScore.totalScore !== null
+                              ? `${formatTRNumber(examScore.totalScore, 2)} Puan`
+                              : '— Puan'}
+                          </span>
+                          <span className="text-xs sm:text-sm font-semibold text-primary">
+                            · {formatTRNumber(mSum.totalNet, 2)} Net
+                            {mSum.successPct !== null
+                              ? ` (%${formatTRNumber(mSum.successPct, 1)})`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {examScore.isScaledPartial && (
+                            <span
+                              className="text-[11px] font-medium"
+                              style={{ color: 'var(--info)' }}
+                            >
+                              Ölçekli · {examScore.totalQuestions}s
+                            </span>
+                          )}
+                          {deltaNet !== null && (
+                            <span
+                              className="text-xs font-semibold"
+                              style={{
+                                color:
+                                  deltaNet >= 0 ? 'var(--success)' : 'var(--warning)',
+                              }}
+                            >
+                              {deltaNet >= 0 ? '+' : ''}
+                              {formatTRNumber(deltaNet, 2)} net
                             </span>
                           )}
                         </div>
-                        {deltaNet !== null && (
-                          <div
-                            className="text-xs font-semibold"
-                            style={{
-                              color:
-                                deltaNet >= 0 ? 'var(--success)' : 'var(--warning)',
-                            }}
-                          >
-                            {deltaNet >= 0 ? '+' : ''}
-                            {formatTRNumber(deltaNet, 2)} net
-                          </div>
-                        )}
                       </div>
                     </div>
                     );

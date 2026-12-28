@@ -132,6 +132,26 @@ export const STANDARD_LGS_BRANCH_QUESTIONS: Record<MockBranch, number> = {
   İngilizce: 10,
 };
 
+export const AGIS_DEFAULT_BRANCH_QUESTIONS: Record<MockBranch, number> = {
+  Türkçe: 12,
+  Matematik: 12,
+  'Fen Bilimleri': 12,
+  'İnkılap / Sosyal': 6,
+  'Din Kültürü': 6,
+  İngilizce: 6,
+};
+
+export const AGIS_DEFAULT_TOTAL_QUESTIONS = 54;
+
+export const LGS_BRANCH_COEFFICIENTS: Record<MockBranch, number> = {
+  Türkçe: 4,
+  Matematik: 4,
+  'Fen Bilimleri': 4,
+  'İnkılap / Sosyal': 1,
+  'Din Kültürü': 1,
+  İngilizce: 1,
+};
+
 export const STANDARD_LGS_VERBAL_MINUTES = 75;
 export const STANDARD_LGS_NUMERICAL_MINUTES = 80;
 export const STANDARD_LGS_TOTAL_MINUTES = 155;
@@ -931,6 +951,156 @@ export function calculateMockSummary(exam: MockExam) {
     numericalDurationMinutes,
     avgPaceMinPerQ,
     applyThreeWrongPenalty: applyPenalty,
+  };
+}
+
+export interface ExamSubjectScoreContribution {
+  branch: MockBranch;
+  coefficient: number;
+  maxQuestions: number;
+  net: number;
+  maxContribution: number;
+  netContribution: number;
+}
+
+export interface ExamScoreResult {
+  totalScore: number | null;
+  rawScore: number | null;
+  weightedNet: number;
+  maxWeighted: number;
+  totalQuestions: number;
+  examType: MockExamType;
+  isScaledPartial: boolean;
+  subjectContributions: Partial<Record<MockBranch, ExamSubjectScoreContribution>>;
+}
+
+/**
+ * Single shared 500-point LGS-compatible score calculator.
+ * Uses MEB structural coefficients (Türkçe/Matematik/Fen: 4, İnkılap/Din/İngilizce: 1):
+ *   rawScore = 200 + 300 * (Σ(net_i * k_i) / Σ(maxQuestions_i * k_i))
+ *   totalScore = clamp(rawScore, 100, 500)
+ * Dynamically works for both Standard LGS (90q), AGİS (54q), and partial/custom branch mocks
+ * with full backward compatibility for legacy records without explicit questionCount.
+ */
+export function calculateExamScore(exam: MockExam): ExamScoreResult {
+  const rawExamType = exam.examType as string | undefined;
+  const resolvedType: MockExamType =
+    rawExamType === 'standard' || rawExamType === 'standard_lgs'
+      ? 'standard_lgs'
+      : rawExamType === 'branch_custom'
+        ? 'branch_custom'
+        : getExamType(exam);
+
+  const applyPenalty = exam.applyThreeWrongPenalty ?? true;
+
+  const enteredSum = exam.branches.reduce(
+    (sum, b) =>
+      sum +
+      Math.max(0, Number(b.correct) || 0) +
+      Math.max(0, Number(b.wrong) || 0) +
+      Math.max(0, Number(b.blank) || 0),
+    0
+  );
+
+  const isLegacyAgis54 =
+    resolvedType === 'branch_custom' &&
+    (exam.totalQuestions === AGIS_DEFAULT_TOTAL_QUESTIONS ||
+      (!exam.totalQuestions && enteredSum === AGIS_DEFAULT_TOTAL_QUESTIONS));
+
+  const activeEntries: Array<{
+    branch: MockBranch;
+    coefficient: number;
+    maxQuestions: number;
+    net: number;
+  }> = [];
+
+  let weightedNet = 0;
+  let maxWeighted = 0;
+  let totalQuestions = 0;
+
+  for (const b of exam.branches) {
+    const correct = Math.max(0, Number(b.correct) || 0);
+    const wrong = Math.max(0, Number(b.wrong) || 0);
+    const blank = Math.max(0, Number(b.blank) || 0);
+    const entered = correct + wrong + blank;
+
+    let maxQuestions: number;
+    if (
+      typeof b.questionCount === 'number' &&
+      Number.isFinite(b.questionCount) &&
+      b.questionCount >= 0
+    ) {
+      maxQuestions = Math.round(b.questionCount);
+    } else if (resolvedType === 'standard_lgs') {
+      maxQuestions = STANDARD_LGS_BRANCH_QUESTIONS[b.branch] ?? 10;
+    } else if (isLegacyAgis54) {
+      maxQuestions = AGIS_DEFAULT_BRANCH_QUESTIONS[b.branch] ?? 6;
+    } else {
+      maxQuestions = entered;
+    }
+
+    if (maxQuestions <= 0) continue;
+
+    const coefficient = LGS_BRANCH_COEFFICIENTS[b.branch] ?? 1;
+    const net = applyPenalty ? correct - wrong / 3 : correct;
+
+    weightedNet += net * coefficient;
+    maxWeighted += maxQuestions * coefficient;
+    totalQuestions += maxQuestions;
+
+    activeEntries.push({
+      branch: b.branch,
+      coefficient,
+      maxQuestions,
+      net,
+    });
+  }
+
+  if (maxWeighted <= 0) {
+    return {
+      totalScore: null,
+      rawScore: null,
+      weightedNet: 0,
+      maxWeighted: 0,
+      totalQuestions: 0,
+      examType: resolvedType,
+      isScaledPartial: false,
+      subjectContributions: {},
+    };
+  }
+
+  const rawScore = 200 + 300 * (weightedNet / maxWeighted);
+  const clampedScore = Math.max(100, Math.min(500, rawScore));
+  const totalScore = Math.round(clampedScore * 100) / 100;
+
+  const subjectContributions: Partial<Record<MockBranch, ExamSubjectScoreContribution>> = {};
+  for (const entry of activeEntries) {
+    const maxContribution =
+      Math.round(300 * ((entry.maxQuestions * entry.coefficient) / maxWeighted) * 100) / 100;
+    const netContribution =
+      Math.round(300 * ((entry.net * entry.coefficient) / maxWeighted) * 100) / 100;
+    subjectContributions[entry.branch] = {
+      branch: entry.branch,
+      coefficient: entry.coefficient,
+      maxQuestions: entry.maxQuestions,
+      net: Math.round(entry.net * 100) / 100,
+      maxContribution,
+      netContribution,
+    };
+  }
+
+  const isScaledPartial =
+    resolvedType === 'branch_custom' && totalQuestions !== AGIS_DEFAULT_TOTAL_QUESTIONS;
+
+  return {
+    totalScore,
+    rawScore: Math.round(rawScore * 100) / 100,
+    weightedNet: Math.round(weightedNet * 100) / 100,
+    maxWeighted,
+    totalQuestions,
+    examType: resolvedType,
+    isScaledPartial,
+    subjectContributions,
   };
 }
 
